@@ -1,4 +1,5 @@
 import asyncio
+import os
 from playwright.async_api import async_playwright
 
 async def main():
@@ -10,8 +11,8 @@ async def main():
         await page.goto('https://account.habr.com/login/')
         
         print("Filling credentials...")
-        await page.fill('input[type="email"]', 'andreimelneichuk@yandex.ru')
-        await page.fill('input[type="password"]', '***REMOVED***')
+        await page.fill('input[type="email"]', os.environ.get('HABR_EMAIL', 'user@example.com'))
+        await page.fill('input[type="password"]', os.environ['HABR_PASSWORD'])
         
         print("Clicking submit...")
         await page.click('button[type="submit"], button.button_submit, button:has-text("Войти")')

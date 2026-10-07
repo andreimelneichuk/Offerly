@@ -58,8 +58,8 @@ class TestSettingsKeysConsistency(unittest.TestCase):
         self.assertEqual(data["openai_api_keys"], database.mask_api_key("gsk_groq_key"))
 
 
-GEM_KEY_1 = "***REMOVED***"
-GEM_KEY_2 = "***REMOVED***"
+GEM_KEY_1 = "AIzaSyC-fake-test-key-0001"
+GEM_KEY_2 = "AIzaSyC-fake-test-key-0002"
 
 
 class TestApiKeysMasked(unittest.TestCase):

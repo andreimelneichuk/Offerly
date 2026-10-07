@@ -49,7 +49,7 @@ class Config:
     GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.6-flash").strip()
     
     # Обязательный заголовок User-Agent для hh.ru
-    USER_AGENT = "HH-AI-Applier/1.0 (andreimelneichuk@yandex.ru)"
+    USER_AGENT = f"HH-AI-Applier/1.0 ({os.getenv('HH_CONTACT_EMAIL', 'user@example.com').strip()})"
     
     @classmethod
     def validate(cls):

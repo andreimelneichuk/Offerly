@@ -1118,7 +1118,7 @@ class TestHHApplierComprehensive(unittest.TestCase):
                 self.assertIn(p["operational_status"], ["active", "rate_limited", "error"])
 
         # 2. Симулируем 429 Quota Exceeded для ключа
-        test_key = "***REMOVED***"
+        test_key = "AIzaSyC-fake-test-key-0000"
         LLMAnalyzer.record_key_status(
             key=test_key,
             status="rate_limited",
