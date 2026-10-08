@@ -22,7 +22,7 @@ def create_app() -> FastAPI:
     app = FastAPI(
         title="HeadHunter Job Applier Dashboard",
         description="Модульный ассистент поиска и авто-откликов для hh.ru",
-        version="1.0.6"
+        version="1.0.7"
     )
 
     # Инициализация базы данных
