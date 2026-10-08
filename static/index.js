@@ -2968,7 +2968,9 @@ async function saveSettings(e) {
         openai_model: openaiModelSelect ? openaiModelSelect.value : (userSettings.openai_model || "llama-3.3-70b-versatile"),
         stop_condition: currentSelectedLimitMode || userSettings.stop_condition || "both",
         limit_applications: modalAppsInput ? (parseInt(modalAppsInput.value, 10) || 10) : (userSettings.limit_applications || 10),
-        limit_processed: modalProcInput ? (parseInt(modalProcInput.value, 10) || 20) : (userSettings.limit_processed || 20)
+        limit_processed: modalProcInput ? (parseInt(modalProcInput.value, 10) || 20) : (userSettings.limit_processed || 20),
+        freshness_mode: userSettings.freshness_mode || "off",
+        freshness_max_days: userSettings.freshness_max_days || 7
     };
     
     try {
@@ -3051,6 +3053,14 @@ function initLimitsModalListeners() {
         });
     }
 
+    const freshnessToggle = document.getElementById("modal-freshness-toggle");
+    if (freshnessToggle) {
+        freshnessToggle.addEventListener("change", () => {
+            setFreshnessFieldVisibility(freshnessToggle.checked);
+            updateLimitsSummaryText();
+        });
+    }
+
     // Быстрые пресеты (5, 10, 20, 25, 50, 100)
     presetPills.forEach(pill => {
         pill.addEventListener("click", (e) => {
@@ -3126,6 +3136,16 @@ function updateLimitsSummaryText() {
         badgeText = `Оба: ${nApps}/${nProc}`;
     }
 
+    const freshnessToggle = document.getElementById("modal-freshness-toggle");
+    const daysInput = document.getElementById("modal-freshness-days-input");
+    if (freshnessToggle && freshnessToggle.checked) {
+        const days = parseInt(daysInput ? daysInput.value : "7", 10) || 7;
+        text += days === 1
+            ? " Обрабатываются только вакансии, созданные за последние 24 ч, от новых к старым."
+            : ` Вакансии обходятся от новых к старым: сначала созданные за 24 ч, затем окно расширяется до ${days} дней.`;
+        badgeText += " · 🕐";
+    }
+
     if (summaryText) summaryText.textContent = text;
     if (badge) badge.textContent = badgeText;
 }
@@ -3160,8 +3180,23 @@ function updateLimitsModalUIFromSettings() {
         syncPresetPillActiveState("modal-limit-proc-input", nProc);
     }
 
+    const freshnessToggle = document.getElementById("modal-freshness-toggle");
+    const daysInput = document.getElementById("modal-freshness-days-input");
+    const freshDays = userSettings.freshness_max_days || 7;
+    if (freshnessToggle) freshnessToggle.checked = userSettings.freshness_mode === "fresh_first";
+    if (daysInput) {
+        daysInput.value = freshDays;
+        syncPresetPillActiveState("modal-freshness-days-input", freshDays);
+    }
+    setFreshnessFieldVisibility(userSettings.freshness_mode === "fresh_first");
+
     setLimitMode(mode, false);
     updateLimitsSummaryText();
+}
+
+function setFreshnessFieldVisibility(enabled) {
+    const wrapper = document.getElementById("freshness-days-wrapper");
+    if (wrapper) wrapper.classList.toggle("collapsed", !enabled);
 }
 
 async function saveLimitsSettingsFromModal() {
@@ -3172,12 +3207,16 @@ async function saveLimitsSettingsFromModal() {
 
     const nApps = appsInput ? (parseInt(appsInput.value, 10) || 10) : 10;
     const nProc = procInput ? (parseInt(procInput.value, 10) || 20) : 20;
+    const freshnessToggle = document.getElementById("modal-freshness-toggle");
+    const daysInput = document.getElementById("modal-freshness-days-input");
 
     const updatedSettings = {
         ...userSettings,
         stop_condition: currentSelectedLimitMode,
         limit_applications: nApps,
-        limit_processed: nProc
+        limit_processed: nProc,
+        freshness_mode: freshnessToggle && freshnessToggle.checked ? "fresh_first" : "off",
+        freshness_max_days: parseInt(daysInput ? daysInput.value : "7", 10) || 7
     };
     // Ключи в userSettings могут быть устаревшими — не отправляем их, чтобы не затереть актуальные
     const limitsPayload = { ...updatedSettings };

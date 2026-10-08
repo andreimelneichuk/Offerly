@@ -9,7 +9,8 @@ logger = logging.getLogger("PipelineRoutes")
 router = APIRouter(tags=["Pipeline"])
 
 def run_pipeline_task(queries: List[str], area_id: str, threshold: int, resume_id: str, dry_run: bool,
-                      stop_condition: str = None, limit_applications: int = None, limit_processed: int = None):
+                      stop_condition: str = None, limit_applications: int = None, limit_processed: int = None,
+                      freshness_mode: str = None, freshness_max_days: int = None):
     """Фоновая задача выполнения сканирования. is_running уже выставлен через try_claim_pipeline()."""
     def on_step(job_info):
         state.update_pipeline(currently_processing=job_info)
@@ -24,6 +25,8 @@ def run_pipeline_task(queries: List[str], area_id: str, threshold: int, resume_i
             stop_condition=stop_condition,
             limit_applications=limit_applications,
             limit_processed=limit_processed,
+            freshness_mode=freshness_mode,
+            freshness_max_days=freshness_max_days,
             on_step_change=on_step,
             should_stop=state.is_stop_requested
         )
@@ -66,7 +69,9 @@ def trigger_search(background_tasks: BackgroundTasks):
         dry_run=settings["dry_run"],
         stop_condition=settings.get("stop_condition"),
         limit_applications=settings.get("limit_applications"),
-        limit_processed=settings.get("limit_processed")
+        limit_processed=settings.get("limit_processed"),
+        freshness_mode=settings.get("freshness_mode"),
+        freshness_max_days=settings.get("freshness_max_days")
     )
     return {"status": "started"}
 

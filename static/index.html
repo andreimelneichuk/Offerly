@@ -1031,6 +1031,29 @@
                     </div>
                 </div>
 
+                <!-- Порядок обхода: сначала свежие вакансии -->
+                <div class="limit-field-box">
+                    <div class="form-group toggle-group" style="margin: 0;">
+                        <label for="modal-freshness-toggle" class="toggle-label">
+                            <span class="toggle-text">🕐 Сначала свежие вакансии</span>
+                            <span class="toggle-sub">Сначала созданные за 24 ч, затем окно расширяется, пока не исчерпан лимит</span>
+                        </label>
+                        <input type="checkbox" id="modal-freshness-toggle" class="ios-toggle">
+                    </div>
+                    <div id="freshness-days-wrapper" class="animated-limit-field collapsed" style="margin-top: 12px;">
+                        <div style="display: flex; justify-content: space-between; align-items: center;">
+                            <span style="font-size: 13px; font-weight: 600; color: white;">Расширять не дальше</span>
+                            <div style="display: flex; gap: 6px;">
+                                <button type="button" class="preset-pill" data-target="modal-freshness-days-input" data-val="1">24 ч</button>
+                                <button type="button" class="preset-pill" data-target="modal-freshness-days-input" data-val="3">3 дня</button>
+                                <button type="button" class="preset-pill active" data-target="modal-freshness-days-input" data-val="7">7 дней</button>
+                                <button type="button" class="preset-pill" data-target="modal-freshness-days-input" data-val="30">30 дней</button>
+                            </div>
+                        </div>
+                        <input type="hidden" id="modal-freshness-days-input" value="7">
+                    </div>
+                </div>
+
                 <!-- Информационная плашка живого предпросмотра -->
                 <div class="limit-summary-card" id="modal-limit-summary-box">
                     <div style="font-size: 16px; margin-top: 1px;">💡</div>

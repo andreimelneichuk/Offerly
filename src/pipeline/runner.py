@@ -1,7 +1,8 @@
 import os
 import sys
 import logging
-from typing import List, Dict, Any
+from datetime import datetime, timedelta, timezone
+from typing import List, Dict, Any, Optional
 from src.core.config import Config
 from src.core.paths import get_app_data_dir, get_bundle_dir
 from src.db import database
@@ -243,11 +244,81 @@ def load_candidate_resumes(hh_client: HHBrowserClient, target_resume_id: str = N
     return candidate_resumes
 
 
+# Ярусы режима «Сначала свежие»: возраст вакансии (по дате создания) в днях = значения search_period hh.ru
+FRESHNESS_TIERS = [1, 3, 7, 30]
+TIER_MAX_PAGES = {1: 5, 3: 8, 7: 10, 30: 10}
+FRESHNESS_MODES = ("off", "fresh_first")
+
+
+def freshness_tiers(max_days: int) -> List[int]:
+    """Ярусы, которые проходит режим «Сначала свежие», до глубины max_days включительно."""
+    return [d for d in FRESHNESS_TIERS if d <= max_days] or FRESHNESS_TIERS[:1]
+
+
+def select_tier_vacancies(found: Dict[str, Dict[str, Any]], tier_days: int, seen_ids: set,
+                          now: datetime) -> List[Dict[str, Any]]:
+    """Отбирает вакансии яруса: созданы не раньше чем tier_days назад и не встречались в прошлых ярусах.
+
+    Поднятые работодателем вакансии попадают в ярус по дате создания, а не публикации.
+    Вакансии без даты (страница отдала только DOM) не теряем: относим к текущему ярусу.
+    Порядок — от самых новых к старым, вакансии без даты в конце.
+    """
+    cutoff = now - timedelta(days=tier_days)
+    oldest = datetime.min.replace(tzinfo=timezone.utc)
+    selected = [
+        v for vid, v in found.items()
+        if vid not in seen_ids and (v.get("created_at") is None or v["created_at"] >= cutoff)
+    ]
+    selected.sort(key=lambda v: v.get("created_at") or oldest, reverse=True)
+    return selected
+
+
+def collect_candidates(hh_client, candidate_resumes: List[Dict[str, Any]], queries: List[str], area_id: str,
+                       period_days: int, order_by: Optional[str], rec_pages: int, query_pages: int,
+                       should_stop=None) -> Optional[Dict[str, Dict[str, Any]]]:
+    """Собирает уникальные вакансии из рекомендаций по резюме и текстовых запросов.
+
+    Возвращает None, если пользователь остановил сбор.
+    """
+    found = {}
+    for cand_res in candidate_resumes:
+        if should_stop and should_stop():
+            return None
+        r_id = cand_res.get("id")
+        if not r_id or r_id == "local":
+            continue
+        logger.info(f"Сбор рекомендованных вакансий hh.ru для резюме '{cand_res.get('title')}' (ID: {r_id})...")
+        recommended = hh_client.get_recommended_vacancies(
+            resume_id=r_id,
+            area_id=area_id,
+            period_days=period_days,
+            max_pages=rec_pages,
+            order_by=order_by
+        )
+        for v in recommended:
+            found[v["id"]] = v
+        logger.info(f"Найдено {len(recommended)} рекомендаций для резюме '{cand_res.get('title')}'. Всего уникальных: {len(found)}")
+
+    # Дополнительный поиск по текстовым запросам (если указаны)
+    for query in queries or []:
+        if not query or not query.strip():
+            continue
+        if should_stop and should_stop():
+            logger.info("Поиск вакансий остановлен по запросу пользователя.")
+            return None
+        logger.info(f"Выполняется дополнительный поиск по запросу: '{query}'...")
+        for v in hh_client.search_vacancies(query, area_id=area_id, period_days=period_days,
+                                            max_pages=query_pages, order_by=order_by):
+            found[v["id"]] = v
+    return found
+
+
 def run_pipeline(queries: List[str] = None, area_id: str = None, 
                  threshold: int = None, resume_id: str = None, 
                  dry_run: bool = None, max_process: int = 10,
                  stop_condition: str = None, limit_applications: int = None,
                  limit_processed: int = None,
+                 freshness_mode: str = None, freshness_max_days: int = None,
                  on_step_change = None, should_stop = None) -> Dict[str, Any]:
     """
     Запускает конвейер поиска, анализа и отправки откликов через браузерную автоматизацию.
@@ -283,6 +354,18 @@ def run_pipeline(queries: List[str] = None, area_id: str = None,
         except ValueError:
             target_limit_proc = max_process or 20
     
+    # Режим «Сначала свежие»
+    target_freshness_mode = (freshness_mode or database.get_config_value("freshness_mode") or "off").lower()
+    if target_freshness_mode not in FRESHNESS_MODES:
+        target_freshness_mode = "off"
+    raw_days = freshness_max_days if freshness_max_days is not None else database.get_config_value("freshness_max_days")
+    try:
+        target_freshness_days = int(raw_days) if raw_days is not None else 7
+    except ValueError:
+        target_freshness_days = 7
+    if target_freshness_mode == "fresh_first":
+        logger.info(f"Режим «Сначала свежие»: ярусы {freshness_tiers(target_freshness_days)} дн.")
+
     logger.info(f"Параметры автоостановки: критерий '{target_stop_condition}', лимит откликов: {target_limit_apps}, лимит оценок: {target_limit_proc}")
     
     # 2. Инициализация БД
@@ -332,62 +415,25 @@ def run_pipeline(queries: List[str] = None, area_id: str = None,
             "failed": 0
         }
         
-        # 4. Сбор вакансий: рекомендации hh.ru по всем/выбранным резюме
-        all_found_vacancies = {}
-        stopped_by_user = False
-        
-        for cand_res in candidate_resumes:
-            if should_stop and should_stop():
-                stopped_by_user = True
-                break
-            r_id = cand_res.get("id")
-            if not r_id or r_id == "local":
-                continue
-            logger.info(f"Сбор рекомендованных вакансий hh.ru для резюме '{cand_res.get('title')}' (ID: {r_id})...")
-            recommended = hh_client.get_recommended_vacancies(
-                resume_id=r_id,
-                area_id=target_area,
-                period_days=3,
-                max_pages=2 if len(candidate_resumes) > 1 else 3
-            )
-            for v in recommended:
-                all_found_vacancies[v["id"]] = v
-            logger.info(f"Найдено {len(recommended)} рекомендаций для резюме '{cand_res.get('title')}'. Всего уникальных: {len(all_found_vacancies)}")
-                
-        # Дополнительный поиск по текстовым запросам (если указаны)
-        if not stopped_by_user and target_queries:
-            for query in target_queries:
-                if not query or not query.strip():
-                    continue
-                if should_stop and should_stop():
-                    logger.info("Поиск вакансий остановлен по запросу пользователя.")
-                    stopped_by_user = True
-                    break
-                logger.info(f"Выполняется дополнительный поиск по запросу: '{query}'...")
-                found = hh_client.search_vacancies(query, area_id=target_area, period_days=3, max_pages=1)
-                for v in found:
-                    all_found_vacancies[v["id"]] = v
-                
-        stats["searched"] = len(all_found_vacancies)
-        logger.info(f"Всего уникальных вакансий для анализа: {stats['searched']}")
-        
-        # 5. Анализ каждой найденной вакансии
-        if not stopped_by_user:
-            user_saved_answers = database.get_user_profile_answers()
-            for vacancy_id, base_info in all_found_vacancies.items():
+        # 4. Сбор вакансий: рекомендации hh.ru по всем/выбранным резюме + текстовые запросы
+        user_saved_answers = database.get_user_profile_answers()
+
+        def process_batch(vacancies: List[Dict[str, Any]]) -> Optional[str]:
+            """Обрабатывает вакансии по очереди. Возвращает причину остановки или None, если пачка исчерпана."""
+            for base_info in vacancies:
+                vacancy_id = base_info["id"]
                 if should_stop and should_stop():
                     logger.info("Обработка вакансий остановлена по запросу пользователя.")
-                    stopped_by_user = True
-                    break
-                    
+                    return "user"
+
                 title = base_info["title"]
                 company = base_info["company"]
-                
+
                 if database.is_vacancy_processed(vacancy_id):
                     logger.info(f"Пропуск: вакансия {vacancy_id} ({title} - {company}) уже есть в БД.")
                     stats["already_known"] += 1
                     continue
-                    
+
                 # Проверка лимитов остановки перед обработкой следующей вакансии
                 stop_by_processed = (
                     target_stop_condition in ("processed", "both")
@@ -404,36 +450,34 @@ def run_pipeline(queries: List[str] = None, area_id: str = None,
                 if stop_by_processed:
                     logger.info(f"🛑 Достигнут лимит оценки вакансий ({stats['processed']} из {target_limit_proc}). Автоостановка конвейера.")
                     stats["stopped_reason"] = "limit_processed"
-                    break
+                    return "limit"
 
                 if stop_by_applied:
                     logger.info(f"🛑 Достигнут лимит откликов ({effective_applied} из {target_limit_apps}). Автоостановка конвейера.")
                     stats["stopped_reason"] = "limit_applications"
-                    break
-                    
+                    return "limit"
+
                 # Мгновенная проверка остановки пользователем
                 if should_stop and should_stop():
                     logger.info("Сканирование немедленно остановлено по кнопке 'Остановить'.")
-                    stopped_by_user = True
-                    break
-                    
+                    return "user"
+
                 stats["processed"] += 1
                 logger.info(f"\n--- Обработка вакансии [{stats['processed']}]: {title} ({company}) [ID: {vacancy_id}] ---")
-                
+
                 if on_step_change:
                     on_step_change({"id": vacancy_id, "title": title, "company": company})
-                    
+
                 # Получаем полные детали вакансии через браузер
                 details = hh_client.get_vacancy_details(vacancy_id)
                 if not details:
                     logger.warning(f"Не удалось получить детали для вакансии {vacancy_id}, пропускаем.")
                     continue
-                    
+
                 # Мгновенная проверка остановки перед запросом к LLM
                 if should_stop and should_stop():
                     logger.info("Сканирование немедленно остановлено перед запросом к LLM.")
-                    stopped_by_user = True
-                    break
+                    return "user"
 
                 # Проверяем, откликнулись ли уже на эту вакансию ранее
                 if details.get("already_applied"):
@@ -448,7 +492,7 @@ def run_pipeline(queries: List[str] = None, area_id: str = None,
                         cover_letter=""
                     )
                     continue
-                    
+
                 # Анализируем вакансию через LLM со сравнением всех резюме кандидата
                 try:
                     analysis = analyzer.analyze_vacancy(
@@ -468,11 +512,7 @@ def run_pipeline(queries: List[str] = None, area_id: str = None,
                         cover_letter=""
                     )
                     stats["failed"] += 1
-                    return {
-                        "status": "error",
-                        "error": "Превышена квота запросов к Gemini API (429 Quota Exceeded). Сканирование остановлено.",
-                        "stats": stats
-                    }
+                    return "quota"
                 except Exception as llm_err:
                     logger.error(f"Ошибка LLM при анализе вакансии {vacancy_id} ({title}): {llm_err}")
                     database.save_vacancy(
@@ -486,7 +526,7 @@ def run_pipeline(queries: List[str] = None, area_id: str = None,
                     )
                     stats["failed"] += 1
                     continue
-                
+
                 decision = decide_and_apply(
                     hh_client, analyzer, vacancy_id, details, analysis, candidate_resumes,
                     threshold=target_threshold,
@@ -501,8 +541,7 @@ def run_pipeline(queries: List[str] = None, area_id: str = None,
                     logger.info(f"Причина: {analysis.reasoning}")
                     if decision.stopped:
                         logger.info("Обработка вакансий остановлена перед откликом.")
-                        stopped_by_user = True
-                        break
+                        return "user"
                     if decision.status == "needs_answers":
                         logger.info(f"Вакансия {vacancy_id} сохранена со статусом 'needs_answers' (требуются ответы).")
                     elif decision.status == "new":
@@ -532,15 +571,67 @@ def run_pipeline(queries: List[str] = None, area_id: str = None,
                         and effective_applied >= target_limit_apps):
                     logger.info(f"🛑 Достигнут лимит откликов ({effective_applied} из {target_limit_apps}). Автоостановка конвейера.")
                     stats["stopped_reason"] = "limit_applications"
-                    break
+                    return "limit"
 
                 if (target_stop_condition in ("processed", "both") 
                         and target_limit_proc > 0 
                         and stats["processed"] >= target_limit_proc):
                     logger.info(f"🛑 Достигнут лимит оценки вакансий ({stats['processed']} из {target_limit_proc}). Автоостановка конвейера.")
                     stats["stopped_reason"] = "limit_processed"
+                    return "limit"
+            return None
+
+        searched_ids = set()
+
+        def collect(period_days: int, order_by: Optional[str], rec_pages: int, query_pages: int) -> Optional[Dict[str, Dict[str, Any]]]:
+            found = collect_candidates(
+                hh_client, candidate_resumes, target_queries, target_area,
+                period_days=period_days, order_by=order_by,
+                rec_pages=rec_pages, query_pages=query_pages, should_stop=should_stop
+            )
+            if found is not None:
+                searched_ids.update(found)
+                stats["searched"] = len(searched_ids)
+            return found
+
+        stop_reason = None
+        if target_freshness_mode == "fresh_first":
+            seen_ids = set()
+            tiers = freshness_tiers(target_freshness_days)
+            for tier_days in tiers:
+                logger.info(f"🕐 Ярус свежести: вакансии, созданные за последние {tier_days} дн.")
+                stats["tiers_reached"] = tier_days
+                found = collect(tier_days, "publication_time", TIER_MAX_PAGES[tier_days], TIER_MAX_PAGES[tier_days])
+                if found is None:
+                    stop_reason = "user"
                     break
-                
+                batch = select_tier_vacancies(found, tier_days, seen_ids, datetime.now(timezone.utc))
+                seen_ids.update(v["id"] for v in batch)
+                logger.info(f"Ярус ≤{tier_days} дн.: {len(batch)} новых кандидатов (из {len(found)} в выдаче)")
+                stop_reason = process_batch(batch)
+                if stop_reason:
+                    break
+                if tier_days != tiers[-1]:
+                    logger.info(f"Ярус ≤{tier_days} дн. исчерпан, лимит не достигнут — расширяем окно.")
+                else:
+                    logger.info(f"Ярус ≤{tier_days} дн. исчерпан — это максимальная глубина свежести.")
+        else:
+            rec_pages = 2 if len(candidate_resumes) > 1 else 3
+            found = collect(3, None, rec_pages, 1)
+            if found is None:
+                stop_reason = "user"
+            else:
+                logger.info(f"Всего уникальных вакансий для анализа: {len(found)}")
+                stop_reason = process_batch(list(found.values()))
+
+        if stop_reason == "quota":
+            return {
+                "status": "error",
+                "error": "Превышена квота запросов к Gemini API (429 Quota Exceeded). Сканирование остановлено.",
+                "stats": stats
+            }
+        stopped_by_user = stop_reason == "user"
+
         # 6. Итоговый отчет
         logger.info("\n=== РАБОТА СЕРВИСА ЗАВЕРШЕНА ===")
         logger.info(f"Найдено вакансий в поиске: {stats['searched']}")

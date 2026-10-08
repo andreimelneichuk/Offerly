@@ -1,10 +1,12 @@
 import os
 import re
+import json
 import socket
 import subprocess
 import logging
 import time
 import threading
+from datetime import datetime, timedelta, timezone
 from typing import List, Dict, Any, Tuple, Optional
 from playwright.sync_api import sync_playwright
 from src.core.paths import get_app_data_dir
@@ -738,127 +740,142 @@ class HHBrowserClient:
                 page.close()
             return {}
 
-    def get_recommended_vacancies(self, resume_id: str, area_id: str = "113", period_days: int = 3, max_pages: int = 3) -> List[Dict[str, Any]]:
-        """Получает список рекомендованных (подходящих) вакансий от hh.ru для конкретного резюме."""
-        logger.info(f"Получение рекомендованных вакансий для резюме {resume_id}...")
+    @staticmethod
+    def _parse_hh_time(value: Any) -> Optional[datetime]:
+        """Разбирает время hh: строку ISO либо объект вида {"$": "...", "@timestamp": ...}."""
+        if isinstance(value, dict):
+            value = value.get("$") or value.get("@timestamp")
+        if value is None or value == "":
+            return None
+        try:
+            if isinstance(value, (int, float)):
+                return datetime.fromtimestamp(value, tz=timezone.utc)
+            parsed = datetime.fromisoformat(str(value))
+            # hh отдаёт время с часовым поясом; без него считаем московским
+            return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone(timedelta(hours=3)))
+        except (ValueError, OverflowError, OSError):
+            return None
+
+    @classmethod
+    def parse_serp_state(cls, state: Dict[str, Any]) -> Optional[List[Dict[str, Any]]]:
+        """Извлекает вакансии с датами из JSON HH-Lux-InitialState страницы поиска."""
+        result = (state or {}).get("vacancySearchResult")
+        if not isinstance(result, dict) or not isinstance(result.get("vacancies"), list):
+            return None
+        vacancies = []
+        for item in result["vacancies"]:
+            vacancy_id = str(item.get("vacancyId") or "")
+            if not vacancy_id:
+                continue
+            company = item.get("company") or {}
+            vacancies.append({
+                "id": vacancy_id,
+                "title": (item.get("name") or "").strip(),
+                "company": (company.get("visibleName") or company.get("name") or "Не указано").strip(),
+                "alternate_url": f"https://hh.ru/vacancy/{vacancy_id}",
+                "published_at": cls._parse_hh_time(item.get("publicationTime")),
+                "created_at": cls._parse_hh_time(item.get("creationTime")),
+                "responses_count": item.get("responsesCount"),
+            })
+        return vacancies
+
+    def _read_serp_state(self, page) -> Optional[List[Dict[str, Any]]]:
+        try:
+            raw = page.evaluate(
+                "() => { const t = document.querySelector('template#HH-Lux-InitialState'); return t ? t.content.textContent : null; }"
+            )
+            if not raw:
+                return None
+            return self.parse_serp_state(json.loads(raw))
+        except Exception as e:
+            logger.info(f"Не удалось разобрать HH-Lux-InitialState, используем DOM: {e}")
+            return None
+
+    def _read_serp_dom(self, page) -> List[Dict[str, Any]]:
+        vacancies = []
+        for card in page.query_selector_all('[data-qa="serp-item__title"]'):
+            title = card.text_content().strip()
+            href = card.get_attribute("href") or ""
+            match = re.search(r'/vacancy/(\d+)', href)
+            if not match:
+                continue
+            vacancy_id = match.group(1)
+            company = "Не указано"
+            parent = card.evaluate_handle("el => el.closest('[data-qa=\"vacancy-serp__vacancy\"]')")
+            if parent:
+                employer_elem = parent.as_element().query_selector('[data-qa="vacancy-serp__vacancy-employer"]')
+                if employer_elem:
+                    company = employer_elem.text_content().strip()
+            vacancies.append({
+                "id": vacancy_id,
+                "title": title,
+                "company": company,
+                "alternate_url": f"https://hh.ru/vacancy/{vacancy_id}"
+            })
+        return vacancies
+
+    def _collect_serp(self, base_url: str, max_pages: int, label: str, wait_timeout: int) -> List[Dict[str, Any]]:
+        """Обходит страницы выдачи hh.ru и собирает вакансии (с датами, если доступно состояние страницы)."""
         vacancies = []
         try:
             with self._lock:
                 self._ensure_started()
                 page = self.context.new_page()
-                
-                base_url = f"https://hh.ru/search/vacancy?resume={resume_id}"
-                if area_id and area_id != "113":
-                    base_url += f"&area={area_id}"
-                if period_days:
-                    base_url += f"&search_period={period_days}"
-                
+
                 for current_page in range(max_pages):
                     url = f"{base_url}&page={current_page}"
-                    logger.info(f"Переход на страницу рекомендаций {current_page}: {url}")
+                    logger.info(f"Переход на страницу {label} {current_page}: {url}")
                     try:
                         page.goto(url, wait_until="domcontentloaded", timeout=15000)
                     except Exception as goto_err:
-                        logger.warning(f"Предупреждение навигации рекомендаций {current_page}: {goto_err}")
-                    
+                        logger.warning(f"Предупреждение навигации {label} {current_page}: {goto_err}")
+
                     try:
-                        page.wait_for_selector('[data-qa="serp-item__title"]', timeout=4000)
+                        page.wait_for_selector('[data-qa="serp-item__title"]', timeout=wait_timeout)
                     except Exception:
-                        logger.info("Не удалось дождаться карточек вакансий на странице рекомендаций.")
-                    
-                    cards = page.query_selector_all('[data-qa="serp-item__title"]')
-                    logger.info(f"Найдено {len(cards)} карточек рекомендаций на странице {current_page}")
-                    
-                    if not cards:
+                        logger.info(f"Не удалось дождаться карточек вакансий на странице {label}.")
+
+                    found = self._read_serp_state(page)
+                    if found is None:
+                        found = self._read_serp_dom(page)
+                    logger.info(f"Найдено {len(found)} карточек {label} на странице {current_page}")
+
+                    if not found:
                         break
-                        
-                    for card in cards:
-                        title = card.text_content().strip()
-                        href = card.get_attribute("href") or ""
-                        match = re.search(r'/vacancy/(\d+)', href)
-                        if match:
-                            vacancy_id = match.group(1)
-                            company = "Не указано"
-                            parent = card.evaluate_handle("el => el.closest('[data-qa=\"vacancy-serp__vacancy\"]')")
-                            if parent:
-                                employer_elem = parent.as_element().query_selector('[data-qa="vacancy-serp__vacancy-employer"]')
-                                if employer_elem:
-                                    company = employer_elem.text_content().strip()
-                            
-                            vacancies.append({
-                                "id": vacancy_id,
-                                "title": title,
-                                "company": company,
-                                "alternate_url": f"https://hh.ru/vacancy/{vacancy_id}"
-                            })
-                            
+                    vacancies.extend(found)
+
                 page.close()
         except Exception as e:
-            logger.error(f"Исключение при получении рекомендованных вакансий: {e}")
+            logger.error(f"Исключение при сборе {label}: {e}")
             if 'page' in locals() and not page.is_closed():
                 page.close()
+        return vacancies
+
+    def get_recommended_vacancies(self, resume_id: str, area_id: str = "113", period_days: int = 3, max_pages: int = 3,
+                                  order_by: Optional[str] = None) -> List[Dict[str, Any]]:
+        """Получает список рекомендованных (подходящих) вакансий от hh.ru для конкретного резюме."""
+        logger.info(f"Получение рекомендованных вакансий для резюме {resume_id}...")
+        base_url = f"https://hh.ru/search/vacancy?resume={resume_id}"
+        if area_id and area_id != "113":
+            base_url += f"&area={area_id}"
+        if period_days:
+            base_url += f"&search_period={period_days}"
+        if order_by:
+            base_url += f"&order_by={order_by}"
+        vacancies = self._collect_serp(base_url, max_pages, "рекомендаций", wait_timeout=4000)
         logger.info(f"Найдено всего {len(vacancies)} рекомендованных вакансий для резюме {resume_id}")
         return vacancies
 
-    def search_vacancies(self, query: str, area_id: str = "113", period_days: int = 3, max_pages: int = 2) -> List[Dict[str, Any]]:
+    def search_vacancies(self, query: str, area_id: str = "113", period_days: int = 3, max_pages: int = 2,
+                         order_by: Optional[str] = None) -> List[Dict[str, Any]]:
         """Ищет вакансии через веб-поиск и парсит результаты."""
         logger.info(f"Поиск вакансий по запросу '{query}'...")
-        vacancies = []
-        try:
-            with self._lock:
-                self._ensure_started()
-                page = self.context.new_page()
-                
-                import urllib.parse
-                safe_query = urllib.parse.quote(query)
-                search_url = f"https://hh.ru/search/vacancy?text={safe_query}&area={area_id}&search_period={period_days}"
-                
-                for current_page in range(max_pages):
-                    url = f"{search_url}&page={current_page}"
-                    logger.info(f"Переход на страницу поиска {current_page}: {url}")
-                    try:
-                        page.goto(url, wait_until="domcontentloaded", timeout=15000)
-                    except Exception as goto_err:
-                        logger.warning(f"Предупреждение навигации поиска {current_page}: {goto_err}")
-                    
-                    try:
-                        page.wait_for_selector('[data-qa="serp-item__title"]', timeout=3000)
-                    except Exception:
-                        logger.info("Не удалось дождаться карточек вакансий. Возможно, их нет.")
-                    
-                    cards = page.query_selector_all('[data-qa="serp-item__title"]')
-                    logger.info(f"Найдено {len(cards)} карточек на странице {current_page}")
-                    
-                    if not cards:
-                        logger.info("Вакансий больше не найдено на этой странице.")
-                        break
-                        
-                    for card in cards:
-                        title = card.text_content().strip()
-                        href = card.get_attribute("href") or ""
-                        match = re.search(r'/vacancy/(\d+)', href)
-                        if match:
-                            vacancy_id = match.group(1)
-                            
-                            company = "Не указано"
-                            parent = card.evaluate_handle("el => el.closest('[data-qa=\"vacancy-serp__vacancy\"]')")
-                            if parent:
-                                employer_elem = parent.as_element().query_selector('[data-qa="vacancy-serp__vacancy-employer"]')
-                                if employer_elem:
-                                    company = employer_elem.text_content().strip()
-                            
-                            vacancies.append({
-                                "id": vacancy_id,
-                                "title": title,
-                                "company": company,
-                                "alternate_url": f"https://hh.ru/vacancy/{vacancy_id}"
-                            })
-                            
-                page.close()
-        except Exception as e:
-            logger.error(f"Исключение при поиске вакансий: {e}")
-            if 'page' in locals() and not page.is_closed():
-                page.close()
+        import urllib.parse
+        safe_query = urllib.parse.quote(query)
+        base_url = f"https://hh.ru/search/vacancy?text={safe_query}&area={area_id}&search_period={period_days}"
+        if order_by:
+            base_url += f"&order_by={order_by}"
+        vacancies = self._collect_serp(base_url, max_pages, "поиска", wait_timeout=3000)
         logger.info(f"Найдено всего {len(vacancies)} вакансий по запросу '{query}'")
         return vacancies
 

@@ -7,6 +7,7 @@ from src.core.config import Config
 from src.db import database
 from src.clients.browser import HHBrowserClient
 from src.clients.llm import LLMAnalyzer, OPENAI_PROVIDER_PRESETS, UNIFIED_PROVIDERS, DEAD_OPENROUTER_MODELS
+from src.pipeline.runner import FRESHNESS_MODES, FRESHNESS_TIERS
 from src.api.state import (
     SearchSettings, SystemSettingsPayload, UserProfileAnswerPayload,
     ModelSyncPayload, ModelSelectPayload, ProviderConfigPayload, CustomProviderCreatePayload,
@@ -99,6 +100,16 @@ def get_settings():
     except ValueError:
         limit_processed = 20
 
+    freshness_mode = database.get_config_value("freshness_mode") or "off"
+    if freshness_mode not in FRESHNESS_MODES:
+        freshness_mode = "off"
+    try:
+        freshness_max_days = int(database.get_config_value("freshness_max_days") or 7)
+    except ValueError:
+        freshness_max_days = 7
+    if freshness_max_days not in FRESHNESS_TIERS:
+        freshness_max_days = 7
+
     return {
         "queries": queries,
         "area_id": area_id,
@@ -116,7 +127,9 @@ def get_settings():
         "openai_model": openai_model,
         "stop_condition": stop_condition,
         "limit_applications": limit_applications,
-        "limit_processed": limit_processed
+        "limit_processed": limit_processed,
+        "freshness_mode": freshness_mode,
+        "freshness_max_days": freshness_max_days
     }
 
 @router.post("/api/settings")
@@ -182,6 +195,10 @@ def save_settings(settings: SearchSettings):
         database.set_config_value("limit_applications", str(settings.limit_applications))
     if settings.limit_processed is not None:
         database.set_config_value("limit_processed", str(settings.limit_processed))
+    if settings.freshness_mode in FRESHNESS_MODES:
+        database.set_config_value("freshness_mode", settings.freshness_mode)
+    if settings.freshness_max_days in FRESHNESS_TIERS:
+        database.set_config_value("freshness_max_days", str(settings.freshness_max_days))
         
     # Сбрасываем кэш проверки LLM чтобы перепроверить новые ключи
     LLMAnalyzer._initialized_keys = False

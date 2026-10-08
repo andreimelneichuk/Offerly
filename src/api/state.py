@@ -95,6 +95,8 @@ class SearchSettings(BaseModel):
     stop_condition: Optional[str] = "both"
     limit_applications: Optional[int] = 10
     limit_processed: Optional[int] = 20
+    freshness_mode: Optional[str] = None
+    freshness_max_days: Optional[int] = None
 
 class SystemSettingsPayload(BaseModel):
     system_prompt: Optional[str] = None
