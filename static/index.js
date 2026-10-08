@@ -1097,6 +1097,7 @@ async function loadSettingsImpl() {
         userSettings = await response.json();
         
         document.getElementById("queries-input").value = userSettings.queries.join(", ");
+        autoFitTextarea(document.getElementById("queries-input"));
         document.getElementById("area-select").value = userSettings.area_id;
         document.getElementById("threshold-range").value = userSettings.threshold;
         document.getElementById("threshold-val").textContent = `${userSettings.threshold}%`;
@@ -3817,10 +3818,13 @@ function openModal(job) {
     }
     document.getElementById("modal-vacancy-meta").textContent = metaText;
     document.getElementById("modal-vacancy-link").setAttribute("href", `https://hh.ru/vacancy/${job.id}`);
-    document.getElementById("modal-reasoning-text").textContent = job.reasoning || "Обоснование отсутствует.";
+    document.getElementById("modal-reasoning-text").innerHTML = escapeHtml(job.reasoning || "Обоснование отсутствует.")
+        .replace(/\*\*(.+?)\*\*/g, "<b>$1</b>")
+        .replace(/\n/g, "<br>");
     
     const textarea = document.getElementById("modal-cover-letter-input");
     textarea.value = job.cover_letter || "";
+    requestAnimationFrame(() => autoFitTextarea(textarea));
     
     document.getElementById("modal-score-val").textContent = `${job.match_score}%`;
     const circle = document.getElementById("modal-progress-bar");
@@ -3907,11 +3911,11 @@ function openModal(job) {
                 const isUserReq = q.requires_user_input;
                 let badgeHtml;
                 if (isUserReq) {
-                    badgeHtml = `<span class="badge" style="background: rgba(239,68,68,0.2); color: #f87171; font-size: 10px; padding: 2px 6px;">⚠️ Требуется ваш ответ</span>`;
+                    badgeHtml = `<span class="badge" style="background: rgba(239,68,68,0.2); color: #f87171; font-size: 10px; padding: 2px 6px; white-space: nowrap; flex-shrink: 0;">⚠️ Требуется ваш ответ</span>`;
                 } else if (q.answered_by_user) {
-                    badgeHtml = `<span class="badge" style="background: rgba(56,189,248,0.2); color: #7dd3fc; font-size: 10px; padding: 2px 6px;">✍️ Ваш ответ</span>`;
+                    badgeHtml = `<span class="badge" style="background: rgba(56,189,248,0.2); color: #7dd3fc; font-size: 10px; padding: 2px 6px; white-space: nowrap; flex-shrink: 0;">✍️ Ваш ответ</span>`;
                 } else {
-                    badgeHtml = `<span class="badge" style="background: rgba(16,185,129,0.2); color: #34d399; font-size: 10px; padding: 2px 6px;">✨ ИИ уверен (${q.confidence || 90}%)</span>`;
+                    badgeHtml = `<span class="badge" style="background: rgba(16,185,129,0.2); color: #34d399; font-size: 10px; padding: 2px 6px; white-space: nowrap; flex-shrink: 0;">✨ ИИ уверен (${q.confidence || 90}%)</span>`;
                 }
                 
                 item.innerHTML = `
@@ -3921,9 +3925,12 @@ function openModal(job) {
                         </label>
                         ${badgeHtml}
                     </div>
-                    <textarea class="question-answer-input" data-qid="${escapeHtml(q.id || `q_${idx}`)}" data-qtext="${escapeHtml(q.question_text || q.text || '')}" rows="2" style="width: 100%; box-sizing: border-box; padding: 6px 10px; font-size: 12px; background: rgba(0,0,0,0.4); border: 1px solid ${isUserReq ? 'rgba(239,68,68,0.5)' : 'rgba(255,255,255,0.15)'}; border-radius: 6px; color: white; resize: vertical;">${escapeHtml(q.answer || '')}</textarea>
+                    <textarea class="question-answer-input" data-qid="${escapeHtml(q.id || `q_${idx}`)}" data-qtext="${escapeHtml(q.question_text || q.text || '')}" rows="1" style="width: 100%; box-sizing: border-box; padding: 6px 10px; font-size: 12px; background: rgba(0,0,0,0.4); border: 1px solid ${isUserReq ? 'rgba(239,68,68,0.5)' : 'rgba(255,255,255,0.15)'}; border-radius: 6px; color: white; resize: none; overflow: hidden;">${escapeHtml(q.answer || '')}</textarea>
                 `;
                 qList.appendChild(item);
+                const ta = item.querySelector("textarea");
+                ta.addEventListener("input", () => autoFitTextarea(ta));
+                requestAnimationFrame(() => autoFitTextarea(ta));
             });
         }
     } else {
@@ -5265,6 +5272,7 @@ async function doGenerateCoverLetter(job, textarea, btn, btnText, btnIcon, hintE
         const data = await response.json();
         if (response.ok && data.status === "ok") {
             textarea.value = data.cover_letter;
+            autoFitTextarea(textarea);
             job.cover_letter = data.cover_letter;
             const found = currentJobs.find(j => String(j.id) === String(job.id));
             if (found) found.cover_letter = data.cover_letter;
@@ -5323,3 +5331,14 @@ function initLiquidGlassInteractivity() {
         }
     }, { passive: true });
 }
+
+// Растягивает textarea под текст, чтобы внутри модалки не было вложенных скроллов
+function autoFitTextarea(el) {
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = (el.scrollHeight + 2) + "px";
+}
+
+document.addEventListener("input", (e) => {
+    if (e.target && (e.target.id === "modal-cover-letter-input" || e.target.id === "queries-input")) autoFitTextarea(e.target);
+});

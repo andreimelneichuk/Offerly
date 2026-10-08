@@ -776,7 +776,7 @@ button:disabled:hover {
    ========================================================================== */
 .vacancies-section {
     padding: 24px;
-    flex-grow: 1;
+    flex: 1 1 0;
     display: flex;
     flex-direction: column;
     min-height: 440px;
@@ -804,8 +804,8 @@ button:disabled:hover {
     flex-direction: column;
     gap: 8px;
     overflow-y: auto;
-    flex-grow: 1;
-    max-height: calc(100vh - 350px);
+    flex: 1 1 0;
+    min-height: 0;
     padding-right: 4px;
 }
 
@@ -1205,6 +1205,18 @@ button:disabled:hover {
     animation: modalPop 0.35s var(--ease-spring);
 }
 
+/* Если у модалки есть .modal-body — скроллится только он, шапка и кнопки
+   остаются на месте, а вложенные списки не заводят собственных скроллов. */
+.modal-content:has(> .modal-body) {
+    overflow: hidden;
+}
+
+.modal-content > .modal-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+}
+
 @keyframes modalPop {
     from {
         transform: scale(0.94) translateY(16px);
@@ -1375,6 +1387,57 @@ button:disabled:hover {
     flex-grow: 1;
     box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.35);
     transition: border-color var(--transition-fast), box-shadow var(--transition-fast);
+}
+
+.modal-right > * {
+    flex-shrink: 0;
+}
+
+#modal-cover-letter-input {
+    min-height: 200px;
+    flex-grow: 0;
+}
+
+/* Модалка вакансии: фиксированная высота, по одному скроллу на колонку,
+   кнопки всегда видны внизу — без вложенных скроллов внутри блоков. */
+#vacancy-modal .modal-content {
+    height: 88vh;
+    overflow: hidden;
+    gap: 16px;
+}
+
+#vacancy-modal .modal-body {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+}
+
+#vacancy-modal .modal-grid {
+    flex: 1;
+    min-height: 0;
+}
+
+#vacancy-modal .modal-left,
+#vacancy-modal .modal-right {
+    min-height: 0;
+    overflow-y: auto;
+    padding-right: 6px;
+}
+
+#vacancy-modal .reasoning-box {
+    max-height: none;
+    overflow: visible;
+    flex-shrink: 0;
+}
+
+#vacancy-modal .modal-left > * {
+    flex-shrink: 0;
+}
+
+#vacancy-modal .modal-actions {
+    margin-top: 0;
+    padding-top: 14px;
+    border-top: 1px solid rgba(255, 255, 255, 0.06);
 }
 
 .modal-right textarea:focus {
@@ -1695,6 +1758,13 @@ button:disabled:hover {
     }
     .modal-grid {
         grid-template-columns: 1fr;
+    }
+    #vacancy-modal .modal-grid {
+        overflow-y: auto;
+    }
+    #vacancy-modal .modal-left,
+    #vacancy-modal .modal-right {
+        overflow: visible;
     }
 }
 
@@ -2698,3 +2768,10 @@ button:disabled:hover {
 
 
 
+
+/* Ключевые слова: без ручного ресайза, растёт под текст до разумного предела */
+#queries-input {
+    resize: none;
+    max-height: 140px;
+    overflow-y: auto;
+}
