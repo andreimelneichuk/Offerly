@@ -3105,22 +3105,6 @@ function renderJobsList(append = false) {
             let statusLabel = getStatusLabel(job.status);
             const logoHtml = getCompanyLogoHtml(job.company);
             
-            let quickBtnHtml = "";
-            if (job.status !== "applied" && job.status !== "already_applied") {
-                const genBtnHtml = (job.status === "ignored" && !job.cover_letter)
-                    ? `<button class="btn btn-secondary" style="font-size: 11px; padding: 4px 8px; border-radius: var(--radius-pill); border-color: rgba(168, 85, 247, 0.4); background: rgba(168, 85, 247, 0.15); color: #d8b4fe; white-space: nowrap;" onclick="event.stopPropagation(); window.handleGenerateLetterQuick('${job.id}')" title="Сгенерировать сопроводительное письмо с ИИ">✨ Письмо</button>`
-                    : '';
-                quickBtnHtml = `${genBtnHtml}<button class="btn btn-secondary" style="font-size: 11px; padding: 4px 10px; border-radius: var(--radius-pill); border-color: rgba(99, 102, 241, 0.4); background: rgba(99, 102, 241, 0.15); color: #c7d2fe; white-space: nowrap;" onclick="event.stopPropagation(); window.handleQuickApplyFromCard('${job.id}', this)" title="Сгенерировать письмо, ответить на вопросы и отправить">⚡ ИИ-отклик</button>`;
-            }
-            
-            const resumeBadgeHtml = job.applied_resume_title 
-                ? `<span class="resume-badge" style="font-size: 11px; background: rgba(56, 189, 248, 0.12); color: #38bdf8; border: 1px solid rgba(56, 189, 248, 0.25); border-radius: var(--radius-pill); padding: 2px 7px; font-weight: 500; display: inline-flex; align-items: center; gap: 4px; white-space: nowrap;" title="Резюме, выбранное для этого отклика">📄 ${escapeHtml(job.applied_resume_title)}</span>` 
-                : '';
-
-            const modelBadgeHtml = (job.analyzed_by_provider || job.analyzed_by_model)
-                ? `<span class="model-badge" style="font-size: 11px; background: rgba(168, 85, 247, 0.12); color: #c084fc; border: 1px solid rgba(168, 85, 247, 0.25); border-radius: var(--radius-pill); padding: 2px 7px; font-weight: 500; display: inline-flex; align-items: center; gap: 4px; white-space: nowrap;" title="Модель и провайдер анализа">🤖 ${escapeHtml(job.analyzed_by_provider ? job.analyzed_by_provider + (job.analyzed_by_model ? ' (' + job.analyzed_by_model + ')' : '') : job.analyzed_by_model)}</span>`
-                : '';
-
             let scoreTooltip = `${job.match_score}% Match`;
             if (job.scores_data) {
                 try {
@@ -3133,20 +3117,14 @@ function renderJobsList(append = false) {
             }
 
             card.innerHTML = `
-                <div style="display: flex; align-items: center; gap: 14px; flex: 1; min-width: 0;">
+                <div class="v-main">
                     ${logoHtml}
                     <div class="v-info" style="flex: 1; min-width: 0;">
                         <h4 class="v-title" style="margin-bottom: 3px; font-weight: 600; line-height: 1.3; color: white;">${escapeHtml(job.title)}</h4>
-                        <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
-                            <span class="v-company-salary" style="font-size: 13px; color: var(--text-secondary);">${escapeHtml(job.company)}</span>
-                            ${resumeBadgeHtml}
-                            ${modelBadgeHtml}
-                            <a href="https://hh.ru/vacancy/${job.id}" target="_blank" class="v-link" onclick="event.stopPropagation()">Открыть на hh.ru ↗</a>
-                        </div>
+                        <span class="v-company-salary">${escapeHtml(job.company)}</span>
                     </div>
                 </div>
-                <div class="v-actions" style="display: flex; align-items: center; gap: 8px; flex-shrink: 0;">
-                    ${quickBtnHtml}
+                <div class="v-actions">
                     <span class="score-badge ${scoreClass}" title="${escapeHtml(scoreTooltip)}">${job.match_score}% Match</span>
                     <span class="status-badge status-${job.status}">${statusLabel}</span>
                 </div>
@@ -3187,13 +3165,15 @@ function openModal(job) {
     const modal = document.getElementById("vacancy-modal");
     
     document.getElementById("modal-vacancy-title").textContent = job.title;
-    let metaText = job.company;
-    if (job.applied_resume_title) metaText += ` • 📄 Резюме: ${job.applied_resume_title}`;
+    const metaLines = [`<span>${escapeHtml(job.company || "")}</span>`];
+    if (job.applied_resume_title) metaLines.push(`<span>📄 Резюме: ${escapeHtml(job.applied_resume_title)}</span>`);
     if (job.analyzed_by_provider || job.analyzed_by_model) {
-        const provStr = job.analyzed_by_provider ? `${job.analyzed_by_provider} (${job.analyzed_by_model || ''})` : job.analyzed_by_model;
-        metaText += ` • 🤖 Анализ: ${provStr}`;
+        const provStr = job.analyzed_by_provider
+            ? job.analyzed_by_provider + (job.analyzed_by_model ? ` (${job.analyzed_by_model})` : "")
+            : job.analyzed_by_model;
+        metaLines.push(`<span>🤖 Анализ: ${escapeHtml(provStr)}</span>`);
     }
-    document.getElementById("modal-vacancy-meta").textContent = metaText;
+    document.getElementById("modal-vacancy-meta").innerHTML = metaLines.join("");
     document.getElementById("modal-vacancy-link").setAttribute("href", `https://hh.ru/vacancy/${job.id}`);
     document.getElementById("modal-reasoning-text").innerHTML = escapeHtml(job.reasoning || "Обоснование отсутствует.")
         .replace(/\*\*(.+?)\*\*/g, "<b>$1</b>")
@@ -3978,7 +3958,7 @@ async function requestQuickApply(body) {
     return { response, data };
 }
 
-async function handleQuickApply(urlOrId, options = {}) {
+async function handleQuickApply(urlOrId) {
     if (!urlOrId) {
         showToast("Пожалуйста, вставьте ссылку на вакансию или её ID.", "error");
         return;
@@ -3988,9 +3968,8 @@ async function handleQuickApply(urlOrId, options = {}) {
 
     const isDryRun = !!userSettings.dry_run;
     if (!isDryRun) {
-        const title = options.title ? `«${options.title}»` : "эту вакансию";
         const confirmed = await showConfirm(
-            `Отправить настоящий отклик на ${title} на hh.ru?\n\nИИ проанализирует вакансию, ответит на вопросы работодателя и отправит отклик. Отменить отправку будет нельзя.`
+            `Отправить настоящий отклик на эту вакансию на hh.ru?\n\nИИ проанализирует вакансию, ответит на вопросы работодателя и отправит отклик. Отменить отправку будет нельзя.`
         );
         if (!confirmed) return;
     }
@@ -4001,17 +3980,11 @@ async function handleQuickApply(urlOrId, options = {}) {
     const btnText = document.getElementById("quick-apply-btn-text");
     const loader = document.getElementById("quick-apply-loader");
     const input = document.getElementById("quick-apply-url-input");
-    const cardBtn = options.cardButton || null;
-    const cardBtnText = cardBtn ? cardBtn.textContent : "";
 
     if (btn) {
         btn.setAttribute("disabled", "true");
         if (btnText) btnText.textContent = "Анализ и отклик...";
         if (loader) loader.classList.remove("hide");
-    }
-    if (cardBtn) {
-        cardBtn.setAttribute("disabled", "true");
-        cardBtn.textContent = "⏳ Отклик...";
     }
 
     showToast("⚡ Запущен анализ вакансии, подготовка письма и ответов на вопросы...", "info");
@@ -4019,8 +3992,8 @@ async function handleQuickApply(urlOrId, options = {}) {
     try {
         const body = {
             url_or_id: urlOrId,
-            resume_id: options.resumeId || userSettings.resume_id,
-            cover_letter: options.coverLetter || null,
+            resume_id: userSettings.resume_id,
+            cover_letter: null,
             force: false
         };
         let { response, data } = await requestQuickApply(body);
@@ -4094,25 +4067,9 @@ async function handleQuickApply(urlOrId, options = {}) {
             if (btnText) btnText.textContent = "Откликнуться с ИИ";
             if (loader) loader.classList.add("hide");
         }
-        if (cardBtn && cardBtn.isConnected) {
-            cardBtn.removeAttribute("disabled");
-            cardBtn.textContent = cardBtnText;
-        }
     }
 }
 window.handleQuickApply = handleQuickApply;
-
-// Быстрый отклик из карточки списка: переиспользуем уже сохранённое (возможно, отредактированное) письмо
-function handleQuickApplyFromCard(jobId, cardButton) {
-    const job = currentJobs.find(j => String(j.id) === String(jobId));
-    return handleQuickApply(jobId, {
-        cardButton,
-        title: job ? job.title : null,
-        coverLetter: job && job.cover_letter ? job.cover_letter : null,
-        resumeId: job && job.applied_resume_id ? job.applied_resume_id : null
-    });
-}
-window.handleQuickApplyFromCard = handleQuickApplyFromCard;
 
 async function doGenerateCoverLetter(job, textarea, btn, btnText, btnIcon, hintElem) {
     if (btn) btn.setAttribute("disabled", "true");
@@ -4146,26 +4103,6 @@ async function doGenerateCoverLetter(job, textarea, btn, btnText, btnIcon, hintE
     }
 }
 
-async function handleGenerateLetterQuick(jobId) {
-    const job = currentJobs.find(j => String(j.id) === String(jobId));
-    const title = job ? job.title : jobId;
-    showToast(`✨ ИИ составляет письмо для "${title}"...`, "info");
-    try {
-        const response = await fetch(`/api/generate-cover-letter/${jobId}`, { method: "POST" });
-        const data = await response.json();
-        if (response.ok && data.status === "ok") {
-            if (job) job.cover_letter = data.cover_letter;
-            showToast(`✅ Письмо для "${title}" готово! Нажмите на вакансию для просмотра.`, "success");
-            renderJobsList(false);
-        } else {
-            showToast("Ошибка при генерации письма: " + (data.message || data.detail || "не удалось составить"), "error");
-        }
-    } catch (e) {
-        console.error("Error generating letter quick:", e);
-        showToast("Сетевая ошибка при генерации письма.", "error");
-    }
-}
-window.handleGenerateLetterQuick = handleGenerateLetterQuick;
 
 /**
  * Liquid Glass Dynamic Specular Highlights & Pointer Morphology

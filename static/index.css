@@ -871,7 +871,8 @@ button:disabled:hover {
     display: flex;
     justify-content: space-between;
     align-items: center;
-    gap: 14px;
+    flex-wrap: wrap;
+    gap: 10px 14px;
     width: 100%;
     min-height: 68px;
     box-sizing: border-box;
@@ -953,11 +954,21 @@ button:disabled:hover {
     text-overflow: ellipsis;
 }
 
+/* Название и компания занимают не меньше 220px; если места не хватает, бейджи уходят на вторую строку */
+.v-main {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    flex: 1 1 220px;
+    min-width: 0;
+}
+
 .v-actions {
     display: flex;
     align-items: center;
     gap: 8px;
     flex-shrink: 0;
+    margin-left: auto;
 }
 
 /* Score Pill Badges */
@@ -1761,6 +1772,9 @@ button:disabled:hover {
     }
     #vacancy-modal .modal-grid {
         overflow-y: auto;
+        /* В одну колонку строки не сжимаются под высоту окна — иначе блоки наезжают друг на друга */
+        grid-auto-rows: max-content;
+        align-content: start;
     }
     #vacancy-modal .modal-left,
     #vacancy-modal .modal-right {
