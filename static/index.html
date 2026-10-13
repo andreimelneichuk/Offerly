@@ -7,7 +7,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&family=Plus+Jakarta+Sans:wght@300;400;500;600;700&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="/static/index.css?v=37">
+    <link rel="stylesheet" href="/static/index.css?v=44">
 </head>
 <body>
     <div class="glass-bg"></div>
@@ -15,52 +15,64 @@
     <div class="glow-orb" id="orb-2"></div>
     <div class="glow-orb" id="orb-3"></div>
     
-    <div class="dashboard-container">
-        <!-- Боковая панель управления -->
-        <aside class="sidebar glass-panel">
+    <div class="app-shell">
+        <!-- Верхняя панель: аккаунт, статус ИИ, справочники и настройки -->
+        <header class="topbar glass-panel">
             <div class="brand">
-                <span class="pulse-dot active" id="bot-status-dot"></span>
+                <span class="pulse-dot" id="bot-status-dot"></span>
                 <h1>HH AI Applier</h1>
             </div>
+            <span id="dryrun-badge" class="topbar-dryrun hide" title="Отклики не отправляются на hh.ru">🧪 Без отправки</span>
 
-            <!-- Раздел авторизации -->
-            <section class="auth-section">
-                <h3>Аккаунт HeadHunter</h3>
-                <div id="auth-status-container" class="auth-box">
-                    <p class="status-text text-muted" id="auth-status-text">Проверка подключения...</p>
-                    <button id="login-btn" class="btn btn-primary btn-glow hide">Открыть браузер для входа</button>
-                    
-                    <div id="user-info" class="user-info hide">
-                        <div class="user-avatar">
-                            <span id="user-initials"></span>
-                        </div>
-                        <div class="user-meta">
-                            <p class="user-name" id="user-fullname"></p>
-                            <p class="user-email" id="user-email-addr"></p>
-                        </div>
+            <div class="topbar-right">
+                <div class="tb-account" id="auth-status-container">
+                    <span class="tb-muted" id="auth-status-text">Проверка подключения…</span>
+                    <button type="button" id="login-btn" class="tb-chip tb-chip-danger hide" title="Авторизация отсутствует">Войти в hh.ru</button>
+                    <div id="user-info" class="tb-chip user-info hide">
+                        <span class="status-dot green"></span>
+                        <span class="user-avatar"><span id="user-initials"></span></span>
+                        <span class="user-name" id="user-fullname"></span>
+                        <span class="hide" id="user-email-addr"></span>
                     </div>
                 </div>
-            </section>
 
-            <!-- Раздел настроек -->
+                <div class="ai-menu">
+                    <button type="button" id="dashboard-ai-status-pill" class="ai-status-pill status-unconfigured" aria-haspopup="true" aria-expanded="false">
+                        <span class="status-dot gray" id="dashboard-ai-status-dot"></span>
+                        <span id="dashboard-ai-status-text">ИИ: проверка…</span>
+                        <svg class="ai-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"></polyline></svg>
+                    </button>
+                    <div id="ai-status-popover" class="ai-popover hide" role="dialog" aria-label="Статус ИИ-провайдеров">
+                        <div id="ai-status-table" class="ai-table"></div>
+                        <button type="button" id="ai-popover-settings-btn" class="ai-popover-link">Настроить провайдеров →</button>
+                    </div>
+                </div>
+
+                <button type="button" class="tb-chip" id="open-profile-answers-btn" title="База ответов на вопросы работодателей">📋 FAQ</button>
+                <button type="button" class="tb-chip tb-icon" id="open-system-settings-btn" title="Системные настройки (LLM и промпт)" aria-label="Системные настройки">⚙️</button>
+            </div>
+        </header>
+
+    <div class="dashboard-container">
+        <!-- Боковая панель: параметры подбора и запуск -->
+        <aside class="sidebar glass-panel">
             <section class="settings-section">
-                <h3>Настройки подбора</h3>
+                <h3>Подбор вакансий</h3>
                 <form id="settings-form">
                     <div class="form-group" id="resume-group">
-                        <label for="resume-select">Резюме для рекомендаций и откликов</label>
-                        <select id="resume-select">
+                        <label for="resume-select">Резюме</label>
+                        <select id="resume-select" title="На основе резюме hh.ru подбирает персональные вакансии">
                             <option value="">Загрузка резюме...</option>
                         </select>
-                        <small style="font-size: 11px; color: var(--text-secondary); margin-top: 4px; display: block;">На основе резюме hh.ru подбирает персональные вакансии</small>
                     </div>
 
                     <div class="form-group">
-                        <label for="queries-input">Доп. ключевые слова (необязательно)</label>
-                        <textarea id="queries-input" rows="2" placeholder="Оставьте пустым для автоподбора всех рекомендаций"></textarea>
+                        <label for="queries-input">Ключевые слова</label>
+                        <textarea id="queries-input" rows="1" placeholder="Пусто — все рекомендации hh.ru"></textarea>
                     </div>
 
                     <div class="form-group">
-                        <label for="area-select">Регион поиска</label>
+                        <label for="area-select">Регион</label>
                         <select id="area-select">
                             <option value="113">Россия (вся)</option>
                             <option value="1">Москва</option>
@@ -80,7 +92,7 @@
 
                     <div class="form-group">
                         <div class="slider-header">
-                            <label for="threshold-range">Порог соответствия (Match Score)</label>
+                            <label for="threshold-range">Порог совпадения</label>
                             <span id="threshold-val" class="badge">75%</span>
                         </div>
                         <input type="range" id="threshold-range" min="0" max="100" value="75">
@@ -88,34 +100,17 @@
 
                     <div class="form-group toggle-group">
                         <label for="dryrun-toggle" class="toggle-label">
-                            <span class="toggle-text">Безопасный режим (Dry Run)</span>
-                            <span class="toggle-sub">Генерация без отправки откликов</span>
+                            <span class="toggle-text">Без отправки (Dry Run)</span>
+                            <span class="toggle-sub">Только анализ и письма</span>
                         </label>
                         <input type="checkbox" id="dryrun-toggle" class="ios-toggle">
                     </div>
-
-                    <div class="form-group" style="margin-top: 16px; display: flex; flex-direction: column; gap: 8px;">
-                        <button type="button" class="btn btn-secondary" id="open-profile-answers-btn" style="width: 100%; display: flex; align-items: center; justify-content: center; gap: 8px;">
-                            <span>📋 База ответов (FAQ)</span>
-                        </button>
-                        <button type="button" class="btn btn-secondary" id="open-system-settings-sidebar-btn" style="width: 100%; display: flex; align-items: center; justify-content: center; gap: 8px;">
-                            <span>⚙️ Системные настройки LLM</span>
-                        </button>
-                    </div>
-
-                    <button type="submit" class="btn btn-secondary" id="save-settings-btn" style="margin-top: 8px;">Сохранить настройки</button>
                 </form>
             </section>
 
-            <!-- Кнопка запуска -->
+            <!-- Кнопка запуска закреплена внизу -->
             <div class="control-actions">
-                <div class="ai-status-indicator" style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; padding: 0 4px; font-size: 12px; color: var(--text-secondary);">
-                    <span style="font-weight: 600;">LLM Провайдеры:</span>
-                    <span id="ai-status-text" style="display: flex; align-items: center; gap: 6px;">
-                        <span id="ai-status-dot" class="pulse-dot"></span> 
-                        <span id="ai-status-label">Проверяем...</span>
-                    </span>
-                </div>
+                <p class="settings-saved-hint" id="settings-saved-hint">Настройки сохраняются автоматически</p>
                 <button id="start-scan-btn" class="btn btn-primary btn-glow btn-large">
                     <span class="btn-text">Запустить сканирование</span>
                     <span class="loader hide"></span>
@@ -152,27 +147,13 @@
 
             <!-- Секция статистики и интерактивных фильтров -->
             <header class="dashboard-header">
-                <div style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px;">
-                    <div style="display: flex; align-items: center; gap: 12px; flex-wrap: wrap;">
-                        <h2>Панель Управления</h2>
-                        <div id="dashboard-ai-status-pill" class="ai-status-pill status-unconfigured" title="Рабочий статус AI провайдеров. Нажмите для настройки">
-                            <span class="status-dot gray" id="dashboard-ai-status-dot"></span>
-                            <span id="dashboard-ai-status-text">AI: проверка...</span>
-                        </div>
-                        <button type="button" id="open-system-settings-btn" class="btn btn-secondary" style="font-size: 12px; padding: 6px 12px; display: flex; align-items: center; gap: 6px; border-color: rgba(99, 102, 241, 0.35); background: rgba(99, 102, 241, 0.15);">
-                            <span>⚙️</span>
-                            <span>Системные настройки (LLM & Промпт)</span>
-                        </button>
-                    </div>
-                    <span id="dryrun-badge" class="badge hide" style="background: rgba(168, 85, 247, 0.15); border: 1px solid rgba(168, 85, 247, 0.4); color: #c084fc; padding: 6px 12px; font-size: 12px; border-radius: 8px;">🧪 Тестовый режим (Dry Run): Отклики не отправляются на hh.ru</span>
-                </div>
-                <div class="stats-grid" style="grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));">
+                <div class="stats-grid">
                     <div class="stat-card glass-panel stat-filter-btn active" data-filter="all">
                         <p class="stat-label">Всего найдено</p>
                         <h3 class="stat-value" id="stat-total">0</h3>
                     </div>
                     <div class="stat-card glass-panel accent-green stat-filter-btn" data-filter="matched">
-                        <p class="stat-label">Подошли (Match)</p>
+                        <p class="stat-label">Подошли</p>
                         <h3 class="stat-value text-green" id="stat-matched">0</h3>
                     </div>
                     <div class="stat-card glass-panel accent-yellow stat-filter-btn" data-filter="needs_answers">
@@ -194,7 +175,7 @@
                 </div>
 
                 <!-- Быстрый ИИ-отклик по ссылке на вакансию -->
-                <div class="glass-panel" style="margin-top: 14px; padding: 10px 14px; display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; background: rgba(99, 102, 241, 0.08); border: 1px solid rgba(99, 102, 241, 0.25); border-radius: 12px;">
+                <div class="glass-panel quick-apply-bar" style="padding: 8px 12px; display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; background: rgba(99, 102, 241, 0.08); border: 1px solid rgba(99, 102, 241, 0.25); border-radius: 12px;">
                     <div style="display: flex; align-items: center; gap: 10px; flex: 1; min-width: 260px;">
                         <span style="font-size: 18px;">⚡</span>
                         <input type="text" id="quick-apply-url-input" placeholder="Вставьте ссылку на вакансию hh.ru (или ID) для быстрого ИИ-отклика..." style="flex: 1; background: rgba(0,0,0,0.35); border: 1px solid rgba(255,255,255,0.15); border-radius: 8px; padding: 8px 12px; font-size: 13px; color: white; outline: none;">
@@ -219,11 +200,12 @@
                     <div class="vacancy-card" data-id="placeholder" data-status="new"><div style="display: flex; align-items: center; gap: 14px; flex: 1; min-width: 0;"><div class="company-logo-placeholder">🏢</div><div class="v-info" style="flex: 1;"><h4 class="v-title" style="margin-bottom: 3px; font-weight: 600; line-height: 1.3; color: white;">Загрузка...</h4><p class="v-company-salary" style="font-size: 13px; color: var(--text-secondary);">Идет получение данных</p></div></div><div class="v-actions"><span class="score-badge score-mid">--% Match</span></div></div>
                 </div>
 
-                <div class="load-more-container hide" id="load-more-wrapper" style="display: flex; justify-content: center; margin-top: 16px; margin-bottom: 8px;">
+                <div class="load-more-container hide" id="load-more-wrapper" style="display: flex; justify-content: center; flex-shrink: 0; margin: 8px 0 4px;">
                     <button class="btn btn-secondary" id="load-more-btn" style="padding: 10px 24px; font-size: 13px;">Показать ещё</button>
                 </div>
             </section>
         </main>
+    </div>
     </div>
 
     <!-- Модальное окно редактирования отклика / просмотра деталей -->
@@ -330,20 +312,25 @@
 
                     <!-- Правая колонка: Вопросы работодателя и Сопроводительное письмо -->
                     <div class="modal-right">
-                        <!-- Блок вопросов работодателя -->
-                        <div id="modal-questions-container" class="modal-questions-section hide" style="background: rgba(251, 191, 36, 0.05); border: 1px solid rgba(251, 191, 36, 0.25); border-radius: 10px; padding: 14px 16px; margin-bottom: 16px;">
-                            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
-                                <h4 style="margin: 0; color: #fbbf24; font-size: 14px; display: flex; align-items: center; gap: 6px;">
-                                    <span>❓</span>
-                                    <span>Вопросы работодателя (Тест / Анкета)</span>
-                                </h4>
-                                <span id="modal-questions-count-badge" class="badge" style="background: rgba(251, 191, 36, 0.2); color: #fde047; font-size: 11px;">0 вопросов</span>
+                        <!-- Вопросы, письмо и разбор ИИ — аккордеон: если всё помещается, открыто всё;
+                             иначе открыт один блок, остальные свёрнуты в строку -->
+                        <div id="modal-questions-container" class="acc-panel acc-questions hide">
+                            <div class="acc-head">
+                                <button type="button" class="acc-toggle" id="modal-questions-toggle">
+                                    <span class="acc-title">❓ Вопросы работодателя</span>
+                                    <span id="modal-questions-count-badge" class="badge acc-count">0 вопросов</span>
+                                    <span class="acc-preview" id="modal-questions-preview"></span>
+                                    <span class="acc-chevron" aria-hidden="true">▾</span>
+                                </button>
                             </div>
-                            <p class="text-muted subtext" style="font-size: 11px; margin-bottom: 10px;">ИИ сгенерировал ответы. Вы можете скорректировать их перед откликом:</p>
-                            <div id="modal-questions-list" style="display: flex; flex-direction: column; gap: 12px;"></div>
+                            <div class="acc-body">
+                                <div class="acc-inner"><div class="acc-pad">
+                                    <p class="text-muted subtext">ИИ сгенерировал ответы. Вы можете скорректировать их перед откликом:</p>
+                                    <div id="modal-questions-list" style="display: flex; flex-direction: column; gap: 12px;"></div>
+                                </div></div>
+                            </div>
                         </div>
 
-                        <!-- Письмо и разбор ИИ — аккордеон: открыт один блок, второй свёрнут в строку -->
                         <div id="modal-letter-panel" class="acc-panel">
                             <div class="acc-head">
                                 <button type="button" class="acc-toggle" id="modal-letter-toggle">
@@ -1067,6 +1054,6 @@
     <!-- Контейнер для Toast-уведомлений -->
     <div id="toast-container" class="toast-container"></div>
 
-    <script src="/static/index.js?v=51"></script>
+    <script src="/static/index.js?v=57"></script>
 </body>
 </html>

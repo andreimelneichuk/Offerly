@@ -25,6 +25,8 @@ const itemsPerPage = 50;
 
 // Единые провайдеры и модели
 let unifiedProvidersMap = {}; // provider_id -> provider object
+let vacancyModalRefit = null;
+let loadMoreWrapperEl = null; // «Показать ещё» живёт в конце списка; список перерисовывается через innerHTML — держим ссылку // пересчёт раскладки письма/разбора открытой модалки вакансии
 let cachedCatalogModels = []; // all models for catalog
 let currentCatalogProviderFilter = "all";
 let currentDetailProviderId = null;
@@ -182,10 +184,16 @@ function setupEventListeners() {
     // Слушатели для модального окна лимитов и автоостановки
     initLimitsModalListeners();
 
-    // Сохранение настроек
+    // Настройки подбора сохраняются сами при каждом изменении
     const form = document.getElementById("settings-form");
     if (form) {
-        form.addEventListener("submit", saveSettings);
+        form.addEventListener("submit", (e) => {
+            e.preventDefault();
+            saveSettings();
+        });
+        form.addEventListener("change", () => scheduleSettingsSave(0));
+        const queriesInput = document.getElementById("queries-input");
+        if (queriesInput) queriesInput.addEventListener("input", () => scheduleSettingsSave(800));
     }
 
     // Кнопка запуска сканирования
@@ -320,7 +328,7 @@ function setupEventListeners() {
 
     // Системные настройки LLM
     const openSystemSettingsBtn = document.getElementById("open-system-settings-btn");
-    const openSystemSettingsSidebarBtn = document.getElementById("open-system-settings-sidebar-btn");
+    const aiPopoverSettingsBtn = document.getElementById("ai-popover-settings-btn");
     const systemSettingsModal = document.getElementById("system-settings-modal");
     const closeSystemSettingsBtn = document.getElementById("system-settings-close-btn");
     const cancelSystemSettingsBtn = document.getElementById("system-settings-cancel-btn");
@@ -334,17 +342,33 @@ function setupEventListeners() {
         });
     }
 
-    if (openSystemSettingsSidebarBtn) {
-        openSystemSettingsSidebarBtn.addEventListener("click", () => {
+    if (aiPopoverSettingsBtn) {
+        aiPopoverSettingsBtn.addEventListener("click", () => {
             openSystemSettings();
         });
     }
 
+    // Статус ИИ в верхней панели: по клику — краткая таблица провайдеров
     const dashboardAiStatusPill = document.getElementById("dashboard-ai-status-pill");
-    if (dashboardAiStatusPill) {
-        dashboardAiStatusPill.addEventListener("click", () => {
-            openSystemSettings();
+    const aiStatusPopover = document.getElementById("ai-status-popover");
+    if (dashboardAiStatusPill && aiStatusPopover) {
+        const setAiPopover = (open) => {
+            aiStatusPopover.classList.toggle("hide", !open);
+            dashboardAiStatusPill.setAttribute("aria-expanded", String(open));
+        };
+        dashboardAiStatusPill.addEventListener("click", (e) => {
+            e.stopPropagation();
+            setAiPopover(aiStatusPopover.classList.contains("hide"));
         });
+        document.addEventListener("click", (e) => {
+            if (!aiStatusPopover.contains(e.target)) setAiPopover(false);
+        });
+        document.addEventListener("keydown", (e) => {
+            if (e.key === "Escape") setAiPopover(false);
+        });
+        if (aiPopoverSettingsBtn) {
+            aiPopoverSettingsBtn.addEventListener("click", () => setAiPopover(false));
+        }
     }
 
     // Переключение вкладок в модальном окне настроек LLM
@@ -689,16 +713,6 @@ function setupEventListeners() {
         });
     });
 
-    // Клик по статусу LLM провайдеров в сайдбаре открывает настройки AI-провайдеров
-    const aiStatusBox = document.querySelector(".ai-status-indicator");
-    if (aiStatusBox) {
-        aiStatusBox.style.cursor = "pointer";
-        aiStatusBox.setAttribute("title", "Нажмите для настройки AI-провайдеров");
-        aiStatusBox.addEventListener("click", () => {
-            openSystemSettings();
-        });
-    }
-
     // Универсальное закрытие модальных окон по клику на фон (backdrop)
     document.querySelectorAll(".modal").forEach(m => {
         m.addEventListener("click", (e) => {
@@ -728,17 +742,17 @@ async function triggerBrowserLogin() {
         const data = await response.json();
         
         if (data.status === "opened" || data.status === "already_open") {
-            document.getElementById("auth-status-text").textContent = "Пройдите вход в открывшемся окне браузера и закройте его.";
+            loginBtn.title = "Пройдите вход в открывшемся окне браузера и закройте его";
             loginBtn.textContent = "Браузер входа открыт...";
         } else {
             showToast("Не удалось запустить браузер.", "error");
             loginBtn.removeAttribute("disabled");
-            loginBtn.textContent = "Открыть браузер для входа";
+            loginBtn.textContent = "Войти в hh.ru";
         }
     } catch (e) {
         console.error("Error triggering browser login:", e);
         loginBtn.removeAttribute("disabled");
-        loginBtn.textContent = "Открыть браузер для входа";
+        loginBtn.textContent = "Войти в hh.ru";
     }
 }
 
@@ -763,21 +777,16 @@ async function checkStatus() {
         const aiState = aiStartState();
         const aiCanStart = aiState.canStart;
         if (aiState.mock) {
-            const aiDot = document.getElementById("ai-status-dot");
-            const aiLabel = document.getElementById("ai-status-label");
-            aiDot.className = "pulse-dot";
-            aiDot.style.backgroundColor = "var(--accent-blue)";
-            aiDot.style.boxShadow = "0 0 10px var(--accent-blue)";
-            aiLabel.textContent = "Mock-режим (без API)";
-            aiLabel.style.color = "var(--accent-blue)";
+            const pillText = document.getElementById("dashboard-ai-status-text");
+            if (pillText) pillText.textContent = "ИИ: mock-режим";
         }
+        statusText.classList.add("hide");
 
         if (data.authorized) {
             // Пользователь вошел
             loginBtn.classList.add("hide");
             userInfo.classList.remove("hide");
             botStatusDot.classList.add("active");
-            statusText.textContent = "Подключение активно";
             
             if (aiCanStart) {
                 startBtn.removeAttribute("disabled");
@@ -797,6 +806,7 @@ async function checkStatus() {
             const fullName = u.first_name || "Пользователь HH";
             document.getElementById("user-fullname").textContent = fullName;
             document.getElementById("user-email-addr").textContent = u.email || "";
+            userInfo.title = [fullName, u.email].filter(Boolean).join(" · ");
             
             // Инициалы
             const initials = fullName.split(" ").slice(0, 2).map(w => w[0] || "").join("").toUpperCase();
@@ -831,11 +841,11 @@ async function checkStatus() {
             if (data.login_active) {
                 loginBtn.setAttribute("disabled", "true");
                 loginBtn.textContent = "Браузер входа открыт...";
-                statusText.textContent = "Пройдите вход в открывшемся окне браузера и закройте его.";
+                loginBtn.title = "Пройдите вход в открывшемся окне браузера и закройте его";
             } else {
                 loginBtn.removeAttribute("disabled");
-                loginBtn.textContent = "Открыть браузер для входа";
-                statusText.textContent = "Авторизация отсутствует.";
+                loginBtn.textContent = "Войти в hh.ru";
+                loginBtn.title = "Авторизация отсутствует. Нажмите, чтобы открыть браузер для входа";
             }
         }
     } catch (e) {
@@ -857,7 +867,8 @@ async function loadSettingsImpl() {
         userSettings = await response.json();
         
         document.getElementById("queries-input").value = userSettings.queries.join(", ");
-        autoFitTextarea(document.getElementById("queries-input"));
+        // Подгоняем высоту после раскладки, иначе поле меряется в нулевой ширине
+        requestAnimationFrame(() => autoFitTextarea(document.getElementById("queries-input")));
         document.getElementById("area-select").value = userSettings.area_id;
         document.getElementById("threshold-range").value = userSettings.threshold;
         document.getElementById("threshold-val").textContent = `${userSettings.threshold}%`;
@@ -960,97 +971,66 @@ function providerStateText(p) {
     }
 }
 
-// Обновление живого AI статуса в шапке дашборда и в боковой панели
+// Статус ИИ в верхней панели: одно слово на чипе, подробности — в таблице по клику
 function updateDashboardAiStatus() {
     const pill = document.getElementById("dashboard-ai-status-pill");
     const dot = document.getElementById("dashboard-ai-status-dot");
     const text = document.getElementById("dashboard-ai-status-text");
-
-    const aiSideDot = document.getElementById("ai-status-dot");
-    const aiSideLabel = document.getElementById("ai-status-label");
+    const table = document.getElementById("ai-status-table");
+    if (!pill || !dot || !text) return;
 
     const providers = Object.values(unifiedProvidersMap);
-    if (providers.length === 0) {
-        if (pill && dot && text) {
-            pill.className = "ai-status-pill status-unconfigured";
-            dot.className = "status-dot gray";
-            text.textContent = "AI: не настроен";
-            pill.title = "Провайдеры не настроены. Нажмите для открытия настроек.";
-        }
-        return;
-    }
-
-    const activeList = providers.filter(p => p.operational_status === "active" && p.is_enabled !== false);
-    const rateLimitedList = providers.filter(p => p.operational_status === "rate_limited" && p.is_enabled !== false);
-    
+    const enabled = providers.filter(p => p.is_enabled !== false);
+    const activeList = enabled.filter(p => p.operational_status === "active");
     // Основной провайдер отмечает бэкенд (is_primary) — по той же настройке, что использует пайплайн
     const primaryProvider = providers.find(p => p.is_primary) || activeList[0];
+    const primaryActive = !!primaryProvider && activeList.includes(primaryProvider);
 
-    if (activeList.length > 0) {
-        const primaryName = providerDisplayName(primaryProvider);
-        const primaryActive = !!primaryProvider && activeList.includes(primaryProvider);
-        const fallback = primaryActive ? null : activeList[0];
-        const reserveCount = activeList.length - (primaryActive ? 1 : 0);
-
-        if (pill && dot && text) {
-            if (primaryActive) {
-                pill.className = "ai-status-pill status-active";
-                dot.className = "status-dot green";
-                text.textContent = reserveCount > 0
-                    ? `${primaryName}: активен · резерв ${reserveCount}`
-                    : `${primaryName}: активен`;
-                pill.title = `Основной провайдер: ${primaryName}. Резервных активно: ${reserveCount}. Нажмите для детальных настроек.`;
-            } else {
-                // Основной недоступен — анализ идёт через резервного провайдера
-                pill.className = "ai-status-pill status-rate_limited";
-                dot.className = "status-dot amber";
-                const reason = primaryProvider ? providerStateText(primaryProvider) : "не настроен";
-                text.textContent = `${primaryName}: ${reason} → ${providerDisplayName(fallback)}`;
-                pill.title = `Основной провайдер ${primaryName} сейчас недоступен (${reason}). Вакансии анализирует ${providerDisplayName(fallback)}.`;
-            }
-        }
-
-        if (aiSideDot && aiSideLabel) {
-            aiSideDot.className = "pulse-dot active";
-            aiSideDot.style.backgroundColor = primaryActive ? "" : "var(--accent-amber, #f59e0b)";
-            aiSideDot.style.boxShadow = primaryActive ? "" : "0 0 10px rgba(245, 158, 11, 0.4)";
-            const configured = providers.filter(p => p.is_enabled !== false && p.operational_status !== "unconfigured");
-            // Основной — первым, затем остальные
-            configured.sort((a, b) => (b === primaryProvider) - (a === primaryProvider));
-            aiSideLabel.textContent = configured.map(p => `${providerDisplayName(p)} ${providerStateText(p)}`).join(" · ");
-            aiSideLabel.style.color = primaryActive ? "var(--accent-green)" : "#fbbf24";
-        }
-    } else if (rateLimitedList.length > 0) {
-        if (pill && dot && text) {
-            pill.className = "ai-status-pill status-rate_limited";
-            dot.className = "status-dot amber";
-            text.textContent = `⚠️ AI: лимит исчерпан (${rateLimitedList.length})`;
-            pill.title = `У ${rateLimitedList.length} провайдеров исчерпаны лимиты (HTTP 429). Нажмите для добавления ключей.`;
-        }
-
-        if (aiSideDot && aiSideLabel) {
-            aiSideDot.className = "pulse-dot";
-            aiSideDot.style.backgroundColor = "var(--accent-amber, #f59e0b)";
-            aiSideDot.style.boxShadow = "0 0 10px rgba(245, 158, 11, 0.4)";
-            aiSideLabel.textContent = `Лимиты исчерпаны (429)`;
-            aiSideLabel.style.color = "#fbbf24";
-        }
+    let state, label, hint;
+    if (primaryActive) {
+        state = "active"; label = "ИИ работает";
+        hint = `Анализирует ${providerDisplayName(primaryProvider)}`;
+    } else if (activeList.length > 0) {
+        state = "rate_limited"; label = "ИИ на резерве";
+        hint = `${providerDisplayName(primaryProvider)} недоступен — анализирует ${providerDisplayName(activeList[0])}`;
+    } else if (enabled.some(p => p.operational_status !== "unconfigured")) {
+        state = "disabled"; label = "ИИ недоступен";
+        hint = "Ни один провайдер сейчас не отвечает: лимиты или ошибки ключей";
     } else {
-        if (pill && dot && text) {
-            pill.className = "ai-status-pill status-unconfigured";
-            dot.className = "status-dot gray";
-            text.textContent = "⚪️ AI: не настроен";
-            pill.title = "Нет добавленных API-ключей. Нажмите для настройки провайдеров.";
-        }
-
-        if (aiSideDot && aiSideLabel) {
-            aiSideDot.className = "pulse-dot";
-            aiSideDot.style.backgroundColor = "var(--accent-red)";
-            aiSideDot.style.boxShadow = "0 0 10px var(--accent-red)";
-            aiSideLabel.textContent = "Ключи не настроены";
-            aiSideLabel.style.color = "var(--accent-red)";
-        }
+        state = "unconfigured"; label = "ИИ не настроен";
+        hint = "Нет добавленных API-ключей";
     }
+    const dotColor = { active: "green", rate_limited: "amber", disabled: "red", unconfigured: "gray" }[state];
+    pill.className = `ai-status-pill status-${state}`;
+    dot.className = `status-dot ${dotColor}`;
+    text.textContent = label;
+    pill.title = hint;
+
+    if (!table) return;
+    const rows = enabled
+        .filter(p => p.operational_status !== "unconfigured")
+        .sort((x, y) => (x.priority || 99) - (y.priority || 99));
+    if (rows.length === 0) {
+        table.innerHTML = `<p class="ai-table-empty">${escapeHtml(hint)}</p>`;
+        return;
+    }
+    table.innerHTML = rows.map(p => {
+        const info = p.status_info || {};
+        const total = info.keys_count !== undefined ? info.keys_count : (p.keys_count || 0);
+        const avail = info.available_keys_count !== undefined ? info.available_keys_count : (p.operational_status === "active" ? total : 0);
+        let cls, role;
+        if (p.operational_status === "active") {
+            cls = "green"; role = p === primaryProvider ? "основной" : "резерв";
+        } else if (p.operational_status === "rate_limited") {
+            const until = formatRetryTime(info.retry_at);
+            cls = "amber"; role = until ? `лимит до ${until}` : "лимит";
+        } else {
+            cls = "red"; role = "ошибка";
+        }
+        return `<span class="ai-table-name"><span class="status-dot ${cls}"></span>${escapeHtml(providerDisplayName(p))}</span>`
+            + `<span class="ai-table-keys" title="Рабочих ключей из добавленных">${avail}/${total}</span>`
+            + `<span class="ai-table-role ${cls}">${escapeHtml(role)}</span>`;
+    }).join("");
 }
 
 // Настройка интерактивных фильтров по статусам провайдеров
@@ -2392,9 +2372,15 @@ function keepSavedResumeOption(select, selectedResumeId) {
     select.value = selectedResumeId;
 }
 
+let settingsSaveTimer = null;
+function scheduleSettingsSave(delay) {
+    clearTimeout(settingsSaveTimer);
+    settingsSaveTimer = setTimeout(saveSettings, delay);
+}
+
 // Сохранение настроек поиска
-async function saveSettings(e) {
-    e.preventDefault();
+async function saveSettings() {
+    clearTimeout(settingsSaveTimer);
     
     const queries = document.getElementById("queries-input").value
         .split(",")
@@ -2425,22 +2411,25 @@ async function saveSettings(e) {
         });
         
         if (response.ok) {
-            const btn = document.getElementById("save-settings-btn");
-            const originalText = btn.textContent;
-            btn.textContent = "Сохранено ✓";
-            btn.style.backgroundColor = "var(--accent-green)";
-            
-            setTimeout(() => {
-                btn.textContent = originalText;
-                btn.style.backgroundColor = "";
-            }, 2000);
-            
+            flashSettingsSaved();
             userSettings = { ...userSettings, ...payload };
             updateLimitsModalUIFromSettings();
         }
     } catch (e) {
         console.error("Error saving settings:", e);
     }
+}
+
+function flashSettingsSaved() {
+    const hint = document.getElementById("settings-saved-hint");
+    if (!hint) return;
+    hint.textContent = "Сохранено ✓";
+    hint.classList.add("saved");
+    clearTimeout(flashSettingsSaved.timer);
+    flashSettingsSaved.timer = setTimeout(() => {
+        hint.textContent = "Настройки сохраняются автоматически";
+        hint.classList.remove("saved");
+    }, 1600);
 }
 
 // ==========================================================================
@@ -2966,7 +2955,7 @@ async function loadJobs(reset = false, append = false, isSilent = false) {
         }
         
         // Управляем видимостью кнопки "Показать ещё"
-        const loadMoreWrapper = document.getElementById("load-more-wrapper");
+        const loadMoreWrapper = getLoadMoreWrapper();
         if (loadMoreWrapper) {
             if (newJobs.length < requestedLimit) {
                 loadMoreWrapper.classList.add("hide");
@@ -3235,6 +3224,14 @@ function renderJobsList(append = false) {
         });
     });
     container.appendChild(fragment);
+    // Кнопка «Показать ещё» — последним элементом списка, видна только при прокрутке до конца
+    const loadMoreWrapper = getLoadMoreWrapper();
+    if (loadMoreWrapper) container.appendChild(loadMoreWrapper);
+}
+
+function getLoadMoreWrapper() {
+    if (!loadMoreWrapperEl) loadMoreWrapperEl = document.getElementById("load-more-wrapper");
+    return loadMoreWrapperEl;
 }
 
 function getFilterLabel(filter) {
@@ -3417,24 +3414,114 @@ function openModal(job) {
     const reasoningPreview = document.getElementById("modal-reasoning-preview");
     const oneLine = (text) => String(text || "").replace(/\*\*/g, "").replace(/\s+/g, " ").trim();
 
-    // "none" — письма нет, виден только разбор; "letter" / "analysis" — открыт один блок, второй свёрнут в строку
-    const setRightView = (view) => {
-        if (!rightCol) return;
-        rightCol.dataset.view = view;
+    // Вопросы, письмо и разбор — аккордеон. Если все непустые блоки помещаются целиком (data-mode="all"),
+    // открыты все; иначе (data-mode="single") открыт один, остальные свёрнуты в строку с превью.
+    // Письма нет — его блок пустой: только заголовок с кнопкой генерации.
+    const letterPanel = document.getElementById("modal-letter-panel");
+    const reasoningPanel = document.getElementById("modal-reasoning-panel");
+    const questionsPanel = qContainer;
+    const questionsToggle = document.getElementById("modal-questions-toggle");
+    const questionsPreview = document.getElementById("modal-questions-preview");
+    const modalContent = rightCol ? rightCol.closest(".modal-content") : null;
+    const modalBody = rightCol ? rightCol.closest(".modal-body") : null;
+    const hasQuestions = !!(questionsPanel && !questionsPanel.classList.contains("hide"));
+    const needsInputCount = hasQuestions ? questions.filter(q => q.requires_user_input).length : 0;
+
+    // Непустые блоки в порядке на экране
+    const contentPanels = () => [
+        hasQuestions ? questionsPanel : null,
+        textarea.value.trim() ? letterPanel : null,
+        reasoningPanel
+    ].filter(Boolean);
+    const allFit = () => {
+        if (!rightCol || !modalContent || !modalBody) return false;
+        autoFitTextarea(textarea);
+        if (qList) qList.querySelectorAll("textarea").forEach(autoFitTextarea);
+        // Высота модалки без тела (шапка, кнопки, отступы) не зависит от того, что раскрыто
+        const chrome = modalContent.offsetHeight - modalBody.clientHeight;
+        const available = Math.floor(window.innerHeight * 0.88) - chrome;
+        const visible = [questionsPanel, letterPanel, reasoningPanel]
+            .filter(p => p && getComputedStyle(p).display !== "none");
+        const open = contentPanels();
+        const gap = parseFloat(getComputedStyle(rightCol).rowGap) || 0;
+        const needed = visible.reduce((sum, p) =>
+            sum + p.querySelector(".acc-head").offsetHeight + 2
+                + (open.includes(p) ? p.querySelector(".acc-pad").offsetHeight : 0), 0)
+            + gap * Math.max(0, visible.length - 1) + 8;
+        return needed <= available;
+    };
+    const refreshPreviews = () => {
         if (letterPreview) letterPreview.textContent = oneLine(textarea.value);
         if (reasoningPreview) reasoningPreview.textContent = oneLine(job.reasoning);
-        if (view === "letter") requestAnimationFrame(() => autoFitTextarea(textarea));
-    };
-    const switchRightView = () => {
-        if (rightCol && rightCol.dataset.view !== "none") {
-            setRightView(rightCol.dataset.view === "letter" ? "analysis" : "letter");
+        if (questionsPreview) {
+            questionsPreview.textContent = needsInputCount > 0
+                ? `⚠️ Нужен ваш ответ: ${needsInputCount}`
+                : "Ответы ИИ готовы";
+            questionsPreview.classList.toggle("needs-input", needsInputCount > 0);
         }
     };
-    if (letterToggle) letterToggle.onclick = switchRightView;
-    if (reasoningToggle) reasoningToggle.onclick = switchRightView;
-    if (rightCol) rightCol.classList.add("acc-instant");
-    setRightView(textarea.value.trim() ? "letter" : "none");
-    requestAnimationFrame(() => requestAnimationFrame(() => rightCol && rightCol.classList.remove("acc-instant")));
+    // openPanel === null — открыты все непустые блоки
+    const applyAccordion = (openPanel) => {
+        if (!rightCol) return;
+        const open = contentPanels();
+        rightCol.dataset.mode = openPanel ? "single" : "all";
+        if (letterPanel) letterPanel.classList.toggle("acc-empty", !textarea.value.trim());
+        [questionsPanel, letterPanel, reasoningPanel].forEach(p => {
+            if (p) p.classList.toggle("collapsed", !!openPanel && open.includes(p) && p !== openPanel);
+        });
+        refreshPreviews();
+        requestAnimationFrame(() => autoFitTextarea(textarea));
+    };
+    const currentOpen = () => contentPanels().find(p => !p.classList.contains("collapsed")) || null;
+    // Пользователь сам сворачивал/разворачивал блоки — при пересчёте по размеру окна не сбрасываем его выбор
+    let userTouched = false;
+    // Выбор раскладки по месту: при открытии, появлении письма и изменении размера окна
+    const fitAccordion = (preferred) => {
+        if (!rightCol) return;
+        const open = contentPanels();
+        const fits = open.length <= 1 || allFit();
+        if (userTouched && !preferred) {
+            rightCol.dataset.mode = fits ? "all" : "single";
+            // Места стало мало — оставляем раскрытым только первый из открытых
+            const opened = open.filter(p => !p.classList.contains("collapsed"));
+            if (!fits && opened.length > 1) applyAccordion(opened[0]);
+            return;
+        }
+        userTouched = false;
+        if (fits) return applyAccordion(null);
+        let target = preferred && open.includes(preferred) ? preferred : null;
+        if (!target && rightCol.dataset.mode === "single") target = currentOpen();
+        if (!target) {
+            // По умолчанию: вопросы, если нужен ответ; затем письмо; затем разбор
+            target = needsInputCount > 0 ? questionsPanel
+                : open.includes(letterPanel) ? letterPanel
+                : open[0];
+        }
+        applyAccordion(target);
+    };
+    // Клик по заголовку сворачивает/разворачивает блок. Если всё не помещается,
+    // раскрытие одного блока сворачивает остальные; свернуть можно и все сразу.
+    const onToggle = (panel) => () => {
+        if (!rightCol || !panel || panel.classList.contains("acc-empty")) return;
+        userTouched = true;
+        if (!panel.classList.contains("collapsed")) {
+            panel.classList.add("collapsed");
+        } else if (rightCol.dataset.mode === "single") {
+            applyAccordion(panel);
+        } else {
+            panel.classList.remove("collapsed");
+            requestAnimationFrame(() => autoFitTextarea(textarea));
+        }
+    };
+    if (letterToggle) letterToggle.onclick = onToggle(letterPanel);
+    if (reasoningToggle) reasoningToggle.onclick = onToggle(reasoningPanel);
+    if (questionsToggle) questionsToggle.onclick = onToggle(questionsPanel);
+    if (rightCol) {
+        rightCol.classList.add("acc-instant");
+        delete rightCol.dataset.mode;
+    }
+    // Первый расчёт — после показа модалки (см. конец openModal): скрытая она не имеет размеров
+    vacancyModalRefit = () => fitAccordion();
 
     const updateLetterBtnState = () => {
         if (!genLetterBtn) return;
@@ -3483,7 +3570,7 @@ function openModal(job) {
     if (genLetterBtn) {
         genLetterBtn.onclick = async () => {
             await doGenerateCoverLetter(job, textarea, genLetterBtn, genLetterText, genLetterIcon, null);
-            if (textarea.value.trim()) setRightView("letter");
+            fitAccordion(letterPanel);
         };
     }
     
@@ -3600,6 +3687,12 @@ function openModal(job) {
     };
     
     modal.classList.remove("hide");
+    // Раскладка аккордеона считается по реальным размерам — только когда модалка видна
+    if (vacancyModalRefit) vacancyModalRefit();
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+        const rightCol = modal.querySelector(".modal-right");
+        if (rightCol) rightCol.classList.remove("acc-instant");
+    }));
 }
 
 // Ответы на вопросы работодателя из модального окна вакансии: { question_id: answer }
@@ -4254,4 +4347,9 @@ function autoFitTextarea(el) {
 
 document.addEventListener("input", (e) => {
     if (e.target && (e.target.id === "modal-cover-letter-input" || e.target.id === "queries-input")) autoFitTextarea(e.target);
+});
+window.addEventListener("resize", () => {
+    autoFitTextarea(document.getElementById("queries-input"));
+    const vm = document.getElementById("vacancy-modal");
+    if (vacancyModalRefit && vm && !vm.classList.contains("hide")) vacancyModalRefit();
 });

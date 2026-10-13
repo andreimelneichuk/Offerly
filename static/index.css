@@ -162,15 +162,25 @@ body {
 /* ==========================================================================
    Dashboard Container & Glass Panels
    ========================================================================== */
-.dashboard-container {
-    display: flex;
+/* Каркас: верхняя панель + рабочая область ровно на высоту окна, без прокрутки страницы */
+.app-shell {
     width: 100%;
     max-width: 1680px;
-    min-height: 100vh;
-    padding: 24px;
-    gap: 24px;
+    height: 100vh;
+    padding: 16px 24px 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
     position: relative;
     z-index: 1;
+}
+
+.dashboard-container {
+    display: flex;
+    flex: 1;
+    min-height: 0;
+    gap: 20px;
+    position: relative;
 }
 
 /* Liquid Glass Panel (Core Material) */
@@ -207,15 +217,13 @@ body {
    Sidebar (Navigation & Controls)
    ========================================================================== */
 .sidebar {
-    width: 390px;
-    min-width: 390px;
-    padding: 28px 24px;
+    width: 320px;
+    min-width: 320px;
+    padding: 20px;
     display: flex;
     flex-direction: column;
-    gap: 26px;
-    height: calc(100vh - 48px);
-    position: sticky;
-    top: 24px;
+    gap: 16px;
+    height: 100%;
     overflow-y: auto;
     overflow-x: hidden;
 }
@@ -619,19 +627,21 @@ button:disabled:hover {
    ========================================================================== */
 .main-content {
     flex-grow: 1;
+    min-width: 0;
     display: flex;
     flex-direction: column;
-    gap: 24px;
-    height: calc(100vh - 48px);
+    gap: 14px;
+    height: 100%;
     overflow-y: auto;
     overflow-x: hidden;
-    padding-right: 4px;
+    /* Запас под приподнятую выбранную карточку и её тень — иначе скролл срезает верх */
+    padding-top: 4px;
 }
 
 .dashboard-header {
     display: flex;
     flex-direction: column;
-    gap: 16px;
+    gap: 12px;
 }
 
 .dashboard-header h2 {
@@ -649,15 +659,15 @@ button:disabled:hover {
    ========================================================================== */
 .stats-grid {
     display: grid;
-    grid-template-columns: repeat(6, 1fr);
-    gap: 14px;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: 10px;
 }
 
 .stat-card {
-    padding: 16px 18px;
+    padding: 10px 14px;
     display: flex;
     flex-direction: column;
-    gap: 8px;
+    gap: 4px;
     transition: transform 0.18s cubic-bezier(0.16, 1, 0.3, 1), background-color 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease;
     cursor: pointer;
     user-select: none;
@@ -684,7 +694,7 @@ button:disabled:hover {
 }
 
 .stat-card:hover {
-    transform: translateY(-3px);
+    transform: translateY(-2px);
     background: rgba(26, 37, 66, 0.6);
     border-color: rgba(255, 255, 255, 0.18);
     box-shadow: 0 12px 28px -6px rgba(0, 0, 0, 0.45);
@@ -744,7 +754,10 @@ button:disabled:hover {
 .stat-card.accent-red { border-left: 3px solid var(--accent-red); }
 
 .stat-label {
-    font-size: 11.5px;
+    font-size: 10.5px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
     font-weight: 600;
     color: var(--text-secondary);
     text-transform: uppercase;
@@ -760,7 +773,7 @@ button:disabled:hover {
 
 .stat-value {
     font-family: var(--font-heading);
-    font-size: 30px;
+    font-size: 24px;
     font-weight: 700;
     letter-spacing: -0.03em;
     color: #ffffff;
@@ -775,11 +788,11 @@ button:disabled:hover {
    Vacancies Section & Glass Cards
    ========================================================================== */
 .vacancies-section {
-    padding: 24px;
+    padding: 18px 20px;
     flex: 1 1 0;
     display: flex;
     flex-direction: column;
-    min-height: 440px;
+    min-height: 320px;
     border-radius: var(--radius-xl);
 }
 
@@ -787,7 +800,7 @@ button:disabled:hover {
     display: flex;
     justify-content: space-between;
     align-items: center;
-    margin-bottom: 20px;
+    margin-bottom: 12px;
     gap: 12px;
 }
 
@@ -1409,10 +1422,11 @@ button:disabled:hover {
     flex-grow: 0;
 }
 
-/* Модалка вакансии: фиксированная высота, по одному скроллу на колонку,
-   кнопки всегда видны внизу — без вложенных скроллов внутри блоков. */
+/* Модалка вакансии: высота по содержимому (не больше 88vh), по центру экрана;
+   по одному скроллу на колонку, кнопки всегда видны внизу. */
 #vacancy-modal .modal-content {
-    height: 88vh;
+    height: auto;
+    max-height: 88vh;
     overflow: hidden;
     gap: 16px;
 }
@@ -1444,6 +1458,13 @@ button:disabled:hover {
 
 #vacancy-modal .modal-left > * {
     flex-shrink: 0;
+}
+
+/* Короткая колонка встаёт по центру высокой. safe — при переполнении колонка
+   прижимается к верху и прокручивается, а не обрезается сверху. */
+#vacancy-modal .modal-left,
+#vacancy-modal .modal-right {
+    justify-content: safe center;
 }
 
 #vacancy-modal .modal-actions {
@@ -1756,6 +1777,11 @@ button:disabled:hover {
 
 /* Responsive adjustments */
 @media (max-width: 1200px) {
+    /* Узкое окно: колонки друг под другом, прокручивается вся страница */
+    .app-shell {
+        height: auto;
+        min-height: 100vh;
+    }
     .dashboard-container {
         flex-direction: column;
     }
@@ -1763,7 +1789,10 @@ button:disabled:hover {
         width: 100%;
         min-width: 100%;
         height: auto;
-        position: static;
+    }
+    .main-content {
+        height: auto;
+        overflow: visible;
     }
     .stats-grid {
         grid-template-columns: repeat(3, 1fr);
@@ -1787,8 +1816,10 @@ button:disabled:hover {
     .stats-grid {
         grid-template-columns: repeat(2, 1fr);
     }
-    .dashboard-container {
+    .app-shell {
         padding: 12px;
+    }
+    .dashboard-container {
         gap: 16px;
     }
 }
@@ -2743,16 +2774,16 @@ button:disabled:hover {
     display: inline-flex;
     align-items: center;
     gap: 7px;
-    padding: 5px 12px;
-    border-radius: 8px;
-    font-size: 11.5px;
+    padding: 6px 12px;
+    border-radius: 999px;
+    font-family: inherit;
+    font-size: 12.5px;
     font-weight: 600;
     cursor: pointer;
     transition: all 0.2s ease;
 }
 
 .ai-status-pill:hover {
-    transform: translateY(-1px);
     filter: brightness(1.15);
 }
 
@@ -2858,21 +2889,24 @@ button:disabled:hover {
 .acc-reasoning-text { margin: 0; font-size: 13.5px; line-height: 1.6; color: var(--text-primary); }
 
 /* Свёрнутый блок: одна строка с превью текста, вся строка кликабельна */
-.modal-right[data-view="letter"] #modal-reasoning-panel .acc-body,
-.modal-right[data-view="analysis"] #modal-letter-panel .acc-body,
-.modal-right[data-view="none"] #modal-letter-panel .acc-body { grid-template-rows: 0fr; opacity: 0; }
+.acc-panel.collapsed .acc-body,
+.acc-panel.acc-empty .acc-body { grid-template-rows: 0fr; opacity: 0; }
 .acc-preview { display: block; opacity: 0; pointer-events: none; }
-.modal-right[data-view="letter"] #modal-reasoning-panel .acc-preview,
-.modal-right[data-view="analysis"] #modal-letter-panel .acc-preview { opacity: 1; }
-.modal-right[data-view="letter"] #modal-reasoning-panel,
-.modal-right[data-view="analysis"] #modal-letter-panel { background: rgba(255, 255, 255, 0.015); }
-.modal-right[data-view="letter"] #modal-reasoning-panel:hover,
-.modal-right[data-view="analysis"] #modal-letter-panel:hover { background: rgba(255, 255, 255, 0.05); border-color: rgba(255, 255, 255, 0.14); }
-.modal-right[data-view="letter"] #modal-reasoning-panel .acc-chevron,
-.modal-right[data-view="analysis"] #modal-letter-panel .acc-chevron { transform: rotate(-90deg); }
-/* Письма нет: сворачивать нечего — без стрелок, заголовок письма служит строкой с кнопкой генерации */
-.modal-right[data-view="none"] .acc-chevron { display: none; }
-.modal-right[data-view="none"] .acc-toggle { cursor: default; }
+.acc-panel.collapsed .acc-preview { opacity: 1; }
+.acc-panel.collapsed { background: rgba(255, 255, 255, 0.015); }
+.acc-panel.collapsed:hover { background: rgba(255, 255, 255, 0.05); border-color: rgba(255, 255, 255, 0.14); }
+.acc-panel.collapsed .acc-chevron { transform: rotate(-90deg); }
+/* Блок пустой (письма нет): сворачивать нечего — без стрелки */
+.acc-panel.acc-empty .acc-chevron { display: none; }
+.acc-panel.acc-empty .acc-toggle { cursor: default; }
+
+/* Вопросы работодателя — тот же аккордеон в янтарных тонах */
+.acc-panel.acc-questions { background: rgba(251, 191, 36, 0.05); border-color: rgba(251, 191, 36, 0.25); }
+.acc-panel.acc-questions.collapsed { background: rgba(251, 191, 36, 0.03); }
+.acc-panel.acc-questions.collapsed:hover { background: rgba(251, 191, 36, 0.08); border-color: rgba(251, 191, 36, 0.4); }
+.acc-questions .acc-title { color: #fbbf24; }
+.acc-count { background: rgba(251, 191, 36, 0.2); color: #fde047; font-size: 11px; flex-shrink: 0; }
+.acc-questions .acc-preview.needs-input { color: #fca5a5; }
 
 /* Шапка карточки вакансии: логотип, заголовок, «Резюме / Анализ» чипами, ссылка и закрытие */
 .vm-header { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
@@ -2898,4 +2932,141 @@ button:disabled:hover {
     .vm-header { gap: 12px; }
     .vm-logo .company-logo-placeholder { width: 42px; height: 42px; font-size: 17px; }
     .vm-meta { order: 5; width: 100%; padding: 10px 0 0; border-left: none; border-top: 1px solid rgba(255, 255, 255, 0.08); }
+}
+
+
+/* ==========================================================================
+   Верхняя панель: аккаунт hh.ru, статус ИИ, FAQ и настройки
+   ========================================================================== */
+.topbar {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    padding: 10px 14px 10px 20px;
+    border-radius: var(--radius-lg);
+    z-index: 20;
+    flex-shrink: 0;
+}
+.topbar .brand { padding: 0; gap: 10px; }
+.topbar .brand h1 { font-size: 20px; }
+.topbar-dryrun {
+    font-size: 12px;
+    padding: 4px 10px;
+    border-radius: 999px;
+    background: rgba(168, 85, 247, 0.15);
+    border: 1px solid rgba(168, 85, 247, 0.4);
+    color: #c084fc;
+    white-space: nowrap;
+}
+.topbar-right {
+    margin-left: auto;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+}
+.tb-account { display: flex; align-items: center; min-width: 0; }
+.tb-muted { font-size: 12.5px; color: var(--text-secondary); white-space: nowrap; }
+.tb-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    padding: 6px 12px;
+    border-radius: 999px;
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    background: rgba(255, 255, 255, 0.04);
+    color: var(--text-primary);
+    font-family: inherit;
+    font-size: 12.5px;
+    font-weight: 500;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: background-color 0.18s ease, border-color 0.18s ease;
+}
+button.tb-chip:hover { background: rgba(255, 255, 255, 0.08); border-color: rgba(255, 255, 255, 0.2); }
+.tb-chip.tb-icon { padding: 6px 9px; }
+.tb-chip-danger {
+    background: rgba(244, 63, 94, 0.14);
+    border-color: rgba(244, 63, 94, 0.4);
+    color: #fda4af;
+}
+button.tb-chip-danger:hover { background: rgba(244, 63, 94, 0.22); border-color: rgba(244, 63, 94, 0.6); }
+.tb-chip.user-info { cursor: default; min-width: 0; max-width: 260px; }
+.tb-chip .user-avatar {
+    width: 20px;
+    height: 20px;
+    min-width: 20px;
+    font-size: 9.5px;
+    border-radius: 50%;
+}
+.tb-chip .user-name {
+    font-size: 12.5px;
+    margin: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.ai-menu { position: relative; }
+.ai-chevron { opacity: .7; transition: transform .2s ease; }
+.ai-status-pill[aria-expanded="true"] .ai-chevron { transform: rotate(180deg); }
+.ai-popover {
+    position: absolute;
+    top: calc(100% + 8px);
+    right: 0;
+    width: 290px;
+    padding: 12px 14px 10px;
+    border-radius: 14px;
+    background: rgba(15, 21, 38, 0.97);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    box-shadow: 0 18px 40px -10px rgba(0, 0, 0, 0.6);
+    z-index: 50;
+}
+.ai-table {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    gap: 8px 14px;
+    align-items: center;
+    font-size: 12.5px;
+}
+.ai-table-name { display: flex; align-items: center; gap: 8px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ai-table-name .status-dot { flex-shrink: 0; }
+.ai-table-keys { color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+.ai-table-role { font-size: 11.5px; text-align: right; white-space: nowrap; }
+.ai-table-role.green { color: #34d399; }
+.ai-table-role.amber { color: #fbbf24; }
+.ai-table-role.red { color: #fca5a5; }
+.ai-table-empty { font-size: 12.5px; color: var(--text-secondary); margin: 0; }
+.ai-popover-link {
+    display: block;
+    width: 100%;
+    margin-top: 10px;
+    padding: 9px 0 2px;
+    border: none;
+    border-top: 1px solid rgba(255, 255, 255, 0.08);
+    background: none;
+    color: #a5b4fc;
+    font-family: inherit;
+    font-size: 12.5px;
+    text-align: left;
+    cursor: pointer;
+}
+.ai-popover-link:hover { color: #c7d2fe; }
+
+/* Сайдбар: поля плотнее, кнопка запуска прижата к низу */
+.sidebar .settings-section { flex: 1 0 auto; }
+.sidebar h3 { margin-bottom: 12px; }
+.sidebar .form-group { margin-bottom: 14px; }
+.sidebar .control-actions { margin-top: auto; }
+.settings-saved-hint {
+    font-size: 11.5px;
+    color: var(--text-secondary);
+    text-align: center;
+    margin: 0 0 8px;
+    transition: color .2s ease;
+}
+.settings-saved-hint.saved { color: #34d399; }
+
+@media (max-width: 900px) {
+    .topbar { flex-wrap: wrap; }
+    .topbar-right { margin-left: 0; width: 100%; flex-wrap: wrap; }
 }
