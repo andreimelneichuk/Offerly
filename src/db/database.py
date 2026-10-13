@@ -6,9 +6,11 @@ import re
 import uuid
 from typing import Optional, List, Dict, Any
 from src.core.paths import get_app_data_dir, get_bundle_dir
+from src.core.config import Config
 import shutil
 
 DB_PATH = os.getenv("HH_DB_PATH", os.path.join(get_app_data_dir(), "jobs.db"))
+APP_DB_PATH = DB_PATH  # рабочая БД приложения (тесты подменяют DB_PATH на свою)
 DB_BUSY_TIMEOUT_SEC = 30.0
 
 
@@ -117,7 +119,7 @@ DEFAULT_PROVIDERS = [
         "description": "Единый API-шлюз ко множеству современных нейросетей с автоматической маршрутизацией моделей.",
         "active_model": "openrouter/free",
         "temperature": 0.2,
-        "legacy_key_names": ["openrouter_api_keys", "openai_api_keys", "openai_api_key"],
+        "legacy_key_names": ["openrouter_api_keys"],
         "legacy_model_name": "openrouter_model",
     },
     {
@@ -143,18 +145,6 @@ DEFAULT_PROVIDERS = [
         "temperature": 0.2,
         "legacy_key_names": ["github_api_keys", "github_token"],
         "legacy_model_name": "github_model",
-    },
-    {
-        "id": "groq",
-        "name": "Groq Cloud",
-        "protocol": "openai",
-        "base_url": "https://api.groq.com/openai/v1",
-        "get_key_url": "https://console.groq.com/keys",
-        "description": "Сверхбыстрый LPU-инференс моделей семейства Llama 3 с мгновенным откликом.",
-        "active_model": "llama-3.3-70b-versatile",
-        "temperature": 0.2,
-        "legacy_key_names": ["groq_api_keys", "groq_api_key"],
-        "legacy_model_name": "groq_model",
     },
     {
         "id": "cerebras",
@@ -213,8 +203,20 @@ def _parse_keys_field(raw: Any) -> List[str]:
             result.append(cleaned)
     return result
 
+def _env_provider_keys(prov: Dict[str, Any]) -> List[str]:
+    """Ключи провайдера из переменных окружения (.env) — для первичного заполнения рабочей БД."""
+    if os.path.abspath(DB_PATH) != os.path.abspath(APP_DB_PATH):
+        return []
+    if prov["protocol"] == "gemini":
+        return list(Config.GEMINI_API_KEYS)
+    if prov["protocol"] == "mistral":
+        return list(Config.MISTRAL_API_KEYS)
+    if prov["id"] == (Config.OPENAI_PROVIDER_PRESET or "groq"):
+        return list(Config.OPENAI_API_KEYS)
+    return []
+
 def _init_default_providers(cursor):
-    """Инициализирует дефолтные провайдеры и мигрирует ключи из app_config."""
+    """Инициализирует дефолтные провайдеры; ключи новой строки берутся из старых записей app_config, иначе из .env."""
     global_temp = 0.2
     try:
         cursor.execute("SELECT value FROM system_settings WHERE key = 'temperature'")
@@ -235,8 +237,7 @@ def _init_default_providers(cursor):
                 r = cursor.fetchone()
                 if r and r[0]:
                     keys_list.extend(_parse_keys_field(r[0]))
-            seen = set()
-            final_keys = [k for k in keys_list if not (k in seen or seen.add(k))]
+            final_keys = _parse_keys_field(keys_list or _env_provider_keys(prov))
 
             # Проверяем модель в app_config
             cursor.execute("SELECT value FROM app_config WHERE key = ?", (prov["legacy_model_name"],))
@@ -274,8 +275,6 @@ def _init_default_providers(cursor):
                 updates.append("active_model = ?")
                 params.append("openrouter/free")
                 cur_model = "openrouter/free"
-                set_config_value("openrouter_model", "openrouter/free")
-                set_config_value("openai_model", "openrouter/free")
                 cursor.execute(
                     f"DELETE FROM provider_models WHERE provider = 'openrouter' AND model_id IN ({','.join(['?']*len(DEAD_OPENROUTER_MODELS))})",
                     tuple(DEAD_OPENROUTER_MODELS)
@@ -283,6 +282,17 @@ def _init_default_providers(cursor):
             if updates:
                 params.append(p_id)
                 cursor.execute(f"UPDATE providers_config SET {', '.join(updates)} WHERE id = ?", tuple(params))
+
+def _normalize_primary_provider(cursor, value: str) -> str:
+    pid = (value or "").strip().lower()
+    if pid == "google":
+        pid = "gemini"
+    elif pid == "openai":
+        cursor.execute("SELECT value FROM app_config WHERE key = 'openai_provider_preset'")
+        r = cursor.fetchone()
+        pid = (r[0] if r and r[0] else "") or Config.OPENAI_PROVIDER_PRESET or "groq"
+    cursor.execute("SELECT 1 FROM providers_config WHERE id = ?", (pid,))
+    return pid if cursor.fetchone() else "gemini"
 
 def init_db():
     """Инициализирует базу данных SQLite и создает таблицы, если они не существуют."""
@@ -421,6 +431,14 @@ def init_db():
 
     # Инициализация провайдеров
     _init_default_providers(cursor)
+
+    # Основной провайдер хранится как id строки providers_config (раньше бывали "google" и "openai" + пресет)
+    cursor.execute("SELECT value FROM system_settings WHERE key = 'primary_provider'")
+    row = cursor.fetchone()
+    stored = (row[0] if row else "") or ""
+    normalized = _normalize_primary_provider(cursor, stored)
+    if normalized != stored:
+        cursor.execute("UPDATE system_settings SET value = ? WHERE key = 'primary_provider'", (normalized,))
             
     conn.commit()
     conn.close()
@@ -663,30 +681,11 @@ def delete_user_profile_answer(key: str):
     conn.commit()
     conn.close()
 
-def update_vacancy_questions(vacancy_id: str, questions_data: str, status: Optional[str] = None):
-    """Обновляет JSON вопросов и при необходимости статус вакансии."""
-    conn = _connect()
-    cursor = conn.cursor()
-    if status:
-        cursor.execute("UPDATE processed_vacancies SET questions_data = ?, status = ? WHERE id = ?", (questions_data, status, vacancy_id))
-    else:
-        cursor.execute("UPDATE processed_vacancies SET questions_data = ? WHERE id = ?", (questions_data, vacancy_id))
-    conn.commit()
-    conn.close()
-
 def update_vacancy_status(vacancy_id: str, status: str):
     """Обновляет статус вакансии."""
     conn = _connect()
     cursor = conn.cursor()
     cursor.execute("UPDATE processed_vacancies SET status = ? WHERE id = ?", (status, vacancy_id))
-    conn.commit()
-    conn.close()
-
-def delete_vacancy(vacancy_id: str):
-    """Удаляет запись о вакансии из БД (для повторного анализа)."""
-    conn = _connect()
-    cursor = conn.cursor()
-    cursor.execute("DELETE FROM processed_vacancies WHERE id = ?", (vacancy_id,))
     conn.commit()
     conn.close()
 
@@ -791,6 +790,10 @@ def set_system_setting(key: str, value: str):
     """, (key, value))
     conn.commit()
     conn.close()
+
+def get_primary_provider() -> str:
+    """ID основного LLM-провайдера (строка providers_config)."""
+    return (get_system_setting("primary_provider", "gemini") or "gemini").strip().lower()
 
 def get_system_setting(key: str, default: Optional[str] = None) -> Optional[str]:
     """Возвращает системную настройку по ключу или дефолтное значение."""
@@ -917,9 +920,8 @@ def get_provider_models(provider: Optional[str] = None, is_free_only: bool = Fal
     ]
 
 def set_active_provider_model(provider: str, model_id: str):
-    """Устанавливает активную модель для провайдера в app_config и providers_config."""
+    """Устанавливает активную модель провайдера (providers_config) и флаг is_default в каталоге."""
     norm_id = "gemini" if provider == "google" else provider
-    set_config_value(f"{norm_id}_model", model_id)
     # Также обновляем флаг is_default в таблице provider_models и active_model в providers_config
     conn = _connect()
     cursor = conn.cursor()
@@ -928,15 +930,6 @@ def set_active_provider_model(provider: str, model_id: str):
     cursor.execute("UPDATE providers_config SET active_model = ? WHERE id = ?", (model_id, norm_id))
     conn.commit()
     conn.close()
-
-def get_active_provider_model(provider: str) -> Optional[str]:
-    """Возвращает активную модель для провайдера из app_config или providers_config."""
-    norm_id = "gemini" if provider == "google" else provider
-    val = get_config_value(f"{norm_id}_model")
-    if val:
-        return val
-    p_cfg = get_provider_config(norm_id)
-    return p_cfg.get("active_model") if p_cfg else None
 
 def mask_api_key(key: str) -> str:
     """Маскирует ключ для безопасного отображения в интерфейсе."""
@@ -948,10 +941,6 @@ def mask_api_key(key: str) -> str:
     return k[:6] + "••••••••" + k[-4:]
 
 MASK_CHAR = "•"
-
-def mask_keys_field(raw: Any) -> str:
-    """Маскирует список ключей (строка через запятую / JSON / список) для ответа API."""
-    return ",".join(mask_api_key(k) for k in _parse_keys_field(raw))
 
 def resolve_masked_keys(incoming: Any, existing: Any) -> List[str]:
     """Возвращает маскированные ключи из UI к настоящим значениям.
@@ -1053,9 +1042,7 @@ def get_provider_config(provider_id: str) -> Optional[Dict[str, Any]]:
     }
 
 def save_provider_config(provider_id: str, data: Dict[str, Any]) -> Dict[str, Any]:
-    """
-    Обновляет настройки провайдера и синхронизирует их с app_config для обратной совместимости.
-    """
+    """Обновляет настройки провайдера."""
     norm_id = "gemini" if provider_id == "google" else provider_id
     existing = get_provider_config(norm_id)
     if not existing:
@@ -1087,19 +1074,6 @@ def save_provider_config(provider_id: str, data: Dict[str, Any]) -> Dict[str, An
     """, (name, base_url, json.dumps(new_keys), active_model, temperature, int(is_enabled), description, get_key_url, norm_id))
     conn.commit()
     conn.close()
-
-    # Синхронизация с app_config для старых модулей
-    set_config_value(f"{norm_id}_api_keys", ",".join(new_keys))
-    set_config_value(f"{norm_id}_api_key", new_keys[0] if new_keys else "")
-    current_openai_preset = get_config_value("openai_provider_preset")
-    if norm_id in ("openrouter", "groq", "github", "cerebras") or norm_id == current_openai_preset:
-        set_config_value("openai_api_keys", ",".join(new_keys))
-        set_config_value("openai_api_key", new_keys[0] if new_keys else "")
-    if active_model:
-        set_config_value(f"{norm_id}_model", active_model)
-        if norm_id == "openrouter" or norm_id == current_openai_preset:
-            set_config_value("openai_model", active_model)
-
     return get_provider_config(norm_id)
 
 def create_custom_provider(data: Dict[str, Any]) -> Dict[str, Any]:
@@ -1137,14 +1111,6 @@ def create_custom_provider(data: Dict[str, Any]) -> Dict[str, Any]:
     ))
     conn.commit()
     conn.close()
-
-    # Сохраняем ключи и модель в app_config
-    set_config_value(f"{provider_id}_api_keys", ",".join(keys))
-    if keys:
-        set_config_value(f"{provider_id}_api_key", keys[0])
-    if active_model:
-        set_config_value(f"{provider_id}_model", active_model)
-
     return get_provider_config(provider_id)
 
 def delete_custom_provider(provider_id: str) -> bool:

@@ -4,7 +4,7 @@ import re
 import json
 import time
 import logging
-from typing import Dict, Any, List, Tuple, Optional
+from typing import Dict, Any, List, Tuple, Optional, NamedTuple, Callable
 from pydantic import BaseModel, Field, field_validator
 import requests
 
@@ -294,31 +294,118 @@ UNIFIED_PROVIDERS = {
     }
 }
 
-# Обратная совместимость для OpenAI пресетов
-OPENAI_PROVIDER_PRESETS = {k: v for k, v in UNIFIED_PROVIDERS.items() if v.get("protocol") == "openai"}
+PROTOCOL_DEFAULT_MODELS = {"gemini": "gemini-2.5-flash", "mistral": "open-mistral-nemo", "openai": "llama-3.3-70b-versatile"}
+OPENROUTER_HEADERS = {"HTTP-Referer": "https://github.com/andreimelneichuk/hh_job_applier", "X-Title": "HH Job Applier"}
+
+
+class KeyCallError(Exception):
+    """Сбой запроса с конкретным ключом.
+
+    kind: rate_limit (429/квота) | auth (ключ невалиден) | unavailable (5xx/перегрузка, повторяется)
+          | network (сеть/таймаут) | error (некорректный запрос — другие ключи не помогут).
+    """
+
+    def __init__(self, kind: str, detail: str = "", retry_after: Optional[float] = None):
+        super().__init__(detail)
+        self.kind = kind
+        self.detail = detail
+        self.retry_after = retry_after
+
+
+class LLMTask(NamedTuple):
+    label: str          # для логов
+    schema: Any         # pydantic-схема ответа (structured output Gemini)
+    system_prompt: str  # системное сообщение для chat/completions
+
+
+ANALYSIS_TASK = LLMTask(
+    "анализ вакансии", VacancyAnalysis,
+    "You are a professional HR recruiter evaluating candidate resumes against job vacancy. Always respond strictly in valid JSON format."
+)
+QUESTIONS_TASK = LLMTask(
+    "ответы на вопросы", QuestionsAnalysisResult,
+    "You are a professional career assistant answering job applicant screening questions in Russian. Always return valid JSON matching schema: "
+    "{\"answers\": [{\"id\": str, \"question_text\": str, \"answer\": str, \"confidence\": int, \"requires_user_input\": bool, \"reasoning\": str}], \"all_confident\": bool}."
+)
+COVER_LETTER_TASK = LLMTask(
+    "сопроводительное письмо", CoverLetterResult,
+    "You are a professional career consultant writing a personalized cover letter in Russian. Return valid JSON matching schema: {\"cover_letter\": str}."
+)
+
+
+def _strip_code_fence(text: str) -> str:
+    """Убирает markdown-обёртку ```json ... ``` вокруг ответа модели."""
+    raw = (text or "").strip()
+    if raw.startswith("```"):
+        lines = raw.splitlines()[1:]
+        if lines and lines[-1].startswith("```"):
+            lines = lines[:-1]
+        raw = "\n".join(lines).strip()
+    return raw
+
+
+def _parse_analysis(text: str) -> VacancyAnalysis:
+    return VacancyAnalysis.model_validate_json(_strip_code_fence(text))
+
+
+def _parse_questions(text: str) -> QuestionsAnalysisResult:
+    """Разбирает ответы на вопросы, допуская типичные отклонения моделей от схемы."""
+    parsed = json.loads(_strip_code_fence(text))
+    if isinstance(parsed, list):
+        parsed = {"answers": parsed}
+    elif isinstance(parsed, dict) and "answers" not in parsed:
+        alt = next((parsed[k] for k in ("questions_analysis", "questions", "results", "items", "data")
+                    if isinstance(parsed.get(k), list)), None)
+        parsed = {**parsed, "answers": alt} if alt is not None else {"answers": [parsed]}
+    if "all_confident" not in parsed:
+        parsed["all_confident"] = all(
+            isinstance(a, dict) and a.get("confidence", 100) >= 85 and not a.get("requires_user_input", False)
+            for a in parsed.get("answers", [])
+        )
+    return QuestionsAnalysisResult.model_validate(parsed)
+
+
+def _parse_cover_letter(text: str) -> str:
+    """Текст письма из JSON {"cover_letter": ...}; если модель вернула не JSON — сам текст."""
+    raw = _strip_code_fence(text)
+    try:
+        parsed = json.loads(raw)
+    except ValueError:
+        letter = raw
+    else:
+        if isinstance(parsed, dict):
+            letter = _coerce_to_str(parsed["cover_letter"] if "cover_letter" in parsed else next(iter(parsed.values()), ""))
+        else:
+            letter = _coerce_to_str(parsed)
+    letter = letter.strip()
+    if not letter:
+        raise ValueError("Модель вернула пустое сопроводительное письмо")
+    return letter
+
 
 class LLMAnalyzer:
-    _gemini_key_statuses: Dict[str, dict] = {}   # key -> {"status": "ok"|"error", "reason": ..., "detail": ..., "last_checked": float}
-    _mistral_key_statuses: Dict[str, dict] = {}  # key -> {"status": "ok"|"error", "reason": ..., "detail": ..., "last_checked": float}
-    _openai_key_statuses: Dict[str, dict] = {}   # key -> {"status": "ok"|"error", "reason": ..., "detail": ..., "last_checked": float}
-    _provider_key_statuses: Dict[str, dict] = {}
-    _current_gemini_idx: int = 0
-    _current_mistral_idx: int = 0
-    _current_openai_idx: int = 0
-    _initialized_keys: bool = False
+    # Статусы ключей всех провайдеров:
+    # key -> {"status": "ok"|"error", "reason", "detail", "last_checked", "provider_id", "latency_ms", "retry_at"?}
+    _key_statuses: Dict[str, dict] = {}
+    # С какого ключа начинать ротацию: id провайдера -> индекс последнего сработавшего ключа
+    _key_cursor: Dict[str, int] = {}
 
-    # Обратная совместимость для _key_statuses
+    RATE_LIMIT_DEFAULT_SEC = 60
+    RATE_LIMIT_REASONS = ("rate_limit_or_quota", "rate_limited", "quota_exceeded")
+    PERMANENT_KEY_ERRORS = ("invalid_api_key", "client_init_failed")
+
+    OVERLOAD_RETRIES = 3        # повторы на том же ключе при 5xx/503 «high demand»
+    OVERLOAD_BACKOFF_SEC = 3.0
+    REQUEST_TIMEOUT_SEC = 45
+
     @classmethod
     def get_key_statuses(cls) -> Dict[str, dict]:
-        merged = dict(cls._gemini_key_statuses)
-        merged.update(cls._mistral_key_statuses)
-        merged.update(cls._openai_key_statuses)
-        merged.update(cls._provider_key_statuses)
-        return merged
+        return dict(cls._key_statuses)
 
     @classmethod
-    def record_key_status(cls, key: str, status: str, reason: str = "", detail: str = "", provider_id: str = "", latency_ms: int = 0):
-        """Записывает актуальный статус API-ключа."""
+    def record_key_status(cls, key: str, status: str, reason: str = "", detail: str = "", provider_id: str = "", latency_ms: int = 0,
+                          retry_after: Optional[float] = None):
+        """Записывает актуальный статус API-ключа. retry_after — через сколько секунд снимется лимит 429."""
         if not key:
             return
         now = time.time()
@@ -330,23 +417,59 @@ class LLMAnalyzer:
             "provider_id": provider_id,
             "latency_ms": latency_ms
         }
-        cls._provider_key_statuses[key] = info
-        if provider_id == "gemini":
-            cls._gemini_key_statuses[key] = info
-        elif provider_id == "mistral":
-            cls._mistral_key_statuses[key] = info
-        else:
-            cls._openai_key_statuses[key] = info
+        if retry_after is not None:
+            info["retry_at"] = now + retry_after
+        cls._key_statuses[key] = info
 
     @classmethod
     def remove_key_status(cls, key: str):
         """Удаляет статус удаленного API-ключа из кэша."""
-        if not key:
-            return
-        cls._gemini_key_statuses.pop(key, None)
-        cls._mistral_key_statuses.pop(key, None)
-        cls._openai_key_statuses.pop(key, None)
-        cls._provider_key_statuses.pop(key, None)
+        if key:
+            cls._key_statuses.pop(key, None)
+
+    @staticmethod
+    def _parse_retry_delay(detail: Any) -> Optional[float]:
+        """Достаёт retryDelay из ответа 429 (Gemini пишет, например, 'retryDelay': '67478s')."""
+        m = re.search(r"retryDelay['\"]?\s*:\s*['\"]?(\d+(?:\.\d+)?)s", str(detail or ""))
+        return float(m.group(1)) if m else None
+
+    @classmethod
+    def key_state(cls, st: Optional[dict], now: Optional[float] = None) -> Tuple[str, Optional[float]]:
+        """Состояние ключа по последнему статусу: ("ok"|"rate_limited"|"error", время снятия лимита).
+
+        Лимит действует столько, сколько сказал провайдер (retryDelay): дневная квота Gemini
+        снимается через часы, а не через минуту. Без подсказки — RATE_LIMIT_DEFAULT_SEC.
+        """
+        if not st:
+            return "ok", None
+        now = now if now is not None else time.time()
+        if st.get("status") == "rate_limited" or st.get("reason") in cls.RATE_LIMIT_REASONS:
+            retry_at = st.get("retry_at")
+            if not retry_at:
+                delay = cls._parse_retry_delay(st.get("detail"))
+                retry_at = st.get("last_checked", 0) + (delay if delay is not None else cls.RATE_LIMIT_DEFAULT_SEC)
+            return ("rate_limited", retry_at) if now < retry_at else ("ok", None)
+        if st.get("status") in ("error", "invalid"):
+            return "error", None
+        return "ok", None
+
+    @classmethod
+    def _key_selectable(cls, st: Optional[dict]) -> bool:
+        """Можно ли отправлять запрос с ключом: не под действующим лимитом и не заведомо невалидный.
+
+        Временные сбои (сеть, 5xx) не исключают ключ — следующий запрос может пройти.
+        """
+        state, _ = cls.key_state(st)
+        if state == "rate_limited":
+            return False
+        return not (state == "error" and (st or {}).get("reason") in cls.PERMANENT_KEY_ERRORS)
+
+    @classmethod
+    def _retry_hint(cls, provider_id: str) -> str:
+        """« до HH:MM» — когда освободится ближайший ключ провайдера под лимитом (для логов)."""
+        times = [t for st in cls._key_statuses.values() if st.get("provider_id") == provider_id
+                 for state, t in [cls.key_state(st)] if state == "rate_limited" and t]
+        return f" до {time.strftime('%H:%M', time.localtime(min(times)))}" if times else ""
 
     @classmethod
     def get_provider_status(cls, provider_id: str, keys: List[str], is_enabled: bool = True) -> dict:
@@ -391,32 +514,28 @@ class LLMAnalyzer:
         rate_limited_count = 0
         error_count = 0
         ok_count = 0
+        retry_times = []
         now = time.time()
 
         for k in keys_list:
-            st = all_statuses.get(k)
-            if st:
-                is_rate_limit = (
-                    st.get("status") == "rate_limited"
-                    or st.get("reason") in ("rate_limit_or_quota", "rate_limited", "quota_exceeded")
-                )
-                if is_rate_limit:
-                    # Если с момента 429 прошло больше 60 сек, считаем возможным повторный запрос
-                    if now - st.get("last_checked", 0) > 60:
-                        ok_count += 1
-                    else:
-                        rate_limited_count += 1
-                elif st.get("status") in ("error", "invalid"):
-                    error_count += 1
-                else:
-                    ok_count += 1
+            state, retry_at = cls.key_state(all_statuses.get(k), now)
+            if state == "rate_limited":
+                rate_limited_count += 1
+                retry_times.append(retry_at)
+            elif state == "error":
+                error_count += 1
             else:
                 ok_count += 1
+        # Ближайший момент, когда освободится хотя бы один ключ под лимитом
+        retry_at = min(retry_times) if retry_times else None
 
-        if rate_limited_count > 0 and (rate_limited_count == len(keys_list)):
+        # Рабочих ключей нет, но часть освободится по истечении лимита — это «лимит», а не «ошибка»
+        if rate_limited_count > 0 and ok_count == 0:
+            until = time.strftime("%H:%M", time.localtime(retry_at)) if retry_at else ""
             return {
                 "status": "rate_limited",
-                "label": "Лимит исчерпан (429)",
+                "label": f"Лимит исчерпан до {until}" if until else "Лимит исчерпан (429)",
+                "retry_at": retry_at,
                 "color": "amber",
                 "badge_class": "status-badge-warning",
                 "ready": False,
@@ -425,7 +544,8 @@ class LLMAnalyzer:
                 "keys_count": len(keys_list),
                 "available_keys_count": 0,
                 "rate_limited_keys_count": rate_limited_count,
-                "message": f"Исчерпаны лимиты запросов (429). Включен автоматический Fallback."
+                "message": "Исчерпаны лимиты запросов (429). Включен автоматический Fallback."
+                           + (f" Невалидных ключей: {error_count}." if error_count else "")
             }
         elif error_count > 0 and (error_count + rate_limited_count == len(keys_list)):
             return {
@@ -439,6 +559,7 @@ class LLMAnalyzer:
                 "keys_count": len(keys_list),
                 "available_keys_count": 0,
                 "rate_limited_keys_count": rate_limited_count,
+                "retry_at": retry_at,
                 "message": "Ключи не прошли валидацию. Проверьте правильность ключей."
             }
         else:
@@ -452,340 +573,41 @@ class LLMAnalyzer:
                 "rate_limited": False,
                 "unconfigured": False,
                 "keys_count": len(keys_list),
-                "available_keys_count": max(1, avail),
+                "available_keys_count": avail,
                 "rate_limited_keys_count": rate_limited_count,
+                "retry_at": retry_at,
                 "message": f"Готов к работе. В пуле {len(keys_list)} {('ключ' if len(keys_list) == 1 else 'ключа' if len(keys_list) in (2,3,4) else 'ключей')}."
             }
 
-    def __init__(self, gemini_api_keys: List[str] = None, mistral_api_keys: List[str] = None, openai_api_keys: List[str] = None, api_keys: List[str] = None):
-        # 1. Ключи Gemini
-        raw_gemini = gemini_api_keys or api_keys
-        if raw_gemini:
-            self.gemini_keys = database._parse_keys_field(raw_gemini)
-        else:
-            gem_cfg = database.get_provider_config("gemini")
-            if gem_cfg is not None:
-                self.gemini_keys = gem_cfg.get("api_keys", [])
-            else:
-                db_gemini = database.get_config_value("gemini_api_keys")
-                if db_gemini is not None:
-                    self.gemini_keys = database._parse_keys_field(db_gemini)
-                else:
-                    self.gemini_keys = database._parse_keys_field(Config.GEMINI_API_KEYS or ([Config.GEMINI_API_KEY] if Config.GEMINI_API_KEY else []))
-
-        # Для обратной совместимости
-        self.api_keys = self.gemini_keys
-
-        # 2. Ключи Mistral
-        if mistral_api_keys:
-            self.mistral_keys = database._parse_keys_field(mistral_api_keys)
-        else:
-            mis_cfg = database.get_provider_config("mistral")
-            if mis_cfg is not None:
-                self.mistral_keys = mis_cfg.get("api_keys", [])
-            else:
-                db_mistral = database.get_config_value("mistral_api_keys")
-                if db_mistral is not None:
-                    self.mistral_keys = database._parse_keys_field(db_mistral)
-                else:
-                    self.mistral_keys = database._parse_keys_field(Config.MISTRAL_API_KEYS or ([Config.MISTRAL_API_KEY] if Config.MISTRAL_API_KEY else []))
-
-        # 3. Ключи OpenAI-совместимого провайдера (Groq, OpenRouter, GitHub Models и др.)
-        self.openai_provider_preset = database.get_config_value("openai_provider_preset") or Config.OPENAI_PROVIDER_PRESET or "groq"
-        preset_info = OPENAI_PROVIDER_PRESETS.get(self.openai_provider_preset, {})
-        default_base_url = preset_info.get("base_url", "https://api.groq.com/openai/v1")
-
-        oa_cfg = None
-        if openai_api_keys:
-            self.openai_keys = database._parse_keys_field(openai_api_keys)
-        else:
-            oa_cfg = database.get_provider_config(self.openai_provider_preset)
-            if oa_cfg is not None and oa_cfg.get("protocol", "openai") != "openai":
-                # Основной провайдер — нативный (Gemini/Mistral): его ключи уже в своём слоте,
-                # в OpenAI-совместимый слот их не дублируем (иначе они уходят на base_url Groq)
-                self.openai_keys = []
-            elif oa_cfg is not None:
-                self.openai_keys = oa_cfg.get("api_keys", [])
-            else:
-                db_openai = database.get_config_value("openai_api_keys")
-                if db_openai is not None:
-                    self.openai_keys = database._parse_keys_field(db_openai)
-                else:
-                    self.openai_keys = database._parse_keys_field(Config.OPENAI_API_KEYS or ([Config.OPENAI_API_KEY] if Config.OPENAI_API_KEY else []))
-
-        self.openai_base_url = (oa_cfg.get("base_url") if (not openai_api_keys and oa_cfg) else None) or database.get_config_value("openai_base_url") or Config.OPENAI_BASE_URL or default_base_url
-        self.openai_model = (oa_cfg.get("active_model") if (not openai_api_keys and oa_cfg) else None) or database.get_config_value("openai_model") or Config.OPENAI_MODEL or preset_info.get("default_model", "llama-3.3-70b-versatile")
-
-        # Инициализируем клиенты Gemini
-        self.gemini_clients: Dict[str, Any] = {}
-        if genai:
-            for k in self.gemini_keys:
-                try:
-                    self.gemini_clients[k] = genai.Client(api_key=k)
-                except Exception as e:
-                    logger.error(f"Не удалось инициализировать клиент Gemini для ключа ...{k[-6:] if len(k) > 6 else k}: {e}")
-
-        # Обратная совместимость для self.clients
-        self.clients = self.gemini_clients
-
-    def check_availability(self, force_probe: bool = False) -> dict:
-        """
-        Проверяет доступность всех настроенных API-ключей Gemini, Mistral и OpenAI-совместимых сервисов.
-        Возвращает детальную статистику доступности по провайдерам.
-        """
-        has_gemini_keys = bool(self.gemini_keys and (genai or "pytest" in sys.modules or "unittest" in sys.modules))
-        has_mistral_keys = bool(self.mistral_keys)
-        has_openai_keys = bool(self.openai_keys)
-
-        if not has_gemini_keys and not has_mistral_keys and not has_openai_keys:
-            return {
-                "status": "mock",
-                "available": 0,
-                "total": 0,
-                "gemini": {"available": 0, "total": 0, "keys": []},
-                "mistral": {"available": 0, "total": 0, "keys": []},
-                "openai": {"available": 0, "total": 0, "keys": [], "preset": self.openai_provider_preset},
-                "reason": "No API keys configured or providers unavailable"
-            }
-
-        now = time.time()
-
-        # 1. Проверка Gemini
-        if has_gemini_keys and (not LLMAnalyzer._initialized_keys or force_probe):
-            logger.info(f"Проверка пула ключей Gemini API ({len(self.gemini_keys)} шт.)...")
-            for k in self.gemini_keys:
-                client = self.gemini_clients.get(k)
-                if not client:
-                    LLMAnalyzer._gemini_key_statuses[k] = {"status": "error", "reason": "client_init_failed", "last_checked": now}
-                    continue
-                try:
-                    client.models.generate_content(
-                        model='gemini-3.6-flash',
-                        contents="Hi"
-                    )
-                    LLMAnalyzer._gemini_key_statuses[k] = {"status": "ok", "last_checked": now}
-                except Exception as e:
-                    err_msg = str(e)
-                    reason = "error"
-                    if "429" in err_msg or "RESOURCE_EXHAUSTED" in err_msg or "quota" in err_msg.lower():
-                        reason = "rate_limit_or_quota"
-                    elif "403" in err_msg or "API_KEY_INVALID" in err_msg or "API key not valid" in err_msg:
-                        reason = "invalid_api_key"
-                    LLMAnalyzer._gemini_key_statuses[k] = {"status": "error", "reason": reason, "detail": err_msg, "last_checked": now}
-
-        # 2. Проверка Mistral
-        if has_mistral_keys and (not LLMAnalyzer._initialized_keys or force_probe):
-            logger.info(f"Проверка пула ключей Mistral API ({len(self.mistral_keys)} шт.)...")
-            target_mistral_model = database.get_config_value("mistral_model") or Config.MISTRAL_MODEL or "open-mistral-nemo"
-            for k in self.mistral_keys:
-                try:
-                    resp = requests.post(
-                        "https://api.mistral.ai/v1/chat/completions",
-                        headers={
-                            "Authorization": f"Bearer {k}",
-                            "Content-Type": "application/json"
-                        },
-                        json={
-                            "model": target_mistral_model,
-                            "messages": [{"role": "user", "content": "Hi"}],
-                            "max_tokens": 5
-                        },
-                        timeout=10
-                    )
-                    if resp.status_code == 200:
-                        LLMAnalyzer._mistral_key_statuses[k] = {"status": "ok", "last_checked": now}
-                    elif resp.status_code == 429:
-                        LLMAnalyzer._mistral_key_statuses[k] = {"status": "error", "reason": "rate_limit_or_quota", "detail": resp.text, "last_checked": now}
-                    elif resp.status_code in (401, 403):
-                        LLMAnalyzer._mistral_key_statuses[k] = {"status": "error", "reason": "invalid_api_key", "detail": resp.text, "last_checked": now}
-                    else:
-                        LLMAnalyzer._mistral_key_statuses[k] = {"status": "error", "reason": f"http_{resp.status_code}", "detail": resp.text, "last_checked": now}
-                except Exception as e:
-                    LLMAnalyzer._mistral_key_statuses[k] = {"status": "error", "reason": "network_error", "detail": str(e), "last_checked": now}
-
-        # 3. Проверка OpenAI-совместимого провайдера (Groq, OpenRouter, GitHub Models и др.)
-        if has_openai_keys and (not LLMAnalyzer._initialized_keys or force_probe):
-            preset_name = OPENAI_PROVIDER_PRESETS.get(self.openai_provider_preset, {}).get("name", self.openai_provider_preset)
-            url = f"{self.openai_base_url.rstrip('/')}/chat/completions"
-            test_model = self.openai_model
-            if "openrouter.ai" in url and (not test_model or test_model in DEAD_OPENROUTER_MODELS):
-                test_model = "openrouter/free"
-            for k in self.openai_keys:
-                try:
-                    headers = {
-                        "Authorization": f"Bearer {k}",
-                        "Content-Type": "application/json"
-                    }
-                    if "openrouter.ai" in url:
-                        headers["HTTP-Referer"] = "https://github.com/andreimelneichuk/hh_job_applier"
-                        headers["X-Title"] = "HH Job Applier"
-
-                    resp = requests.post(
-                        url,
-                        headers=headers,
-                        json={
-                            "model": test_model,
-                            "messages": [{"role": "user", "content": "Hi"}],
-                            "max_tokens": 5
-                        },
-                        timeout=10
-                    )
-                    if resp.status_code == 200:
-                        LLMAnalyzer._openai_key_statuses[k] = {"status": "ok", "last_checked": now}
-                    elif resp.status_code == 429:
-                        LLMAnalyzer._openai_key_statuses[k] = {"status": "error", "reason": "rate_limit_or_quota", "detail": resp.text, "last_checked": now}
-                    elif resp.status_code in (401, 403):
-                        LLMAnalyzer._openai_key_statuses[k] = {"status": "error", "reason": "invalid_api_key", "detail": resp.text, "last_checked": now}
-                    else:
-                        LLMAnalyzer._openai_key_statuses[k] = {"status": "error", "reason": f"http_{resp.status_code}", "detail": resp.text, "last_checked": now}
-                except Exception as e:
-                    LLMAnalyzer._openai_key_statuses[k] = {"status": "error", "reason": "network_error", "detail": str(e), "last_checked": now}
-
-        LLMAnalyzer._initialized_keys = True
-
-        # Подсчет доступных Gemini
-        gemini_total = len(self.gemini_keys)
-        gemini_available = sum(
-            1 for k in self.gemini_keys
-            if LLMAnalyzer._gemini_key_statuses.get(k, {}).get("status") == "ok" or (k not in LLMAnalyzer._gemini_key_statuses)
-        )
-
-        # Подсчет доступных Mistral
-        mistral_total = len(self.mistral_keys)
-        mistral_available = sum(
-            1 for k in self.mistral_keys
-            if LLMAnalyzer._mistral_key_statuses.get(k, {}).get("status") == "ok" or (k not in LLMAnalyzer._mistral_key_statuses)
-        )
-
-        # Подсчет доступных OpenAI-совместимых
-        openai_total = len(self.openai_keys)
-        openai_available = sum(
-            1 for k in self.openai_keys
-            if LLMAnalyzer._openai_key_statuses.get(k, {}).get("status") == "ok" or (k not in LLMAnalyzer._openai_key_statuses)
-        )
-
-        total_keys = gemini_total + mistral_total + openai_total
-        total_available = gemini_available + mistral_available + openai_available
-
-        # Авто-сброс 429 если прошло больше 30 сек
-        if total_keys > 0 and total_available == 0 and not force_probe:
-            all_statuses = list(LLMAnalyzer._gemini_key_statuses.values()) + list(LLMAnalyzer._mistral_key_statuses.values()) + list(LLMAnalyzer._openai_key_statuses.values())
-            oldest_check = min([st.get("last_checked", 0) for st in all_statuses] or [0])
-            if (now - oldest_check) > 30:
-                logger.info("Прошло более 30 сек с момента блокировки квот 429. Выполняем повторную проверку...")
-                return self.check_availability(force_probe=True)
-
-        status_str = "ok" if total_available > 0 else "error"
-
-        # Детализация по ключам Gemini
-        gemini_keys_info = []
-        for k in self.gemini_keys:
-            st = LLMAnalyzer._gemini_key_statuses.get(k, {"status": "ok"})
-            gemini_keys_info.append({
-                "key": k,
-                "provider": "gemini",
-                "status": st.get("status", "ok"),
-                "reason": st.get("reason"),
-                "detail": st.get("detail")
-            })
-
-        # Детализация по ключам Mistral
-        mistral_keys_info = []
-        for k in self.mistral_keys:
-            st = LLMAnalyzer._mistral_key_statuses.get(k, {"status": "ok"})
-            mistral_keys_info.append({
-                "key": k,
-                "provider": "mistral",
-                "status": st.get("status", "ok"),
-                "reason": st.get("reason"),
-                "detail": st.get("detail")
-            })
-
-        # Детализация по ключам OpenAI-совместимого провайдера
-        openai_keys_info = []
-        for k in self.openai_keys:
-            st = LLMAnalyzer._openai_key_statuses.get(k, {"status": "ok"})
-            openai_keys_info.append({
-                "key": k,
-                "provider": "openai",
-                "status": st.get("status", "ok"),
-                "reason": st.get("reason"),
-                "detail": st.get("detail")
-            })
-
-        return {
-            "status": status_str,
-            "available": total_available,
-            "total": total_keys,
-            "gemini": {
-                "available": gemini_available,
-                "total": gemini_total,
-                "keys": gemini_keys_info,
-                "current_index": LLMAnalyzer._current_gemini_idx + 1 if gemini_total > 0 else 0
-            },
-            "mistral": {
-                "available": mistral_available,
-                "total": mistral_total,
-                "keys": mistral_keys_info,
-                "current_index": LLMAnalyzer._current_mistral_idx + 1 if mistral_total > 0 else 0
-            },
-            "openai": {
-                "available": openai_available,
-                "total": openai_total,
-                "keys": openai_keys_info,
-                "preset": self.openai_provider_preset,
-                "base_url": self.openai_base_url,
-                "model": self.openai_model,
-                "current_index": LLMAnalyzer._current_openai_idx + 1 if openai_total > 0 else 0
-            },
-            "current_index": LLMAnalyzer._current_openai_idx + 1 if openai_total > 0 else (LLMAnalyzer._current_gemini_idx + 1 if gemini_total > 0 else (LLMAnalyzer._current_mistral_idx + 1 if mistral_total > 0 else 0))
+    def __init__(self, gemini_api_keys: List[str] = None, mistral_api_keys: List[str] = None, openai_api_keys: List[str] = None):
+        """Источник ключей — providers_config. Явно переданные ключи (скрипты, тесты) подставляются
+        провайдерам этого протокола, у которых своих ключей нет; OpenAI-совместимые — провайдеру
+        OPENAI_PROVIDER_PRESET (по умолчанию Groq)."""
+        self._key_overrides: Dict[str, List[str]] = {
+            "gemini": database._parse_keys_field(gemini_api_keys or []),
+            "mistral": database._parse_keys_field(mistral_api_keys or []),
+            "openai": database._parse_keys_field(openai_api_keys or []),
         }
+        self._gemini_clients: Dict[str, Any] = {}
 
-    def _get_active_gemini_client(self) -> Tuple[Optional[str], Optional[Any]]:
-        """Возвращает текущий рабочий ключ Gemini и его клиент."""
-        if not self.gemini_keys:
-            return None, None
+    @staticmethod
+    def _key_tag(key: str) -> str:
+        return f"...{key[-6:]}" if len(key) > 6 else key
 
-        for i in range(len(self.gemini_keys)):
-            idx = (LLMAnalyzer._current_gemini_idx + i) % len(self.gemini_keys)
-            key = self.gemini_keys[idx]
-            status = LLMAnalyzer._gemini_key_statuses.get(key, {})
-            if status.get("status") != "error":
-                LLMAnalyzer._current_gemini_idx = idx
-                return key, self.gemini_clients.get(key)
+    def _provider_keys(self, cfg: Dict[str, Any]) -> List[str]:
+        """Ключи провайдера с учётом ключей, переданных в конструктор."""
+        keys = [k for k in cfg.get("api_keys") or [] if k]
+        if keys:
+            return keys
+        protocol = cfg.get("protocol")
+        if protocol == "openai" and cfg.get("id") != (Config.OPENAI_PROVIDER_PRESET or "groq"):
+            return []
+        return list(self._key_overrides.get(protocol) or [])
 
-        curr_key = self.gemini_keys[LLMAnalyzer._current_gemini_idx % len(self.gemini_keys)]
-        return curr_key, self.gemini_clients.get(curr_key)
-
-    def _get_active_mistral_key(self) -> Optional[str]:
-        """Возвращает текущий рабочий ключ Mistral."""
-        if not self.mistral_keys:
-            return None
-
-        for i in range(len(self.mistral_keys)):
-            idx = (LLMAnalyzer._current_mistral_idx + i) % len(self.mistral_keys)
-            key = self.mistral_keys[idx]
-            status = LLMAnalyzer._mistral_key_statuses.get(key, {})
-            if status.get("status") != "error":
-                LLMAnalyzer._current_mistral_idx = idx
-                return key
-
-        return self.mistral_keys[LLMAnalyzer._current_mistral_idx % len(self.mistral_keys)]
-
-    def _get_active_openai_key(self) -> Optional[str]:
-        """Возвращает текущий рабочий ключ OpenAI-совместимого сервиса."""
-        if not self.openai_keys:
-            return None
-
-        for i in range(len(self.openai_keys)):
-            idx = (LLMAnalyzer._current_openai_idx + i) % len(self.openai_keys)
-            key = self.openai_keys[idx]
-            status = LLMAnalyzer._openai_key_statuses.get(key, {})
-            if status.get("status") != "error":
-                LLMAnalyzer._current_openai_idx = idx
-                return key
-
-        return self.openai_keys[LLMAnalyzer._current_openai_idx % len(self.openai_keys)]
+    def _pick_key(self, keys: List[str]) -> Optional[str]:
+        """Первый пригодный ключ (для служебных запросов вроде списка моделей), иначе первый вообще."""
+        keys = [k for k in keys or [] if k]
+        return next((k for k in keys if self._key_selectable(self._key_statuses.get(k))), keys[0] if keys else None)
 
     def sync_provider_models(self, provider: str = "all") -> List[Dict[str, Any]]:
         """
@@ -810,14 +632,14 @@ class LLMAnalyzer:
                     "models": []
                 }
 
+            key = self._pick_key(self._provider_keys(db_cfg or {"id": p, "protocol": info.get("protocol")}))
             fetched_models = []
             try:
                 if p == "gemini":
-                    # Запрос моделей Gemini через SDK или REST
-                    active_key, active_client = self._get_active_gemini_client()
-                    if active_client and genai:
+                    # Запрос моделей Gemini через SDK
+                    if key and genai:
                         try:
-                            models = active_client.models.list()
+                            models = self._gemini_client(key).models.list()
                             for m in models:
                                 name = m.name.replace("models/", "").strip()
                                 if any(k in name.lower() for k in ["flash", "pro", "gemma"]) and not any(k in name.lower() for k in ["tts", "audio", "image", "embedding", "veo", "robotics", "banana"]):
@@ -838,7 +660,6 @@ class LLMAnalyzer:
 
                 elif p == "mistral":
                     # Запрос к Mistral API /v1/models
-                    key = self._get_active_mistral_key()
                     if key:
                         try:
                             resp = requests.get(f"{info['base_url']}/models", headers={"Authorization": f"Bearer {key}"}, timeout=10)
@@ -864,7 +685,6 @@ class LLMAnalyzer:
 
                 elif p == "groq":
                     # Запрос к Groq API /v1/models
-                    key = self._get_active_openai_key()
                     if key:
                         try:
                             resp = requests.get(f"{info['base_url']}/models", headers={"Authorization": f"Bearer {key}"}, timeout=10)
@@ -888,7 +708,6 @@ class LLMAnalyzer:
 
                 elif p == "openrouter":
                     # Запрос к OpenRouter API
-                    key = (db_cfg.get("api_keys") or [None])[0] if (db_cfg and db_cfg.get("api_keys")) else self._get_active_openai_key()
                     headers = {"Authorization": f"Bearer {key}"} if key else {}
                     try:
                         resp = requests.get(f"{info['base_url']}/models", headers=headers, timeout=15)
@@ -928,8 +747,7 @@ class LLMAnalyzer:
                         logger.warning(f"Ошибка запроса моделей OpenRouter: {e}")
 
                 elif p in ("github", "cerebras", "custom") or info.get("protocol") == "openai":
-                    key = (db_cfg.get("api_keys") or [None])[0] if (db_cfg and db_cfg.get("api_keys")) else self._get_active_openai_key()
-                    base = db_cfg.get("base_url") if db_cfg else (self.openai_base_url if p == "custom" else info.get("base_url", ""))
+                    base = (db_cfg or {}).get("base_url") or info.get("base_url", "")
                     headers = {"Authorization": f"Bearer {key}"} if key else {}
                     try:
                         resp = requests.get(f"{base.rstrip('/')}/models", headers=headers, timeout=10)
@@ -964,41 +782,15 @@ class LLMAnalyzer:
 
         return all_synced
 
-    def get_available_models(self, provider: str = "all", free_only: bool = False) -> Any:
-        """Возвращает список доступных моделей для провайдеров из БД или встроенных пресетов."""
-        # Проверяем кэш в БД
-        db_models = database.get_provider_models(provider if provider not in ("all", "catalog") else None, is_free_only=free_only)
-
-        # Если БД пуста, инициализируем базовыми пресетами
-        if not db_models:
+    @staticmethod
+    def get_model_catalog(provider: Optional[str] = None, free_only: bool = False) -> List[Dict[str, Any]]:
+        """Каталог моделей из БД; пустой каталог заполняется встроенными пресетами провайдеров."""
+        models = database.get_provider_models(provider, is_free_only=free_only)
+        if not models and not database.get_provider_models(None):
             for p, p_info in UNIFIED_PROVIDERS.items():
                 database.save_provider_models(p, p_info.get("models", []))
-            db_models = database.get_provider_models(provider if provider not in ("all", "catalog") else None, is_free_only=free_only)
-
-        if provider == "catalog":
-            return db_models
-
-        if provider != "all" and provider in UNIFIED_PROVIDERS:
-            matched = [m["id"] for m in db_models if m["provider"] == provider]
-            if matched:
-                return matched
-            return [m["id"] for m in UNIFIED_PROVIDERS[provider].get("models", [])]
-
-        # Группируем для обратной совместимости
-        preset_info = UNIFIED_PROVIDERS.get(self.openai_provider_preset, UNIFIED_PROVIDERS["groq"])
-        openai_preset_models = [m["id"] for m in db_models if m["provider"] == (self.openai_provider_preset or "groq")]
-        if not openai_preset_models:
-            openai_preset_models = [m["id"] for m in preset_info.get("models", [])]
-
-        gemini_models = [m["id"] for m in db_models if m["provider"] == "gemini"] or ["gemini-3.6-flash", "gemini-3.5-flash", "gemini-flash-latest", "gemini-3.1-pro-preview"]
-        mistral_models = [m["id"] for m in db_models if m["provider"] == "mistral"] or ["open-mistral-nemo", "ministral-8b-latest", "ministral-3b-latest", "mistral-small-latest", "codestral-latest", "mistral-large-latest"]
-
-        return {
-            "gemini": gemini_models,
-            "mistral": mistral_models,
-            "openai": openai_preset_models,
-            "catalog": db_models
-        }
+            models = database.get_provider_models(provider, is_free_only=free_only)
+        return models
 
     @staticmethod
     def _extract_candidate_meta(resume_text: str = "", resumes: List[Dict[str, Any]] = None, user_saved_answers: List[Dict[str, Any]] = None) -> Dict[str, str]:
@@ -1135,344 +927,255 @@ class LLMAnalyzer:
             
         return prompt
 
-    def _call_gemini(self, prompt: str, target_model: str, vacancy: Dict[str, Any], temperature: float = 0.2) -> VacancyAnalysis:
-        """Выполняет запрос к Gemini с ротацией ключей."""
-        tried_keys = set()
+    @staticmethod
+    def _classify_error(text: str, status_code: Optional[int] = None) -> str:
+        """Вид сбоя по HTTP-коду ответа, а для ошибок SDK без кода — по тексту исключения."""
+        if status_code is not None:
+            if status_code == 429:
+                return "rate_limit"
+            if status_code in (401, 403):
+                return "auth"
+            return "unavailable" if status_code >= 500 else "error"
+        low = text.lower()
+        if "429" in text or "RESOURCE_EXHAUSTED" in text or "quota" in low or "rate limit" in low:
+            return "rate_limit"
+        if any(m in text for m in ("401", "403", "UNAUTHENTICATED", "PERMISSION_DENIED", "API_KEY_INVALID", "API key not valid")):
+            return "auth"
+        if "503" in text or "UNAVAILABLE" in text or "INTERNAL" in text or "high demand" in low or "overloaded" in low:
+            return "unavailable"
+        return "error"
 
-        while len(tried_keys) < len(self.gemini_keys):
-            active_key, active_client = self._get_active_gemini_client()
-            if not active_client or active_key in tried_keys:
-                break
+    @classmethod
+    def _key_error(cls, text: str, status_code: Optional[int] = None, retry_after_header: Any = None) -> KeyCallError:
+        kind = cls._classify_error(text, status_code)
+        retry_after = None
+        if kind == "rate_limit":
+            retry_after = cls._parse_retry_delay(text)
+            if retry_after is None and isinstance(retry_after_header, (str, int, float)):
+                try:
+                    retry_after = float(retry_after_header)
+                except ValueError:
+                    retry_after = None
+        return KeyCallError(kind, text, retry_after)
 
-            tried_keys.add(active_key)
-            key_tag = f"...{active_key[-6:]}" if len(active_key) > 6 else active_key
-
+    def _gemini_client(self, key: str) -> Any:
+        client = self._gemini_clients.get(key)
+        if client is None:
+            if not genai:
+                raise KeyCallError("error", "Пакет google-genai не установлен")
             try:
-                logger.info(f"Отправка запроса к Gemini [{target_model}, ключ {key_tag}, temp={temperature}] для вакансии '{vacancy.get('title')}' ({vacancy.get('company')})...")
-
-                response = active_client.models.generate_content(
-                    model=target_model,
-                    contents=prompt,
-                    config=types.GenerateContentConfig(
-                        response_mime_type="application/json",
-                        response_schema=VacancyAnalysis,
-                        temperature=temperature,
-                    )
-                )
-
-                LLMAnalyzer._gemini_key_statuses[active_key] = {"status": "ok", "last_checked": time.time()}
-                result = VacancyAnalysis.model_validate_json(response.text)
-                logger.info(f"Анализ Gemini завершен успешно [ключ {key_tag}]. Совпадение: {result.match_score}%, Подходит: {result.is_match}, Резюме: {result.selected_resume_title or result.selected_resume_id or 'По умолчанию'}")
-                return result
-
+                client = genai.Client(api_key=key)
             except Exception as e:
-                err_msg = str(e)
-                if "429" in err_msg or "RESOURCE_EXHAUSTED" in err_msg or "quota" in err_msg.lower():
-                    logger.warning(f"Исчерпан лимит квоты Gemini на ключе {key_tag} (429). Переключаемся на следующий...")
-                    LLMAnalyzer._gemini_key_statuses[active_key] = {
-                        "status": "error",
-                        "reason": "rate_limit_or_quota",
-                        "detail": err_msg,
-                        "last_checked": time.time()
-                    }
-                    LLMAnalyzer._current_gemini_idx = (LLMAnalyzer._current_gemini_idx + 1) % len(self.gemini_keys)
-                    continue
-                elif "403" in err_msg or "API_KEY_INVALID" in err_msg or "API key not valid" in err_msg:
-                    logger.warning(f"Невалидный ключ Gemini {key_tag}. Переключаемся...")
-                    LLMAnalyzer._gemini_key_statuses[active_key] = {
-                        "status": "error",
-                        "reason": "invalid_api_key",
-                        "detail": err_msg,
-                        "last_checked": time.time()
-                    }
-                    LLMAnalyzer._current_gemini_idx = (LLMAnalyzer._current_gemini_idx + 1) % len(self.gemini_keys)
-                    continue
-                elif "503" in err_msg or "UNAVAILABLE" in err_msg or "high demand" in err_msg.lower():
-                    logger.warning(f"Сервер Gemini временно перегружен (503) на ключе {key_tag}. Пауза 2 сек...")
-                    time.sleep(2)
-                    LLMAnalyzer._current_gemini_idx = (LLMAnalyzer._current_gemini_idx + 1) % len(self.gemini_keys)
-                    continue
-                else:
-                    logger.error(f"Ошибка выполнения запроса к Gemini: {e}")
-                    raise e
+                raise KeyCallError("auth", f"Не удалось создать клиент Gemini: {e}")
+            self._gemini_clients[key] = client
+        return client
 
-        raise QuotaExceededError("Все ключи Gemini исчерпали квоту или вернули ошибку (429 RESOURCE_EXHAUSTED).")
+    def _gemini_request(self, key: str, model: str, prompt: str, schema: Any = None, temperature: Optional[float] = None) -> str:
+        client = self._gemini_client(key)
+        config_kwargs: Dict[str, Any] = {}
+        if schema is not None:
+            config_kwargs.update(response_mime_type="application/json", response_schema=schema)
+        if temperature is not None:
+            config_kwargs["temperature"] = temperature
+        config = types.GenerateContentConfig(**config_kwargs) if config_kwargs else None
+        try:
+            response = client.models.generate_content(model=model, contents=prompt, config=config)
+        except Exception as e:
+            code = getattr(e, "code", None)
+            raise self._key_error(str(e), code if isinstance(code, int) else None)
+        return response.text or ""
 
-    def _call_mistral(self, prompt: str, target_model: str, vacancy: Dict[str, Any], temperature: float = 0.2) -> VacancyAnalysis:
-        """Выполняет запрос к Mistral AI API с ротацией ключей."""
-        if not self.mistral_keys:
-            raise QuotaExceededError("Ключи Mistral API не настроены.")
+    def _chat_request(self, base_url: str, key: str, model: str, messages: List[Dict[str, str]],
+                      temperature: Optional[float] = None, max_tokens: Optional[int] = None, json_mode: bool = True) -> str:
+        """Запрос к /chat/completions (Mistral и OpenAI-совместимые API)."""
+        url = f"{base_url.rstrip('/')}/chat/completions"
+        headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
+        if "openrouter.ai" in url:
+            headers.update(OPENROUTER_HEADERS)
+        payload: Dict[str, Any] = {"model": model, "messages": messages}
+        if json_mode:
+            payload["response_format"] = {"type": "json_object"}
+        if temperature is not None:
+            payload["temperature"] = temperature
+        if max_tokens:
+            payload["max_tokens"] = max_tokens
+        try:
+            resp = requests.post(url, headers=headers, json=payload, timeout=self.REQUEST_TIMEOUT_SEC)
+        except requests.RequestException as e:
+            raise KeyCallError("network", str(e))
+        if resp.status_code != 200:
+            raise self._key_error(str(resp.text or ""), resp.status_code, (resp.headers or {}).get("retry-after"))
+        try:
+            message = resp.json()["choices"][0]["message"]
+        except (ValueError, KeyError, IndexError, TypeError):
+            raise KeyCallError("error", f"Некорректный ответ API: {str(resp.text or '')[:200]}")
+        return message.get("content") or message.get("reasoning") or ""
 
-        tried_keys = set()
+    def _send(self, cfg: Dict[str, Any], key: str, model: str, prompt: str, task: Optional[LLMTask] = None,
+              max_tokens: Optional[int] = None, retry: bool = True) -> str:
+        """Один запрос к провайдеру с ключом. task=None — проверочный запрос без схемы ответа.
 
-        while len(tried_keys) < len(self.mistral_keys):
-            active_key = self._get_active_mistral_key()
-            if not active_key or active_key in tried_keys:
-                break
+        При перегрузке (5xx/503) запрос повторяется на том же ключе: она обычно кратковременна,
+        а без повтора при одном ключе запрос сразу уходил на резервного провайдера."""
+        temperature = cfg.get("temperature", 0.2) if task else None
+        if cfg.get("protocol") == "gemini":
+            def call():
+                return self._gemini_request(key, model, prompt, task.schema if task else None, temperature)
+        else:
+            base_url = cfg.get("base_url") or UNIFIED_PROVIDERS.get(cfg.get("id"), {}).get("base_url")
+            if not base_url:
+                raise KeyCallError("error", f"У провайдера {cfg.get('name', cfg.get('id'))} не задан base_url")
+            messages = ([{"role": "system", "content": task.system_prompt}] if task else []) + [{"role": "user", "content": prompt}]
 
-            tried_keys.add(active_key)
-            key_tag = f"...{active_key[-6:]}" if len(active_key) > 6 else active_key
+            def call():
+                return self._chat_request(base_url, key, model, messages, temperature, max_tokens, json_mode=task is not None)
 
+        attempts = self.OVERLOAD_RETRIES + 1 if retry else 1
+        for attempt in range(attempts):
             try:
-                logger.info(f"Отправка запроса к Mistral AI [{target_model}, ключ {key_tag}, temp={temperature}] для вакансии '{vacancy.get('title')}' ({vacancy.get('company')})...")
+                return call()
+            except KeyCallError as e:
+                if e.kind != "unavailable" or attempt + 1 >= attempts:
+                    raise
+                delay = self.OVERLOAD_BACKOFF_SEC * (attempt + 1)
+                logger.warning(f"Сервер {cfg.get('name', cfg.get('id'))} перегружен на ключе {self._key_tag(key)}. "
+                               f"Повтор {attempt + 1}/{self.OVERLOAD_RETRIES} через {delay:.0f} сек...")
+                time.sleep(delay)
 
-                headers = {
-                    "Authorization": f"Bearer {active_key}",
-                    "Content-Type": "application/json"
-                }
+    @staticmethod
+    def _resolve_model(cfg: Dict[str, Any]) -> str:
+        model = (cfg.get("active_model") or UNIFIED_PROVIDERS.get(cfg.get("id"), {}).get("default_model")
+                 or PROTOCOL_DEFAULT_MODELS.get(cfg.get("protocol"), ""))
+        if "openrouter.ai" in (cfg.get("base_url") or "") and model in DEAD_OPENROUTER_MODELS:
+            model = "openrouter/free"
+        return model
 
-                payload = {
-                    "model": target_model,
-                    "messages": [
-                        {"role": "system", "content": "You are a professional HR recruiter evaluating candidate resumes against job vacancy. Always respond in JSON."},
-                        {"role": "user", "content": prompt}
-                    ],
-                    "response_format": {"type": "json_object"},
-                    "temperature": temperature
-                }
+    def _complete(self, cfg: Dict[str, Any], model: str, prompt: str, task: LLMTask) -> str:
+        """Выполняет запрос к провайдеру, перебирая его ключи начиная с последнего сработавшего.
 
-                resp = requests.post(
-                    "https://api.mistral.ai/v1/chat/completions",
-                    headers=headers,
-                    json=payload,
-                    timeout=45
-                )
+        Ключи под действующим лимитом и невалидные пропускаются без запроса. 429 и невалидность
+        запоминаются в статусе ключа, временные сбои (5xx, сеть) — нет."""
+        pid = cfg["id"]
+        name = cfg.get("name", pid)
+        keys = [k for k in cfg.get("api_keys") or [] if k]
+        if not keys:
+            raise QuotaExceededError(f"Ключи {name} не настроены.")
 
-                if resp.status_code == 200:
-                    data = resp.json()
-                    content = data["choices"][0]["message"]["content"]
-                    LLMAnalyzer._mistral_key_statuses[active_key] = {"status": "ok", "last_checked": time.time()}
-                    
-                    # Очищаем markdown обертки если есть
-                    raw_content = content.strip()
-                    if raw_content.startswith("```"):
-                        lines = raw_content.splitlines()
-                        if lines[0].startswith("```"):
-                            lines = lines[1:]
-                        if lines and lines[-1].startswith("```"):
-                            lines = lines[:-1]
-                        raw_content = "\n".join(lines).strip()
-
-                    result = VacancyAnalysis.model_validate_json(raw_content)
-                    logger.info(f"Анализ Mistral завершен успешно [ключ {key_tag}]. Совпадение: {result.match_score}%, Подходит: {result.is_match}, Резюме: {result.selected_resume_title or result.selected_resume_id or 'По умолчанию'}")
-                    return result
-
-                elif resp.status_code == 429:
-                    logger.warning(f"Исчерпан лимит квоты Mistral на ключе {key_tag} (429). Переключаемся...")
-                    LLMAnalyzer._mistral_key_statuses[active_key] = {
-                        "status": "error",
-                        "reason": "rate_limit_or_quota",
-                        "detail": resp.text,
-                        "last_checked": time.time()
-                    }
-                    LLMAnalyzer._current_mistral_idx = (LLMAnalyzer._current_mistral_idx + 1) % len(self.mistral_keys)
-                    continue
-
-                elif resp.status_code in (401, 403):
-                    logger.warning(f"Невалидный ключ Mistral {key_tag} ({resp.status_code}). Переключаемся...")
-                    LLMAnalyzer._mistral_key_statuses[active_key] = {
-                        "status": "error",
-                        "reason": "invalid_api_key",
-                        "detail": resp.text,
-                        "last_checked": time.time()
-                    }
-                    LLMAnalyzer._current_mistral_idx = (LLMAnalyzer._current_mistral_idx + 1) % len(self.mistral_keys)
-                    continue
-
-                elif resp.status_code >= 500:
-                    logger.warning(f"Сервер Mistral временно недоступен ({resp.status_code}) на ключе {key_tag}. Переключаемся...")
-                    time.sleep(2)
-                    LLMAnalyzer._current_mistral_idx = (LLMAnalyzer._current_mistral_idx + 1) % len(self.mistral_keys)
-                    continue
-
+        start = LLMAnalyzer._key_cursor.get(pid, 0) % len(keys)
+        last_reason = ""
+        sent = False
+        for i in range(len(keys)):
+            idx = (start + i) % len(keys)
+            key = keys[idx]
+            if not self._key_selectable(self._key_statuses.get(key)):
+                continue
+            sent = True
+            tag = self._key_tag(key)
+            logger.info(f"Запрос к {name} [{model}, ключ {tag}, temp={cfg.get('temperature', 0.2)}]: {task.label}...")
+            t0 = time.time()
+            try:
+                text = self._send(cfg, key, model, prompt, task)
+            except KeyCallError as e:
+                if e.kind == "rate_limit":
+                    self.record_key_status(key, "error", reason="rate_limit_or_quota", detail=e.detail[:500], provider_id=pid,
+                                           retry_after=e.retry_after)
+                    quota = re.search(r"quotaId'?\"?:\s*'?\"?([\w-]+)", e.detail)
+                    logger.warning(f"Исчерпан лимит квоты {name} на ключе {tag} (429{', ' + quota.group(1) if quota else ''}), "
+                                   f"ключ отложен{self._retry_hint(pid)}. Переключаемся на следующий...")
+                    last_reason = "исчерпана квота (429)"
+                elif e.kind == "auth":
+                    self.record_key_status(key, "error", reason="invalid_api_key", detail=e.detail[:500], provider_id=pid)
+                    logger.warning(f"Невалидный ключ {name} {tag}. Переключаемся...")
+                    last_reason = "невалидный ключ"
+                elif e.kind == "unavailable":
+                    logger.warning(f"{name} недоступен на ключе {tag} и после повторов. Пробуем следующий ключ...")
+                    last_reason = "перегрузка сервера (503)"
+                elif e.kind == "network":
+                    logger.warning(f"Сетевая ошибка {name} на ключе {tag}: {e.detail[:200]}")
+                    last_reason = f"сетевая ошибка ({e.detail[:120]})"
                 else:
-                    logger.error(f"Непредвиденная ошибка Mistral API ({resp.status_code}): {resp.text}")
-                    raise Exception(f"Mistral API error {resp.status_code}: {resp.text}")
+                    # Некорректный запрос (неизвестная модель и т.п.) — другие ключи не помогут
+                    raise QuotaExceededError(f"{name}: ошибка запроса: {e.detail[:300]}")
+                continue
+            LLMAnalyzer._key_cursor[pid] = idx
+            self.record_key_status(key, "ok", provider_id=pid, latency_ms=max(1, int((time.time() - t0) * 1000)))
+            return text
 
+        if not sent:
+            if any(self.key_state(self._key_statuses.get(k))[0] == "rate_limited" for k in keys):
+                raise QuotaExceededError(f"Все ключи {name} под лимитом квоты{self._retry_hint(pid)} — запрос не отправлялся.")
+            raise QuotaExceededError(f"Все ключи {name} невалидны — запрос не отправлялся.")
+        raise QuotaExceededError(f"{name} недоступен: {last_reason}.")
+
+    def _run_task(self, task: LLMTask, prompt: str, parse: Callable[[str], Any]) -> Optional[Tuple[Any, Dict[str, Any], str]]:
+        """Выполняет задачу на провайдерах по порядку (основной, затем резервные).
+
+        Возвращает (результат, конфиг провайдера, модель); None — если ни один провайдер не настроен.
+        Если все провайдеры отказали — QuotaExceededError."""
+        providers = self._get_execution_providers()
+        if not providers:
+            return None
+        last_error: Optional[Exception] = None
+        for cfg in providers:
+            model = self._resolve_model(cfg)
+            try:
+                return parse(self._complete(cfg, model, prompt, task)), cfg, model
             except Exception as e:
-                err_msg = str(e)
-                if "429" in err_msg or "rate limit" in err_msg.lower() or "quota" in err_msg.lower():
-                    LLMAnalyzer._mistral_key_statuses[active_key] = {
-                        "status": "error",
-                        "reason": "rate_limit_or_quota",
-                        "detail": err_msg,
-                        "last_checked": time.time()
-                    }
-                    LLMAnalyzer._current_mistral_idx = (LLMAnalyzer._current_mistral_idx + 1) % len(self.mistral_keys)
-                    continue
-                logger.error(f"Ошибка запроса к Mistral: {e}")
-                raise e
+                last_error = e
+                logger.warning(f"Провайдер {cfg.get('name', cfg['id'])} не выполнил задачу «{task.label}» ({e}). Переходим к следующему провайдеру...")
+        raise QuotaExceededError(f"Все настроенные LLM провайдеры исчерпали квоты или недоступны: {last_error}")
+
+    def probe_key(self, cfg: Dict[str, Any], key: str) -> Tuple[str, str, str, int]:
+        """Проверяет ключ коротким запросом и записывает его статус: (status, reason, detail, latency_ms)."""
+        pid = cfg["id"]
+        model = self._resolve_model(cfg)
+        status, reason, detail, retry_after = "ok", "", "", None
+        t0 = time.time()
+        try:
+            try:
+                self._send(cfg, key, model, "Hi", max_tokens=5, retry=False)
+            except KeyCallError as e:
+                # Выбранная модель OpenRouter устарела или стала платной — проверяем ключ на бесплатном роутере
+                if "openrouter.ai" not in (cfg.get("base_url") or "") or model == "openrouter/free" or e.kind in ("rate_limit", "auth"):
+                    raise
+                self._send(cfg, key, "openrouter/free", "Hi", max_tokens=5, retry=False)
+                database.save_provider_config(pid, {"active_model": "openrouter/free"})
+        except KeyCallError as e:
+            status = "error"
+            reason = {"rate_limit": "rate_limit_or_quota", "auth": "invalid_api_key", "network": "network_error"}.get(e.kind, "api_error")
+            detail = e.detail[:200]
+            retry_after = e.retry_after
+        latency_ms = max(1, int((time.time() - t0) * 1000))
+        self.record_key_status(key, status, reason=reason, detail=detail, provider_id=pid, latency_ms=latency_ms, retry_after=retry_after)
+        return status, reason, detail, latency_ms
 
     def _get_execution_providers(self, primary_provider_id: str = None, fallback_enabled: bool = None) -> List[Dict[str, Any]]:
         """
-        Возвращает упорядоченный список доступных провайдеров для выполнения запроса:
-        первым идет primary_provider, затем остальные активные провайдеры при fallback_enabled=True.
+        Возвращает упорядоченный список провайдеров с ключами для выполнения запроса:
+        первым идет основной провайдер, затем остальные включённые при fallback_enabled=True.
         """
         if primary_provider_id is None:
-            primary_provider_id = database.get_system_setting("primary_provider", "gemini").lower()
+            primary_provider_id = database.get_primary_provider()
         if fallback_enabled is None:
             fb_str = database.get_system_setting("fallback_enabled", "true")
             fallback_enabled = fb_str.lower() in ("true", "1", "yes") if fb_str else True
 
-        norm_primary = "gemini" if primary_provider_id == "google" else primary_provider_id
-        all_configs = database.get_all_providers_config()
-        cfg_by_id = {c["id"]: c for c in all_configs}
-
         valid_providers = []
-        for c in all_configs:
+        for c in database.get_all_providers_config():
             if not c.get("is_enabled", True):
                 continue
-            p_id = c["id"]
-            protocol = c["protocol"]
-            keys = c.get("api_keys", [])
-            has_keys = bool(keys)
-            if not has_keys:
-                if protocol == "gemini" and self.gemini_keys:
-                    c["api_keys"] = list(self.gemini_keys)
-                    has_keys = True
-                elif protocol == "mistral" and self.mistral_keys:
-                    c["api_keys"] = list(self.mistral_keys)
-                    has_keys = True
-                elif protocol == "openai" and p_id in ("groq", "openrouter", "github", "cerebras") and self.openai_keys:
-                    c["api_keys"] = list(self.openai_keys)
-                    has_keys = True
-            if has_keys:
+            c["api_keys"] = self._provider_keys(c)
+            if c["api_keys"]:
                 valid_providers.append(c)
 
-        ordered = []
-        primary_cfg = cfg_by_id.get(norm_primary)
-        if primary_cfg and primary_cfg in valid_providers:
-            ordered.append(primary_cfg)
-
+        ordered = [c for c in valid_providers if c["id"] == primary_provider_id]
         if fallback_enabled:
-            for p in valid_providers:
-                if p not in ordered:
-                    ordered.append(p)
+            ordered += [c for c in valid_providers if c["id"] != primary_provider_id]
         elif not ordered and valid_providers:
             ordered = [valid_providers[0]]
-
         return ordered
 
-    def _call_openai_compatible(
-        self,
-        prompt: str,
-        target_model: str,
-        vacancy: Dict[str, Any],
-        temperature: float = 0.2,
-        base_url: str = None,
-        keys: List[str] = None,
-        preset_name: str = None
-    ) -> VacancyAnalysis:
-        """Выполняет запрос к OpenAI-совместимому API (Groq, OpenRouter, GitHub Models и др.) с ротацией ключей."""
-        effective_keys = keys if (keys is not None and len(keys) > 0) else self.openai_keys
-        if not effective_keys:
-            raise QuotaExceededError("Ключи OpenAI-совместимого API не настроены.")
-
-        effective_base_url = (base_url or self.openai_base_url).rstrip('/')
-        endpoint_url = f"{effective_base_url}/chat/completions"
-        effective_name = preset_name or OPENAI_PROVIDER_PRESETS.get(self.openai_provider_preset, {}).get("name", self.openai_provider_preset)
-        if "openrouter.ai" in endpoint_url and (not target_model or target_model in DEAD_OPENROUTER_MODELS):
-            target_model = "openrouter/free"
-
-        tried_keys = set()
-        for active_key in effective_keys:
-            if not active_key or active_key in tried_keys:
-                continue
-            tried_keys.add(active_key)
-            key_tag = f"...{active_key[-6:]}" if len(active_key) > 6 else active_key
-
-            try:
-                logger.info(f"Отправка запроса к OpenAI-совместимому сервису [{effective_name}, модель {target_model}, ключ {key_tag}, temp={temperature}] для вакансии '{vacancy.get('title')}' ({vacancy.get('company')})...")
-
-                headers = {
-                    "Authorization": f"Bearer {active_key}",
-                    "Content-Type": "application/json"
-                }
-                if "openrouter.ai" in endpoint_url:
-                    headers["HTTP-Referer"] = "https://github.com/andreimelneichuk/hh_job_applier"
-                    headers["X-Title"] = "HH Job Applier"
-
-                payload = {
-                    "model": target_model,
-                    "messages": [
-                        {"role": "system", "content": "You are a professional HR recruiter evaluating candidate resumes against job vacancy. Always respond strictly in valid JSON format."},
-                        {"role": "user", "content": prompt}
-                    ],
-                    "response_format": {"type": "json_object"},
-                    "temperature": temperature
-                }
-
-                resp = requests.post(
-                    endpoint_url,
-                    headers=headers,
-                    json=payload,
-                    timeout=45
-                )
-
-                if resp.status_code == 200:
-                    data = resp.json()
-                    msg_obj = data["choices"][0]["message"]
-                    content = msg_obj.get("content") or msg_obj.get("reasoning") or ""
-                    LLMAnalyzer._openai_key_statuses[active_key] = {"status": "ok", "last_checked": time.time()}
-
-                    raw_content = content.strip()
-                    if raw_content.startswith("```"):
-                        lines = raw_content.splitlines()
-                        if lines[0].startswith("```"):
-                            lines = lines[1:]
-                        if lines and lines[-1].startswith("```"):
-                            lines = lines[:-1]
-                        raw_content = "\n".join(lines).strip()
-
-                    result = VacancyAnalysis.model_validate_json(raw_content)
-                    logger.info(f"Анализ {effective_name} завершен успешно [ключ {key_tag}]. Совпадение: {result.match_score}%, Подходит: {result.is_match}, Резюме: {result.selected_resume_title or result.selected_resume_id or 'По умолчанию'}")
-                    return result
-
-                elif resp.status_code == 429:
-                    logger.warning(f"Исчерпан лимит квоты {effective_name} на ключе {key_tag} (429). Переключаемся...")
-                    LLMAnalyzer._openai_key_statuses[active_key] = {
-                        "status": "error",
-                        "reason": "rate_limit_or_quota",
-                        "detail": resp.text,
-                        "last_checked": time.time()
-                    }
-                    continue
-
-                elif resp.status_code in (401, 403):
-                    logger.warning(f"Невалидный ключ {effective_name} {key_tag} ({resp.status_code}). Переключаемся...")
-                    LLMAnalyzer._openai_key_statuses[active_key] = {
-                        "status": "error",
-                        "reason": "invalid_api_key",
-                        "detail": resp.text,
-                        "last_checked": time.time()
-                    }
-                    continue
-
-                elif resp.status_code >= 500:
-                    logger.warning(f"Сервер {effective_name} временно недоступен ({resp.status_code}) на ключе {key_tag}. Переключаемся...")
-                    time.sleep(1)
-                    continue
-
-                else:
-                    logger.error(f"Ошибка {effective_name} API ({resp.status_code}): {resp.text}")
-                    raise Exception(f"{effective_name} API error {resp.status_code}: {resp.text}")
-
-            except Exception as e:
-                err_msg = str(e)
-                if "429" in err_msg or "rate limit" in err_msg.lower() or "quota" in err_msg.lower():
-                    LLMAnalyzer._openai_key_statuses[active_key] = {
-                        "status": "error",
-                        "reason": "rate_limit_or_quota",
-                        "detail": err_msg,
-                        "last_checked": time.time()
-                    }
-                    continue
-                logger.error(f"Ошибка запроса к {effective_name}: {e}")
-                raise e
-
-        raise QuotaExceededError(f"Все ключи {effective_name} API исчерпали квоту или вернули ошибку.")
-
-    def analyze_vacancy(self, resume_text: Any = "", vacancy: Dict[str, Any] = None, threshold: int = None, model: str = None, resumes: List[Dict[str, Any]] = None) -> VacancyAnalysis:
+    def analyze_vacancy(self, resume_text: Any = "", vacancy: Dict[str, Any] = None, threshold: int = None, resumes: List[Dict[str, Any]] = None) -> VacancyAnalysis:
         """
         Анализирует вакансию на соответствие резюме (или списку резюме кандидата).
         Учитывает индивидуальные настройки модели и температуры каждого настроенного провайдера.
@@ -1486,59 +1189,18 @@ class LLMAnalyzer:
         match_threshold = threshold if threshold is not None else Config.MATCH_THRESHOLD
         prompt = self._build_prompt(resume_text, vacancy, match_threshold, resumes=actual_resumes)
 
-        execution_providers = self._get_execution_providers()
-        if not execution_providers:
+        outcome = self._run_task(ANALYSIS_TASK, prompt, _parse_analysis)
+        if outcome is None:
             logger.warning("API-ключи LLM не настроены. Использование эвристического mock-анализа.")
             return self._mock_analysis(vacancy, match_threshold, resumes=actual_resumes)
 
-        result = None
-        last_error = None
+        result, prov_cfg, model = outcome
+        result.analyzed_by_provider = prov_cfg.get("name", prov_cfg["id"])
+        result.analyzed_by_model = model
+        logger.info(f"Анализ {result.analyzed_by_provider} завершен для вакансии '{vacancy.get('title')}' ({vacancy.get('company')}). "
+                    f"Совпадение: {result.match_score}%, Подходит: {result.is_match}, "
+                    f"Резюме: {result.selected_resume_title or result.selected_resume_id or 'По умолчанию'}")
 
-        for prov_cfg in execution_providers:
-            p_id = prov_cfg["id"]
-            protocol = prov_cfg["protocol"]
-            target_model = (model if p_id == "gemini" and model else None) or prov_cfg.get("active_model")
-            p_temp = prov_cfg.get("temperature", 0.2)
-            p_keys = prov_cfg.get("api_keys", [])
-            p_base_url = prov_cfg.get("base_url", "")
-            p_name = prov_cfg.get("name", p_id)
-
-            try:
-                if protocol == "gemini":
-                    result = self._call_gemini(prompt, target_model or "gemini-2.5-flash", vacancy, temperature=p_temp)
-                    if result:
-                        result.analyzed_by_provider = p_name
-                        result.analyzed_by_model = target_model or "gemini-2.5-flash"
-                    break
-                elif protocol == "mistral":
-                    result = self._call_mistral(prompt, target_model or "open-mistral-nemo", vacancy, temperature=p_temp)
-                    if result:
-                        result.analyzed_by_provider = p_name
-                        result.analyzed_by_model = target_model or "open-mistral-nemo"
-                    break
-                elif protocol == "openai":
-                    chosen_m = target_model or "llama-3.3-70b-versatile"
-                    result = self._call_openai_compatible(
-                        prompt, target_model=chosen_m, vacancy=vacancy,
-                        temperature=p_temp, base_url=p_base_url, keys=p_keys or self.openai_keys, preset_name=p_name
-                    )
-                    if result:
-                        result.analyzed_by_provider = p_name
-                        result.analyzed_by_model = chosen_m
-                    break
-            except QuotaExceededError as qe:
-                last_error = qe
-                logger.warning(f"Провайдер {p_name} исчерпал лимиты/ошибся ({qe}). Переходим к следующему провайдеру...")
-                continue
-            except Exception as e:
-                last_error = e
-                logger.warning(f"Ошибка провайдера {p_name} ({e}). Переходим к следующему провайдеру...")
-                continue
-
-        if not result:
-            if last_error:
-                raise QuotaExceededError(f"Все настроенные LLM провайдеры исчерпали квоты или недоступны: {last_error}")
-            raise QuotaExceededError("Не удалось выполнить анализ: нет доступных LLM провайдеров.")
 
         # Сбрасываем блокировку по локации/офису (политика пользователя: по локации только штраф по баллам, но не блокировать)
         if result.has_hard_blocker and result.blocker_reason:
@@ -1776,218 +1438,6 @@ class LLMAnalyzer:
   "all_confident": true
 }}"""
 
-    def _call_gemini_questions(self, prompt: str, target_model: str, temperature: float = 0.2) -> QuestionsAnalysisResult:
-        """Запрос к Gemini для ответов на вопросы с ротацией ключей."""
-        tried_keys = set()
-        while len(tried_keys) < len(self.gemini_keys):
-            active_key, active_client = self._get_active_gemini_client()
-            if not active_client or active_key in tried_keys:
-                break
-            tried_keys.add(active_key)
-            key_tag = f"...{active_key[-6:]}" if len(active_key) > 6 else active_key
-            try:
-                logger.info(f"Отправка запроса к Gemini [{target_model}, ключ {key_tag}] для генерации ответов на вопросы...")
-                response = active_client.models.generate_content(
-                    model=target_model,
-                    contents=prompt,
-                    config=types.GenerateContentConfig(
-                        response_mime_type="application/json",
-                        response_schema=QuestionsAnalysisResult,
-                        temperature=temperature,
-                    )
-                )
-                LLMAnalyzer._gemini_key_statuses[active_key] = {"status": "ok", "last_checked": time.time()}
-                result = QuestionsAnalysisResult.model_validate_json(response.text)
-                logger.info(f"Ответы на вопросы от Gemini получены: {len(result.answers)} шт., all_confident={result.all_confident}")
-                return result
-            except Exception as e:
-                err_msg = str(e)
-                if "429" in err_msg or "RESOURCE_EXHAUSTED" in err_msg or "quota" in err_msg.lower():
-                    logger.warning(f"Исчерпан лимит квоты Gemini на ключе {key_tag} (429). Переключаемся...")
-                    LLMAnalyzer._gemini_key_statuses[active_key] = {"status": "error", "reason": "rate_limit_or_quota", "detail": err_msg, "last_checked": time.time()}
-                    LLMAnalyzer._current_gemini_idx = (LLMAnalyzer._current_gemini_idx + 1) % len(self.gemini_keys)
-                    continue
-                elif "403" in err_msg or "API_KEY_INVALID" in err_msg:
-                    LLMAnalyzer._gemini_key_statuses[active_key] = {"status": "error", "reason": "invalid_api_key", "detail": err_msg, "last_checked": time.time()}
-                    LLMAnalyzer._current_gemini_idx = (LLMAnalyzer._current_gemini_idx + 1) % len(self.gemini_keys)
-                    continue
-                else:
-                    logger.error(f"Ошибка Gemini при ответах на вопросы: {e}")
-                    raise e
-        raise QuotaExceededError("Все ключи Gemini исчерпали квоту.")
-
-    def _call_mistral_questions(self, prompt: str, target_model: str, temperature: float = 0.2) -> QuestionsAnalysisResult:
-        """Запрос к Mistral для ответов на вопросы с ротацией ключей."""
-        if not self.mistral_keys:
-            raise QuotaExceededError("Ключи Mistral API не настроены.")
-        tried_keys = set()
-        while len(tried_keys) < len(self.mistral_keys):
-            active_key = self._get_active_mistral_key()
-            if not active_key or active_key in tried_keys:
-                break
-            tried_keys.add(active_key)
-            key_tag = f"...{active_key[-6:]}" if len(active_key) > 6 else active_key
-            try:
-                logger.info(f"Отправка запроса к Mistral [{target_model}, ключ {key_tag}] для генерации ответов на вопросы...")
-                headers = {"Authorization": f"Bearer {active_key}", "Content-Type": "application/json"}
-                payload = {
-                    "model": target_model,
-                    "messages": [
-                        {"role": "system", "content": "You are a professional career assistant answering job applicant screening questions in Russian. Always return valid JSON matching schema: {\"answers\": [{\"id\": str, \"question_text\": str, \"answer\": str, \"confidence\": int, \"requires_user_input\": bool, \"reasoning\": str}], \"all_confident\": bool}."},
-                        {"role": "user", "content": prompt}
-                    ],
-                    "response_format": {"type": "json_object"},
-                    "temperature": temperature
-                }
-                resp = requests.post("https://api.mistral.ai/v1/chat/completions", headers=headers, json=payload, timeout=45)
-                if resp.status_code == 200:
-                    data = resp.json()
-                    content = data["choices"][0]["message"]["content"]
-                    LLMAnalyzer._mistral_key_statuses[active_key] = {"status": "ok", "last_checked": time.time()}
-
-                    # Очистка и нормализация JSON
-                    raw_content = content.strip()
-                    if raw_content.startswith("```"):
-                        lines = raw_content.splitlines()
-                        if lines[0].startswith("```"):
-                            lines = lines[1:]
-                        if lines and lines[-1].startswith("```"):
-                            lines = lines[:-1]
-                        raw_content = "\n".join(lines).strip()
-
-                    import json
-                    parsed = json.loads(raw_content)
-                    if isinstance(parsed, list):
-                        parsed = {"answers": parsed, "all_confident": True}
-                    elif isinstance(parsed, dict):
-                        if "answers" not in parsed:
-                            for alt_key in ("questions_analysis", "questions", "results", "items", "data"):
-                                if alt_key in parsed and isinstance(parsed[alt_key], list):
-                                    parsed["answers"] = parsed[alt_key]
-                                    break
-                        if "answers" not in parsed:
-                            parsed = {"answers": [parsed], "all_confident": True}
-
-                        if "all_confident" not in parsed:
-                            parsed["all_confident"] = all(
-                                isinstance(a, dict) and a.get("confidence", 100) >= 85 and not a.get("requires_user_input", False)
-                                for a in parsed.get("answers", [])
-                            )
-
-                    result = QuestionsAnalysisResult.model_validate(parsed)
-                    logger.info(f"Ответы на вопросы от Mistral получены: {len(result.answers)} шт., all_confident={result.all_confident}")
-                    return result
-                elif resp.status_code == 429:
-                    LLMAnalyzer._mistral_key_statuses[active_key] = {"status": "error", "reason": "rate_limit_or_quota", "detail": resp.text, "last_checked": time.time()}
-                    LLMAnalyzer._current_mistral_idx = (LLMAnalyzer._current_mistral_idx + 1) % len(self.mistral_keys)
-                    continue
-                else:
-                    raise Exception(f"Mistral API error {resp.status_code}: {resp.text}")
-            except Exception as e:
-                err_msg = str(e)
-                if "429" in err_msg or "rate limit" in err_msg.lower():
-                    LLMAnalyzer._mistral_key_statuses[active_key] = {"status": "error", "reason": "rate_limit_or_quota", "detail": err_msg, "last_checked": time.time()}
-                    LLMAnalyzer._current_mistral_idx = (LLMAnalyzer._current_mistral_idx + 1) % len(self.mistral_keys)
-                    continue
-                logger.warning(f"Ошибка Mistral при генерации ответов на вопросы: {e}")
-                raise e
-        raise QuotaExceededError("Все ключи Mistral API исчерпали квоту.")
-
-    def _call_openai_questions(
-        self,
-        prompt: str,
-        target_model: str,
-        temperature: float = 0.2,
-        base_url: str = None,
-        keys: List[str] = None,
-        preset_name: str = None
-    ) -> QuestionsAnalysisResult:
-        """Запрос к OpenAI-совместимому API для ответов на вопросы с ротацией ключей."""
-        effective_keys = keys if (keys is not None and len(keys) > 0) else self.openai_keys
-        if not effective_keys:
-            raise QuotaExceededError("Ключи OpenAI-совместимого API не настроены.")
-        tried_keys = set()
-        effective_name = preset_name or OPENAI_PROVIDER_PRESETS.get(self.openai_provider_preset, {}).get("name", self.openai_provider_preset)
-        endpoint_url = f"{(base_url or self.openai_base_url).rstrip('/')}/chat/completions"
-        if "openrouter.ai" in endpoint_url and (not target_model or target_model in DEAD_OPENROUTER_MODELS):
-            target_model = "openrouter/free"
-
-        for active_key in effective_keys:
-            if not active_key or active_key in tried_keys:
-                continue
-            tried_keys.add(active_key)
-            key_tag = f"...{active_key[-6:]}" if len(active_key) > 6 else active_key
-            try:
-                logger.info(f"Отправка запроса к {effective_name} [{target_model}, ключ {key_tag}] для генерации ответов на вопросы...")
-                headers = {"Authorization": f"Bearer {active_key}", "Content-Type": "application/json"}
-                if "openrouter.ai" in endpoint_url:
-                    headers["HTTP-Referer"] = "https://github.com/andreimelneichuk/hh_job_applier"
-                    headers["X-Title"] = "HH Job Applier"
-
-                payload = {
-                    "model": target_model,
-                    "messages": [
-                        {"role": "system", "content": "You are a professional career assistant answering job applicant screening questions in Russian. Always return valid JSON matching schema: {\"answers\": [{\"id\": str, \"question_text\": str, \"answer\": str, \"confidence\": int, \"requires_user_input\": bool, \"reasoning\": str}], \"all_confident\": bool}."},
-                        {"role": "user", "content": prompt}
-                    ],
-                    "response_format": {"type": "json_object"},
-                    "temperature": temperature
-                }
-                resp = requests.post(endpoint_url, headers=headers, json=payload, timeout=45)
-                if resp.status_code == 200:
-                    data = resp.json()
-                    msg_obj = data["choices"][0]["message"]
-                    content = msg_obj.get("content") or msg_obj.get("reasoning") or ""
-                    LLMAnalyzer._openai_key_statuses[active_key] = {"status": "ok", "last_checked": time.time()}
-
-                    raw_content = content.strip()
-                    if raw_content.startswith("```"):
-                        lines = raw_content.splitlines()
-                        if lines[0].startswith("```"):
-                            lines = lines[1:]
-                        if lines and lines[-1].startswith("```"):
-                            lines = lines[:-1]
-                        raw_content = "\n".join(lines).strip()
-
-                    import json
-                    parsed = json.loads(raw_content)
-                    if isinstance(parsed, list):
-                        parsed = {"answers": parsed, "all_confident": True}
-                    elif isinstance(parsed, dict):
-                        if "answers" not in parsed:
-                            for alt_key in ("questions_analysis", "questions", "results", "items", "data"):
-                                if alt_key in parsed and isinstance(parsed[alt_key], list):
-                                    parsed["answers"] = parsed[alt_key]
-                                    break
-                        if "answers" not in parsed:
-                            parsed = {"answers": [parsed], "all_confident": True}
-
-                        if "all_confident" not in parsed:
-                            parsed["all_confident"] = all(
-                                isinstance(a, dict) and a.get("confidence", 100) >= 85 and not a.get("requires_user_input", False)
-                                for a in parsed.get("answers", [])
-                            )
-
-                    result = QuestionsAnalysisResult.model_validate(parsed)
-                    logger.info(f"Ответы на вопросы от {effective_name} получены: {len(result.answers)} шт., all_confident={result.all_confident}")
-                    return result
-                elif resp.status_code == 429:
-                    LLMAnalyzer._openai_key_statuses[active_key] = {"status": "error", "reason": "rate_limit_or_quota", "detail": resp.text, "last_checked": time.time()}
-                    continue
-                elif resp.status_code in (401, 403):
-                    LLMAnalyzer._openai_key_statuses[active_key] = {"status": "error", "reason": "invalid_api_key", "detail": resp.text, "last_checked": time.time()}
-                    continue
-                else:
-                    raise Exception(f"{effective_name} API error {resp.status_code}: {resp.text}")
-            except Exception as e:
-                err_msg = str(e)
-                if "429" in err_msg or "rate limit" in err_msg.lower():
-                    LLMAnalyzer._openai_key_statuses[active_key] = {"status": "error", "reason": "rate_limit_or_quota", "detail": err_msg, "last_checked": time.time()}
-                    continue
-                logger.warning(f"Ошибка {effective_name} при генерации ответов на вопросы: {e}")
-                raise e
-        raise QuotaExceededError(f"Все ключи {effective_name} API исчерпали квоту.")
-
     def _mock_questions_analysis(self, questions: List[Dict[str, Any]], user_saved_answers: List[Dict[str, Any]] = None) -> QuestionsAnalysisResult:
         """Эвристическая генерация ответов на вопросы при отсутствии LLM ключей."""
         answers = []
@@ -2051,37 +1501,18 @@ class LLMAnalyzer:
                 user_saved_answers = []
 
         prompt = self._build_questions_prompt(resume_text, vacancy, questions, user_saved_answers)
-
-        execution_providers = self._get_execution_providers()
-        if not execution_providers:
+        try:
+            outcome = self._run_task(QUESTIONS_TASK, prompt, _parse_questions)
+        except QuotaExceededError as e:
+            logger.warning(f"Не удалось получить ответы на вопросы от LLM ({e}). Переход на эвристические ответы.")
+            return self._mock_questions_analysis(questions, user_saved_answers)
+        if outcome is None:
             logger.warning("API ключи не настроены. Использование эвристического автоответа на вопросы.")
             return self._mock_questions_analysis(questions, user_saved_answers)
 
-        for prov_cfg in execution_providers:
-            p_id = prov_cfg["id"]
-            protocol = prov_cfg["protocol"]
-            target_model = prov_cfg.get("active_model")
-            p_temp = prov_cfg.get("temperature", 0.2)
-            p_keys = prov_cfg.get("api_keys", [])
-            p_base_url = prov_cfg.get("base_url", "")
-            p_name = prov_cfg.get("name", p_id)
-
-            try:
-                if protocol == "gemini":
-                    return self._call_gemini_questions(prompt, target_model or "gemini-2.5-flash", temperature=p_temp)
-                elif protocol == "mistral":
-                    return self._call_mistral_questions(prompt, target_model or "open-mistral-nemo", temperature=p_temp)
-                elif protocol == "openai":
-                    return self._call_openai_questions(
-                        prompt, target_model=target_model or "llama-3.3-70b-versatile",
-                        temperature=p_temp, base_url=p_base_url, keys=p_keys or self.openai_keys, preset_name=p_name
-                    )
-            except Exception as e:
-                logger.warning(f"Провайдер {p_name} вернул ошибку при ответах на вопросы ({e}). Переход к следующему...")
-                continue
-
-        logger.warning("Все провайдеры вернули ошибку при ответах на вопросы. Переход на эвристические ответы.")
-        return self._mock_questions_analysis(questions, user_saved_answers)
+        result, prov_cfg, _ = outcome
+        logger.info(f"Ответы на вопросы от {prov_cfg.get('name', prov_cfg['id'])} получены: {len(result.answers)} шт., all_confident={result.all_confident}")
+        return result
 
     def _build_cover_letter_prompt(self, resume_text: str, vacancy: Dict[str, Any], resumes: List[Dict[str, Any]] = None) -> str:
         """Формирует целевой промпт для генерации сопроводительного письма."""
@@ -2134,187 +1565,6 @@ class LLMAnalyzer:
 }}
 """
 
-    def _call_gemini_cover_letter(self, prompt: str, target_model: str, temperature: float = 0.2) -> str:
-        """Запрос к Gemini для генерации сопроводительного письма с ротацией ключей."""
-        tried_keys = set()
-        while len(tried_keys) < len(self.gemini_keys):
-            active_key, active_client = self._get_active_gemini_client()
-            if not active_client or active_key in tried_keys:
-                break
-            tried_keys.add(active_key)
-            key_tag = f"...{active_key[-6:]}" if len(active_key) > 6 else active_key
-            try:
-                logger.info(f"Отправка запроса к Gemini [{target_model}, ключ {key_tag}] для генерации сопроводительного письма...")
-                response = active_client.models.generate_content(
-                    model=target_model,
-                    contents=prompt,
-                    config=types.GenerateContentConfig(
-                        response_mime_type="application/json",
-                        response_schema=CoverLetterResult,
-                        temperature=temperature,
-                    )
-                )
-                LLMAnalyzer._gemini_key_statuses[active_key] = {"status": "ok", "last_checked": time.time()}
-                result = CoverLetterResult.model_validate_json(response.text)
-                return result.cover_letter.strip()
-            except Exception as e:
-                err_msg = str(e)
-                if "429" in err_msg or "RESOURCE_EXHAUSTED" in err_msg or "quota" in err_msg.lower():
-                    logger.warning(f"Исчерпан лимит квоты Gemini на ключе {key_tag} (429). Переключаемся...")
-                    LLMAnalyzer._gemini_key_statuses[active_key] = {"status": "error", "reason": "rate_limit_or_quota", "detail": err_msg, "last_checked": time.time()}
-                    LLMAnalyzer._current_gemini_idx = (LLMAnalyzer._current_gemini_idx + 1) % len(self.gemini_keys)
-                    continue
-                elif "403" in err_msg or "API_KEY_INVALID" in err_msg:
-                    LLMAnalyzer._gemini_key_statuses[active_key] = {"status": "error", "reason": "invalid_api_key", "detail": err_msg, "last_checked": time.time()}
-                    LLMAnalyzer._current_gemini_idx = (LLMAnalyzer._current_gemini_idx + 1) % len(self.gemini_keys)
-                    continue
-                else:
-                    logger.error(f"Ошибка Gemini при генерации письма: {e}")
-                    raise e
-        raise QuotaExceededError("Все ключи Gemini исчерпали квоту.")
-
-    def _call_mistral_cover_letter(self, prompt: str, target_model: str, temperature: float = 0.2) -> str:
-        """Запрос к Mistral для генерации сопроводительного письма."""
-        if not self.mistral_keys:
-            raise QuotaExceededError("Ключи Mistral API не настроены.")
-        tried_keys = set()
-        while len(tried_keys) < len(self.mistral_keys):
-            active_key = self._get_active_mistral_key()
-            if not active_key or active_key in tried_keys:
-                break
-            tried_keys.add(active_key)
-            key_tag = f"...{active_key[-6:]}" if len(active_key) > 6 else active_key
-            try:
-                logger.info(f"Отправка запроса к Mistral [{target_model}, ключ {key_tag}] для генерации сопроводительного письма...")
-                headers = {"Authorization": f"Bearer {active_key}", "Content-Type": "application/json"}
-                payload = {
-                    "model": target_model,
-                    "messages": [
-                        {"role": "system", "content": "You are a professional career consultant writing a personalized cover letter in Russian. Return valid JSON matching schema: {\"cover_letter\": str}."},
-                        {"role": "user", "content": prompt}
-                    ],
-                    "response_format": {"type": "json_object"},
-                    "temperature": temperature
-                }
-                resp = requests.post("https://api.mistral.ai/v1/chat/completions", headers=headers, json=payload, timeout=45)
-                if resp.status_code == 200:
-                    data = resp.json()
-                    content = data["choices"][0]["message"]["content"]
-                    LLMAnalyzer._mistral_key_statuses[active_key] = {"status": "ok", "last_checked": time.time()}
-
-                    raw_content = content.strip()
-                    if raw_content.startswith("```"):
-                        lines = raw_content.splitlines()
-                        if lines[0].startswith("```"):
-                            lines = lines[1:]
-                        if lines and lines[-1].startswith("```"):
-                            lines = lines[:-1]
-                        raw_content = "\n".join(lines).strip()
-
-                    parsed = json.loads(raw_content)
-                    if isinstance(parsed, dict) and "cover_letter" in parsed:
-                        return parsed["cover_letter"].strip()
-                    elif isinstance(parsed, dict):
-                        return next(iter(parsed.values()), "").strip()
-                    return str(parsed).strip()
-                elif resp.status_code == 429:
-                    logger.warning(f"Исчерпан лимит квоты Mistral на ключе {key_tag} (429). Переключаемся...")
-                    LLMAnalyzer._mistral_key_statuses[active_key] = {"status": "error", "reason": "rate_limit_or_quota", "detail": resp.text, "last_checked": time.time()}
-                    LLMAnalyzer._current_mistral_idx = (LLMAnalyzer._current_mistral_idx + 1) % len(self.mistral_keys)
-                    continue
-                else:
-                    raise Exception(f"Mistral API error HTTP {resp.status_code}: {resp.text}")
-            except Exception as e:
-                err_msg = str(e)
-                if "429" in err_msg:
-                    continue
-                logger.error(f"Ошибка Mistral при генерации письма: {e}")
-                raise e
-        raise QuotaExceededError("Все ключи Mistral исчерпали квоту.")
-
-    def _call_openai_cover_letter(
-        self,
-        prompt: str,
-        target_model: str,
-        temperature: float = 0.2,
-        base_url: str = None,
-        keys: List[str] = None,
-        preset_name: str = None
-    ) -> str:
-        """Запрос к OpenAI-совместимому сервису для генерации сопроводительного письма."""
-        effective_keys = keys if (keys is not None and len(keys) > 0) else self.openai_keys
-        if not effective_keys:
-            raise QuotaExceededError("Ключи OpenAI-совместимого API не настроены.")
-        tried_keys = set()
-        effective_name = preset_name or OPENAI_PROVIDER_PRESETS.get(self.openai_provider_preset, {}).get("name", self.openai_provider_preset)
-        endpoint_url = f"{(base_url or self.openai_base_url).rstrip('/')}/chat/completions"
-        if "openrouter.ai" in endpoint_url and (not target_model or target_model in DEAD_OPENROUTER_MODELS):
-            target_model = "openrouter/free"
-
-        for active_key in effective_keys:
-            if not active_key or active_key in tried_keys:
-                continue
-            tried_keys.add(active_key)
-            key_tag = f"...{active_key[-6:]}" if len(active_key) > 6 else active_key
-            try:
-                logger.info(f"Отправка запроса к {effective_name} [{target_model}, ключ {key_tag}] для генерации сопроводительного письма...")
-                headers = {"Authorization": f"Bearer {active_key}", "Content-Type": "application/json"}
-                if "openrouter.ai" in endpoint_url:
-                    headers["HTTP-Referer"] = "https://github.com/andreimelneichuk/hh_job_applier"
-                    headers["X-Title"] = "HH Job Applier"
-
-                payload = {
-                    "model": target_model,
-                    "messages": [
-                        {"role": "system", "content": "You are a professional career consultant writing a personalized cover letter in Russian. Return valid JSON matching schema: {\"cover_letter\": str}."},
-                        {"role": "user", "content": prompt}
-                    ],
-                    "response_format": {"type": "json_object"},
-                    "temperature": temperature
-                }
-                resp = requests.post(endpoint_url, headers=headers, json=payload, timeout=45)
-                if resp.status_code == 200:
-                    data = resp.json()
-                    msg_obj = data["choices"][0]["message"]
-                    content = msg_obj.get("content") or msg_obj.get("reasoning") or ""
-                    LLMAnalyzer._openai_key_statuses[active_key] = {"status": "ok", "last_checked": time.time()}
-
-                    raw_content = content.strip()
-                    if raw_content.startswith("```"):
-                        lines = raw_content.splitlines()
-                        if lines[0].startswith("```"):
-                            lines = lines[1:]
-                        if lines and lines[-1].startswith("```"):
-                            lines = lines[:-1]
-                        raw_content = "\n".join(lines).strip()
-
-                    try:
-                        parsed = json.loads(raw_content)
-                        if isinstance(parsed, dict) and "cover_letter" in parsed:
-                            return parsed["cover_letter"].strip()
-                        elif isinstance(parsed, dict):
-                            return next(iter(parsed.values()), "").strip()
-                        return str(parsed).strip()
-                    except Exception:
-                        return raw_content
-                elif resp.status_code == 429:
-                    logger.warning(f"Исчерпан лимит квоты {effective_name} на ключе {key_tag} (429). Переключаемся...")
-                    LLMAnalyzer._openai_key_statuses[active_key] = {"status": "error", "reason": "rate_limit_or_quota", "detail": resp.text, "last_checked": time.time()}
-                    continue
-                elif resp.status_code in (401, 403):
-                    logger.warning(f"Невалидный ключ {effective_name} {key_tag} ({resp.status_code}). Переключаемся...")
-                    LLMAnalyzer._openai_key_statuses[active_key] = {"status": "error", "reason": "invalid_api_key", "detail": resp.text, "last_checked": time.time()}
-                    continue
-                else:
-                    raise Exception(f"{effective_name} API error HTTP {resp.status_code}: {resp.text}")
-            except Exception as e:
-                err_msg = str(e)
-                if "429" in err_msg:
-                    continue
-                logger.error(f"Ошибка {effective_name} при генерации письма: {e}")
-                raise e
-        raise QuotaExceededError(f"Все ключи {effective_name} исчерпали квоту.")
-
     def _mock_cover_letter(self, resume_text: str, vacancy: Dict[str, Any]) -> str:
         """Эвристическая генерация письма при отсутствии или сбое LLM API."""
         title = vacancy.get('title', 'позицию разработчика')
@@ -2352,40 +1602,15 @@ class LLMAnalyzer:
             resume_text = resumes[0].get("text", "")
 
         prompt = self._build_cover_letter_prompt(resume_text, vacancy, resumes)
-
-        letter = ""
-        execution_providers = self._get_execution_providers()
-        if not execution_providers:
-            logger.warning("API ключи не настроены. Использование эвристического сопроводительного письма.")
+        try:
+            outcome = self._run_task(COVER_LETTER_TASK, prompt, _parse_cover_letter)
+        except QuotaExceededError as e:
+            logger.warning(f"Не удалось сгенерировать письмо через LLM ({e}). Используется эвристическое письмо.")
+            outcome = None
+        if outcome is None:
             letter = self._mock_cover_letter(resume_text, vacancy)
         else:
-            for prov_cfg in execution_providers:
-                p_id = prov_cfg["id"]
-                protocol = prov_cfg["protocol"]
-                target_model = prov_cfg.get("active_model")
-                p_temp = prov_cfg.get("temperature", 0.2)
-                p_keys = prov_cfg.get("api_keys", [])
-                p_base_url = prov_cfg.get("base_url", "")
-                p_name = prov_cfg.get("name", p_id)
-
-                try:
-                    if protocol == "gemini":
-                        letter = self._call_gemini_cover_letter(prompt, target_model or "gemini-2.5-flash", temperature=p_temp)
-                    elif protocol == "mistral":
-                        letter = self._call_mistral_cover_letter(prompt, target_model or "open-mistral-nemo", temperature=p_temp)
-                    elif protocol == "openai":
-                        letter = self._call_openai_cover_letter(
-                            prompt, target_model=target_model or "llama-3.3-70b-versatile",
-                            temperature=p_temp, base_url=p_base_url, keys=p_keys or self.openai_keys, preset_name=p_name
-                        )
-                    if letter and letter.strip():
-                        break
-                except Exception as e:
-                    logger.warning(f"Провайдер {p_name} вернул ошибку при генерации письма ({e}). Переход к следующему...")
-                    continue
-
-        if not letter or not letter.strip():
-            letter = self._mock_cover_letter(resume_text, vacancy)
+            letter = outcome[0]
 
         # Применение постфикса
         postfix = database.get_system_setting("cover_letter_postfix") or ""
@@ -2396,6 +1621,3 @@ class LLMAnalyzer:
                 letter = f"{clean_letter}\n\n{clean_postfix}"
 
         return letter
-
-
-

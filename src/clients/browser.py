@@ -30,8 +30,17 @@ DEFAULT_CHROME_ARGS = [
 ]
 DEFAULT_USER_AGENT = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36"
 
+# Страница резюме готова к разбору, когда появился заголовок (или заглушка «доступ запрещён»)
+RESUME_ACCESS_DENIED_SELECTOR = '[data-qa="resume-access-denied"]'
+RESUME_READY_SELECTOR = f'[data-qa="resume-block-title-position"], [data-qa="resume-title"], h1, {RESUME_ACCESS_DENIED_SELECTOR}'
+
+
 class BrowserBusyError(RuntimeError):
     """Профиль браузера уже используется другой задачей (пайплайн, окно входа и т.п.)."""
+
+
+class ResumeAccessDeniedError(RuntimeError):
+    """hh.ru не показал резюме: вместо него страница «доступ запрещён» (обычно — сессия истекла)."""
 
 
 class HHBrowserClient:
@@ -40,6 +49,13 @@ class HHBrowserClient:
     # клиент владеет профилем с start() до stop(), остальные ждут или получают BrowserBusyError
     _profile_lock = threading.Lock()
     PROFILE_WAIT_TIMEOUT = 10.0
+
+    HH_BASE_URL = "https://hh.ru"
+    RESUME_FETCH_ATTEMPTS = 3
+    RESUME_RETRY_DELAY_SEC = 2.0
+    RESUME_NAV_TIMEOUT_MS = 20000
+    RESUME_READY_TIMEOUT_MS = 15000
+    RESUME_SETTLE_MS = 1000
 
     @classmethod
     def is_busy(cls) -> bool:
@@ -353,11 +369,6 @@ class HHBrowserClient:
         is_logged, _ = self.check_session_and_get_info()
         return is_logged
 
-    def get_my_info(self) -> Dict[str, Any]:
-        """Получает базовую информацию о пользователе со страницы резюме."""
-        _, user_info = self.check_session_and_get_info()
-        return user_info or {}
-
     def get_my_resumes(self) -> List[Dict[str, Any]]:
         """Получает список всех резюме пользователя с сайта."""
         with self._lock:
@@ -367,7 +378,7 @@ class HHBrowserClient:
                 self._ensure_started()
                 page = self.context.new_page()
                 try:
-                    page.goto("https://hh.ru/applicant/resumes", wait_until="domcontentloaded", timeout=15000)
+                    page.goto(f"{self.HH_BASE_URL}/applicant/resumes", wait_until="domcontentloaded", timeout=15000)
                 except Exception as goto_err:
                     logger.warning(f"Предупреждение навигации в get_my_resumes: {goto_err}")
                 
@@ -443,7 +454,7 @@ class HHBrowserClient:
             with self._lock:
                 self._ensure_started()
                 page = self.context.new_page()
-                page.goto("https://hh.ru/applicant/profile/me", timeout=25000)
+                page.goto(f"{self.HH_BASE_URL}/applicant/profile/me", wait_until="domcontentloaded", timeout=20000)
                 try:
                     page.wait_for_load_state("domcontentloaded", timeout=15000)
                 except Exception:
@@ -509,236 +520,262 @@ class HHBrowserClient:
             return {"first_name": "", "last_name": "", "full_name": "", "gender": ""}
 
     def get_resume(self, resume_id: str) -> Dict[str, Any]:
-        """Получает детали конкретного резюме, открывая страницу его просмотра (кешируется на сессию)."""
+        """Получает детали конкретного резюме, открывая страницу его просмотра (кешируется на сессию).
+
+        Делает до RESUME_FETCH_ATTEMPTS попыток; при отказе в доступе (сессия истекла) не повторяет.
+        Неудачный результат не кешируется. Возвращает {} при неудаче.
+        """
         if resume_id in HHBrowserClient._resumes_cache:
             logger.info(f"Использование закешированных данных резюме {resume_id}")
             return HHBrowserClient._resumes_cache[resume_id]
 
         logger.info(f"Получение деталей резюме {resume_id}...")
+        attempts = max(1, self.RESUME_FETCH_ATTEMPTS)
+        for attempt in range(1, attempts + 1):
+            try:
+                result = self._fetch_resume_once(resume_id)
+            except ResumeAccessDeniedError:
+                logger.error(f"Нет доступа к резюме {resume_id}: hh.ru показал страницу «доступ запрещён» (вероятно, сессия истекла — войдите заново).")
+                return {}
+            except Exception as e:
+                first_line = str(e).splitlines()[0] if str(e) else repr(e)
+                logger.warning(f"Попытка {attempt}/{attempts} получить резюме {resume_id} не удалась: {first_line}")
+                if attempt < attempts:
+                    time.sleep(self.RESUME_RETRY_DELAY_SEC * attempt)
+                continue
+            HHBrowserClient._resumes_cache[resume_id] = result
+            return result
+        logger.error(f"Не удалось получить детали резюме {resume_id} после {attempts} попыток.")
+        return {}
+
+    def _fetch_resume_once(self, resume_id: str) -> Dict[str, Any]:
+        """Одна попытка открыть страницу резюме и разобрать её.
+
+        Не ждём события load: на hh.ru оно приходит через ~30 с из-за долгих сторонних ресурсов,
+        хотя разметка резюме готова уже после DOMContentLoaded.
+        """
+        with self._lock:
+            self._ensure_started()
+            page = self.context.new_page()
+            try:
+                page.goto(f"{self.HH_BASE_URL}/resume/{resume_id}", wait_until="domcontentloaded",
+                          timeout=self.RESUME_NAV_TIMEOUT_MS)
+                page.wait_for_selector(RESUME_READY_SELECTOR, state="attached", timeout=self.RESUME_READY_TIMEOUT_MS)
+                if page.query_selector(RESUME_ACCESS_DENIED_SELECTOR):
+                    raise ResumeAccessDeniedError(resume_id)
+                page.wait_for_timeout(self.RESUME_SETTLE_MS)
+                return self._parse_resume_page(page)
+            finally:
+                if not page.is_closed():
+                    page.close()
+
+    def _parse_resume_page(self, page) -> Dict[str, Any]:
+        """Извлекает данные резюме с открытой страницы просмотра."""
+        title_elem = page.query_selector('[data-qa="resume-block-title-position"], [data-qa="resume-title"], h1')
+        title = title_elem.text_content().strip() if title_elem else "Специалист"
+        
+        skills_elem = page.query_selector('[data-qa="resume-block-skills-content"], [data-qa="resume-block-skills"]')
+        skills = skills_elem.text_content().strip() if skills_elem else ""
+        
+        # Ключевые навыки (теги)
+        key_skills = []
+        for s_elem in page.query_selector_all('[data-qa="bloko-tag__text"], [data-qa="skills-element"]'):
+            txt = s_elem.text_content().strip()
+            if txt:
+                key_skills.append({"name": txt})
+        
+        # Полный текстовый контент резюме
+        raw_text = ""
         try:
-            with self._lock:
-                self._ensure_started()
-                page = self.context.new_page()
-                page.goto(f"https://hh.ru/resume/{resume_id}", timeout=25000)
-                try:
-                    page.wait_for_load_state("domcontentloaded", timeout=15000)
-                except Exception:
-                    pass
-                page.wait_for_timeout(1000)
-                
-                title_elem = page.query_selector('[data-qa="resume-block-title-position"], [data-qa="resume-title"], h1')
-                title = title_elem.text_content().strip() if title_elem else "Специалист"
-                
-                skills_elem = page.query_selector('[data-qa="resume-block-skills-content"], [data-qa="resume-block-skills"]')
-                skills = skills_elem.text_content().strip() if skills_elem else ""
-                
-                # Ключевые навыки (теги)
-                key_skills = []
-                for s_elem in page.query_selector_all('[data-qa="bloko-tag__text"], [data-qa="skills-element"]'):
-                    txt = s_elem.text_content().strip()
-                    if txt:
-                        key_skills.append({"name": txt})
-                
-                # Полный текстовый контент резюме
-                raw_text = ""
-                try:
-                    raw_text = page.locator("body").inner_text()
-                except Exception:
-                    pass
+            raw_text = page.locator("body").inner_text()
+        except Exception:
+            pass
 
-                # Общий стаж работы
-                total_experience = ""
-                total_exp_elem = page.query_selector('[data-qa="resume-block-experience-years"], .resume-block__title-text_sub, [data-qa="resume-block-experience"] h2 span')
-                if total_exp_elem:
-                    total_experience = total_exp_elem.text_content().strip()
-                if not total_experience and raw_text:
-                    match_exp = re.search(r'Опыт работы\s*([0-9]+(?:\s*(?:год|года|лет|месяц|месяца|месяцев))+(?:\s*[0-9]+\s*(?:месяц|месяца|месяцев))?)', raw_text, re.IGNORECASE)
-                    if match_exp:
-                        total_experience = match_exp.group(1).strip()
+        # Общий стаж работы
+        total_experience = ""
+        total_exp_elem = page.query_selector('[data-qa="resume-block-experience-years"], .resume-block__title-text_sub, [data-qa="resume-block-experience"] h2 span')
+        if total_exp_elem:
+            total_experience = total_exp_elem.text_content().strip()
+        if not total_experience and raw_text:
+            match_exp = re.search(r'Опыт работы\s*([0-9]+(?:\s*(?:год|года|лет|месяц|месяца|месяцев))+(?:\s*[0-9]+\s*(?:месяц|месяца|месяцев))?)', raw_text, re.IGNORECASE)
+            if match_exp:
+                total_experience = match_exp.group(1).strip()
 
-                # Опыт работы (детальный)
-                experience = []
-                exp_blocks = page.query_selector_all('[data-qa="resume-block-experience-position"]')
-                for block in exp_blocks:
-                    position = block.text_content().strip()
-                    parent = block.evaluate_handle("el => el.closest('.resume-block-item-gap')")
-                    desc = ""
-                    company = "Компания"
-                    period = ""
-                    if parent:
-                        desc_elem = parent.as_element().query_selector('[data-qa="resume-block-experience-description"]')
-                        if desc_elem:
-                            desc = desc_elem.text_content().strip()
-                        comp_elem = parent.as_element().query_selector('[data-qa="resume-block-experience-company"]')
-                        if comp_elem:
-                            company = comp_elem.text_content().strip()
-                        date_elem = parent.as_element().query_selector('[data-qa="resume-block-experience-dates"], .bloko-column_xs-4, .bloko-column_s-2, .bloko-column_m-3')
-                        if date_elem:
-                            period = date_elem.text_content().strip().replace('\xa0', ' ')
+        # Опыт работы (детальный)
+        experience = []
+        exp_blocks = page.query_selector_all('[data-qa="resume-block-experience-position"]')
+        for block in exp_blocks:
+            position = block.text_content().strip()
+            parent = block.evaluate_handle("el => el.closest('.resume-block-item-gap')")
+            desc = ""
+            company = "Компания"
+            period = ""
+            if parent:
+                desc_elem = parent.as_element().query_selector('[data-qa="resume-block-experience-description"]')
+                if desc_elem:
+                    desc = desc_elem.text_content().strip()
+                comp_elem = parent.as_element().query_selector('[data-qa="resume-block-experience-company"]')
+                if comp_elem:
+                    company = comp_elem.text_content().strip()
+                date_elem = parent.as_element().query_selector('[data-qa="resume-block-experience-dates"], .bloko-column_xs-4, .bloko-column_s-2, .bloko-column_m-3')
+                if date_elem:
+                    period = date_elem.text_content().strip().replace('\xa0', ' ')
 
-                    experience.append({
-                        "position": position,
-                        "company": company,
-                        "description": desc,
-                        "period": period,
-                        "start": period
-                    })
-                    
-                # Дополнительно извлекаем блок "О себе"
-                about_elem = page.query_selector('[data-qa="resume-block-skills"]')
-                if not skills and about_elem:
-                    skills = about_elem.text_content().strip()
+            experience.append({
+                "position": position,
+                "company": company,
+                "description": desc,
+                "period": period,
+                "start": period
+            })
+            
+        # Дополнительно извлекаем блок "О себе"
+        about_elem = page.query_selector('[data-qa="resume-block-skills"]')
+        if not skills and about_elem:
+            skills = about_elem.text_content().strip()
 
-                # Локация кандидата / город / переезд
-                address_elem = page.query_selector('[data-qa="resume-personal-address"]')
-                address_text = address_elem.text_content().strip().replace('\xa0', ' ') if address_elem else ""
+        # Локация кандидата / город / переезд
+        address_elem = page.query_selector('[data-qa="resume-personal-address"]')
+        address_text = address_elem.text_content().strip().replace('\xa0', ' ') if address_elem else ""
 
-                # Извлечение информации о переезде и командировках
-                relocation_elem = page.query_selector(
-                    '[data-qa="resume-personal-relocation"], '
-                    '[data-qa*="personal-relocation"], '
-                    '[data-qa*="relocation"], '
-                    '.resume-block__relocation'
-                )
-                relocation_text = relocation_elem.text_content().strip().replace('\xa0', ' ') if relocation_elem else ""
+        # Извлечение информации о переезде и командировках
+        relocation_elem = page.query_selector(
+            '[data-qa="resume-personal-relocation"], '
+            '[data-qa*="personal-relocation"], '
+            '[data-qa*="relocation"], '
+            '.resume-block__relocation'
+        )
+        relocation_text = relocation_elem.text_content().strip().replace('\xa0', ' ') if relocation_elem else ""
 
-                if not relocation_text and address_elem:
-                    try:
-                        parent_text = address_elem.evaluate("el => el.parentElement ? el.parentElement.innerText : ''")
-                        if parent_text:
-                            clean_parent = parent_text.replace('\xa0', ' ').strip()
-                            if "переезд" in clean_parent.lower() or "командировк" in clean_parent.lower():
-                                idx = clean_parent.lower().find("готов")
-                                if idx != -1:
-                                    relocation_text = clean_parent[idx:].strip()
-                                else:
-                                    relocation_text = clean_parent
-                    except Exception:
-                        pass
+        if not relocation_text and address_elem:
+            try:
+                parent_text = address_elem.evaluate("el => el.parentElement ? el.parentElement.innerText : ''")
+                if parent_text:
+                    clean_parent = parent_text.replace('\xa0', ' ').strip()
+                    if "переезд" in clean_parent.lower() or "командировк" in clean_parent.lower():
+                        idx = clean_parent.lower().find("готов")
+                        if idx != -1:
+                            relocation_text = clean_parent[idx:].strip()
+                        else:
+                            relocation_text = clean_parent
+            except Exception:
+                pass
 
-                if not relocation_text and raw_text:
-                    match_reloc = re.search(
-                        r'((?:не\s+готов[а]?\s+к\s+переезду|готов[а]?\s+к\s+переезду[^\n,\.]*(?:\([^)]+\)|:[^\n]+)?|хочу\s+переехать[^\n]+)(?:,\s*(?:не\s+готов[а]?|готов[а]?)\s+к\s+(?:редким\s+)?командировкам)?)',
-                        raw_text,
-                        re.IGNORECASE
-                    )
-                    if match_reloc:
-                        relocation_text = match_reloc.group(1).strip()
+        if not relocation_text and raw_text:
+            match_reloc = re.search(
+                r'((?:не\s+готов[а]?\s+к\s+переезду|готов[а]?\s+к\s+переезду[^\n,\.]*(?:\([^)]+\)|:[^\n]+)?|хочу\s+переехать[^\n]+)(?:,\s*(?:не\s+готов[а]?|готов[а]?)\s+к\s+(?:редким\s+)?командировкам)?)',
+                raw_text,
+                re.IGNORECASE
+            )
+            if match_reloc:
+                relocation_text = match_reloc.group(1).strip()
 
-                if relocation_text:
-                    relocation_text = relocation_text.lstrip(",. ").strip()
+        if relocation_text:
+            relocation_text = relocation_text.lstrip(",. ").strip()
 
-                # Если в address_text попали данные о переезде, разделяем их
-                if address_text and "готов" in address_text.lower() and "переезд" in address_text.lower():
-                    addr_parts = address_text.split(",", 1)
-                    address_text = addr_parts[0].strip()
-                    if not relocation_text and len(addr_parts) > 1:
-                        relocation_text = addr_parts[1].strip()
+        # Если в address_text попали данные о переезде, разделяем их
+        if address_text and "готов" in address_text.lower() and "переезд" in address_text.lower():
+            addr_parts = address_text.split(",", 1)
+            address_text = addr_parts[0].strip()
+            if not relocation_text and len(addr_parts) > 1:
+                relocation_text = addr_parts[1].strip()
 
-                # Извлекаем список конкретных городов для переезда
-                relocation_cities = []
-                if relocation_text and "не готов" not in relocation_text.lower():
-                    match_paren = re.search(r'\(([^)]+)\)', relocation_text)
-                    match_colon = re.search(r':\s*([^,\n]+(?:,\s*[^,\n]+)*)', relocation_text)
-                    target_str = ""
-                    if match_paren:
-                        target_str = match_paren.group(1)
-                    elif match_colon:
-                        target_str = match_colon.group(1)
+        # Извлекаем список конкретных городов для переезда
+        relocation_cities = []
+        if relocation_text and "не готов" not in relocation_text.lower():
+            match_paren = re.search(r'\(([^)]+)\)', relocation_text)
+            match_colon = re.search(r':\s*([^,\n]+(?:,\s*[^,\n]+)*)', relocation_text)
+            target_str = ""
+            if match_paren:
+                target_str = match_paren.group(1)
+            elif match_colon:
+                target_str = match_colon.group(1)
 
-                    if target_str:
-                        for c in target_str.split(","):
-                            clean_c = c.strip()
-                            if clean_c and not clean_c.lower().startswith("готов") and not clean_c.lower().startswith("командировк"):
-                                relocation_cities.append(clean_c)
+            if target_str:
+                for c in target_str.split(","):
+                    clean_c = c.strip()
+                    if clean_c and not clean_c.lower().startswith("готов") and not clean_c.lower().startswith("командировк"):
+                        relocation_cities.append(clean_c)
 
-                # Пол кандидата (Мужской / Женский)
-                gender = None
-                gender_elem = page.query_selector('[data-qa="resume-personal-gender-age"], [data-qa="resume-personal-gender"]')
-                if gender_elem:
-                    g_text = gender_elem.text_content().strip()
-                    if re.search(r'\b(женщин[аы]|женский)\b', g_text, re.I):
-                        gender = "Женский"
-                    elif re.search(r'\b(мужчин[аы]|мужской)\b', g_text, re.I):
-                        gender = "Мужской"
-                if not gender and raw_text:
-                    if re.search(r'\b(женщин[аы]|женский\s+пол)\b', raw_text, re.I):
-                        gender = "Женский"
-                    elif re.search(r'\b(мужчин[аы]|мужской\s+пол)\b', raw_text, re.I):
-                        gender = "Мужской"
+        # Пол кандидата (Мужской / Женский)
+        gender = None
+        gender_elem = page.query_selector('[data-qa="resume-personal-gender-age"], [data-qa="resume-personal-gender"]')
+        if gender_elem:
+            g_text = gender_elem.text_content().strip()
+            if re.search(r'\b(женщин[аы]|женский)\b', g_text, re.I):
+                gender = "Женский"
+            elif re.search(r'\b(мужчин[аы]|мужской)\b', g_text, re.I):
+                gender = "Мужской"
+        if not gender and raw_text:
+            if re.search(r'\b(женщин[аы]|женский\s+пол)\b', raw_text, re.I):
+                gender = "Женский"
+            elif re.search(r'\b(мужчин[аы]|мужской\s+пол)\b', raw_text, re.I):
+                gender = "Мужской"
 
-                # Имя кандидата
-                name_elem = page.query_selector(
-                    '[data-qa="resume-personal-name"], '
-                    '.resume-header-name, '
-                    '[data-qa="resume-personal-fio"], '
-                    '[data-qa="mainmenu_applicantProfile"], '
-                    '.applicant-name'
-                )
-                extracted_name = name_elem.text_content().strip() if name_elem else ""
-                
-                # Если на странице резюме имя не найдено селектором или является стоп-словом, берем из официального профиля соискателя
-                stop_names = ("кандидат", "candidate", "понятно", "пермь", "москва", "россия", "специалист")
-                if not extracted_name or any(w in extracted_name.lower() for w in stop_names):
-                    prof = self.get_applicant_profile()
-                    if prof.get("full_name"):
-                        extracted_name = prof["full_name"]
-                    elif prof.get("first_name"):
-                        extracted_name = prof["first_name"]
-                    if not gender and prof.get("gender"):
-                        gender = prof["gender"]
+        # Имя кандидата
+        name_elem = page.query_selector(
+            '[data-qa="resume-personal-name"], '
+            '.resume-header-name, '
+            '[data-qa="resume-personal-fio"], '
+            '[data-qa="mainmenu_applicantProfile"], '
+            '.applicant-name'
+        )
+        extracted_name = name_elem.text_content().strip() if name_elem else ""
+        
+        # Если на странице резюме имя не найдено селектором или является стоп-словом, берем из официального профиля соискателя
+        stop_names = ("кандидат", "candidate", "понятно", "пермь", "москва", "россия", "специалист")
+        if not extracted_name or any(w in extracted_name.lower() for w in stop_names):
+            prof = self.get_applicant_profile()
+            if prof.get("full_name"):
+                extracted_name = prof["full_name"]
+            elif prof.get("first_name"):
+                extracted_name = prof["first_name"]
+            if not gender and prof.get("gender"):
+                gender = prof["gender"]
 
-                # Дополнительный фолбек: сохраненные настройки профиля из БД
-                if not extracted_name or any(w in extracted_name.lower() for w in stop_names):
-                    try:
-                        from src.db import database
-                        for item in database.get_user_profile_answers():
-                            if item.get("key") == "candidate_name" and item.get("answer"):
-                                extracted_name = item.get("answer").strip()
-                                break
-                    except Exception:
-                        pass
+        # Дополнительный фолбек: сохраненные настройки профиля из БД
+        if not extracted_name or any(w in extracted_name.lower() for w in stop_names):
+            try:
+                from src.db import database
+                for item in database.get_user_profile_answers():
+                    if item.get("key") == "candidate_name" and item.get("answer"):
+                        extracted_name = item.get("answer").strip()
+                        break
+            except Exception:
+                pass
 
-                if not gender:
-                    try:
-                        from src.db import database
-                        for item in database.get_user_profile_answers():
-                            if item.get("key") == "candidate_gender" and item.get("answer"):
-                                gender = item.get("answer").strip()
-                                break
-                    except Exception:
-                        pass
+        if not gender:
+            try:
+                from src.db import database
+                for item in database.get_user_profile_answers():
+                    if item.get("key") == "candidate_gender" and item.get("answer"):
+                        gender = item.get("answer").strip()
+                        break
+            except Exception:
+                pass
 
-                full_name = extracted_name or ""
-                name_parts = full_name.split()
-                first_name = name_parts[0] if len(name_parts) > 0 else ""
-                last_name = name_parts[1] if len(name_parts) > 1 else ""
-                middle_name = " ".join(name_parts[2:]) if len(name_parts) > 2 else ""
+        full_name = extracted_name or ""
+        name_parts = full_name.split()
+        first_name = name_parts[0] if len(name_parts) > 0 else ""
+        last_name = name_parts[1] if len(name_parts) > 1 else ""
+        middle_name = " ".join(name_parts[2:]) if len(name_parts) > 2 else ""
 
-                page.close()
-                result = {
-                    "first_name": first_name,
-                    "middle_name": middle_name,
-                    "last_name": last_name,
-                    "gender": gender,
-                    "title": title,
-                    "skills": skills,
-                    "key_skills": key_skills,
-                    "experience": experience,
-                    "total_experience": total_experience,
-                    "location": address_text,
-                    "relocation": relocation_text,
-                    "relocation_cities": relocation_cities,
-                    "raw_text": raw_text,
-                    "education": {"primary": []}
-                }
-                HHBrowserClient._resumes_cache[resume_id] = result
-                return result
-        except Exception as e:
-            logger.error(f"Не удалось получить детали резюме: {e}")
-            if 'page' in locals() and not page.is_closed():
-                page.close()
-            return {}
+        return {
+            "first_name": first_name,
+            "middle_name": middle_name,
+            "last_name": last_name,
+            "gender": gender,
+            "title": title,
+            "skills": skills,
+            "key_skills": key_skills,
+            "experience": experience,
+            "total_experience": total_experience,
+            "location": address_text,
+            "relocation": relocation_text,
+            "relocation_cities": relocation_cities,
+            "raw_text": raw_text,
+            "education": {"primary": []}
+        }
 
     @staticmethod
     def _parse_hh_time(value: Any) -> Optional[datetime]:

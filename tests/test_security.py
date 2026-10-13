@@ -14,10 +14,18 @@ class TestApiSecurity(unittest.TestCase):
     """Локальный API не должен быть доступен сторонним сайтам."""
 
     def test_api_requires_token(self):
+        import tempfile
+        import src.db.database as database
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        prev_db = database.DB_PATH
+        self.addCleanup(setattr, database, "DB_PATH", prev_db)
+        database.DB_PATH = os.path.join(tmp.name, "security.db")
+        database.init_db()
         client = TestClient(app, base_url="http://127.0.0.1")
         self.assertEqual(client.get("/api/settings").status_code, 403)
         self.assertEqual(client.get("/api/settings", headers={TOKEN_HEADER: "wrong"}).status_code, 403)
-        self.assertEqual(client.get("/api/openai-presets", headers={TOKEN_HEADER: API_TOKEN}).status_code, 200)
+        self.assertEqual(client.get("/api/providers", headers={TOKEN_HEADER: API_TOKEN}).status_code, 200)
 
     def test_foreign_host_rejected(self):
         """DNS rebinding: чужой домен, указывающий на 127.0.0.1, не получает ни страницу, ни API."""

@@ -21,15 +21,12 @@ class Config:
     MISTRAL_API_KEY = os.getenv("MISTRAL_API_KEY", "").strip()
     mistral_keys_env = os.getenv("MISTRAL_API_KEYS", "") or MISTRAL_API_KEY
     MISTRAL_API_KEYS = [k.strip() for k in re.split(r'[,\n;]+', mistral_keys_env) if k.strip() and "your_mistral_api_key" not in k.lower()]
-    MISTRAL_MODEL = os.getenv("MISTRAL_MODEL", "open-mistral-nemo").strip()
     
-    # OpenAI-совместимый провайдер (Groq, OpenRouter, GitHub Models, Cerebras, Ollama и др.)
+    # Ключи из .env заносятся в providers_config при создании БД; OPENAI_* — провайдеру OPENAI_PROVIDER_PRESET
     OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "").strip()
     openai_keys_env = os.getenv("OPENAI_API_KEYS", "") or OPENAI_API_KEY
     OPENAI_API_KEYS = [k.strip() for k in re.split(r'[,\n;]+', openai_keys_env) if k.strip() and "your_openai_api_key" not in k.lower()]
     OPENAI_PROVIDER_PRESET = os.getenv("OPENAI_PROVIDER_PRESET", "groq").strip()
-    OPENAI_BASE_URL = os.getenv("OPENAI_BASE_URL", "https://api.groq.com/openai/v1").strip()
-    OPENAI_MODEL = os.getenv("OPENAI_MODEL", "llama-3.3-70b-versatile").strip()
     
     HH_CLIENT_ID = os.getenv("HH_CLIENT_ID", "").strip()
     HH_CLIENT_SECRET = os.getenv("HH_CLIENT_SECRET", "").strip()
@@ -46,18 +43,6 @@ class Config:
         MATCH_THRESHOLD = 75
         
     DRY_RUN = os.getenv("DRY_RUN", "True").lower() in ("true", "1", "yes")
-    GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.6-flash").strip()
     
     # Обязательный заголовок User-Agent для hh.ru
     USER_AGENT = f"HH-AI-Applier/1.0 ({os.getenv('HH_CONTACT_EMAIL', 'user@example.com').strip()})"
-    
-    @classmethod
-    def validate(cls):
-        """Проверяет критические переменные конфигурации."""
-        warnings = []
-        has_gemini = bool(cls.GEMINI_API_KEYS or (cls.GEMINI_API_KEY and "your_gemini_api_key" not in cls.GEMINI_API_KEY.lower()))
-        has_mistral = bool(cls.MISTRAL_API_KEYS or (cls.MISTRAL_API_KEY and "your_mistral_api_key" not in cls.MISTRAL_API_KEY.lower()))
-        has_openai = bool(cls.OPENAI_API_KEYS or (cls.OPENAI_API_KEY and "your_openai_api_key" not in cls.OPENAI_API_KEY.lower()))
-        if not has_gemini and not has_mistral and not has_openai:
-            warnings.append("Внимание: Ни один провайдер LLM (Gemini, Mistral, OpenAI/Groq) не настроен! Анализ LLM не будет работать.")
-        return warnings

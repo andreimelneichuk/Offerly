@@ -18,28 +18,14 @@ let currentJobs = [];
 let userSettings = {};
 let isPolling = false;
 let pollInterval = null;
-let isStatusPolling = false;
 let statusInterval = null;
 let currentFilter = "all";
 let currentOffset = 0;
 const itemsPerPage = 50;
 
-// Пул API ключей (OpenAI/Groq, Gemini и Mistral)
-let currentGeminiKeys = [];
-let currentMistralKeys = [];
-let currentOpenaiKeys = [];
-let currentApiKeys = currentGeminiKeys; // для обратной совместимости
-let activeKeyManagerTab = "openai"; // "openai" | "gemini" | "mistral"
-let keyStatusesMap = {}; // key -> status object
-let openaiPresetsMap = {}; // preset_id -> preset object
-
 // Единые провайдеры и модели
 let unifiedProvidersMap = {}; // provider_id -> provider object
-let activeUnifiedProvider = "groq"; // "groq" | "openrouter" | "gemini" | "mistral" | "github" | "cerebras" | "custom"
-let currentProviderModels = []; // models for active provider
 let cachedCatalogModels = []; // all models for catalog
-let activeSelectedModelId = ""; // active model id
-let currentFreeOnlyFilter = false;
 let currentCatalogProviderFilter = "all";
 let currentDetailProviderId = null;
 let currentDetailKeys = [];
@@ -342,113 +328,6 @@ function setupEventListeners() {
         });
     }
 
-    // Менеджер API Ключей
-    const openKeyManagerBtn = document.getElementById("open-key-manager-btn");
-    const sysOpenKeyManagerBtn = document.getElementById("sys-open-key-manager-btn");
-    const keyManagerModal = document.getElementById("key-manager-modal");
-    const closeKeyManagerBtn = document.getElementById("key-manager-close-btn");
-    const cancelKeyManagerBtn = document.getElementById("key-manager-cancel-btn");
-    const addKeyBtn = document.getElementById("add-key-btn");
-    const newKeyInput = document.getElementById("new-key-input");
-    const saveKeyManagerBtn = document.getElementById("key-manager-save-btn");
-    const probeAllKeysBtn = document.getElementById("probe-all-keys-btn");
-    const tabOpenaiBtn = document.getElementById("tab-openai-btn");
-    const tabGeminiBtn = document.getElementById("tab-gemini-btn");
-    const tabMistralBtn = document.getElementById("tab-mistral-btn");
-
-    if (openKeyManagerBtn && keyManagerModal) {
-        openKeyManagerBtn.addEventListener("click", () => {
-            openKeyManager();
-        });
-    }
-
-    if (sysOpenKeyManagerBtn && keyManagerModal) {
-        sysOpenKeyManagerBtn.addEventListener("click", () => {
-            openKeyManager();
-        });
-    }
-
-    if (closeKeyManagerBtn && keyManagerModal) {
-        closeKeyManagerBtn.addEventListener("click", () => {
-            keyManagerModal.classList.add("hide");
-        });
-    }
-
-    if (cancelKeyManagerBtn && keyManagerModal) {
-        cancelKeyManagerBtn.addEventListener("click", () => {
-            keyManagerModal.classList.add("hide");
-        });
-    }
-
-    if (tabOpenaiBtn) {
-        tabOpenaiBtn.addEventListener("click", () => {
-            switchKeyManagerTab("openai");
-        });
-    }
-
-    if (tabGeminiBtn) {
-        tabGeminiBtn.addEventListener("click", () => {
-            switchKeyManagerTab("gemini");
-        });
-    }
-
-    if (tabMistralBtn) {
-        tabMistralBtn.addEventListener("click", () => {
-            switchKeyManagerTab("mistral");
-        });
-    }
-
-    // Слушатель выбора пресета OpenAI-провайдера
-    const presetSelect = document.getElementById("sys-openai-preset-select");
-    if (presetSelect) {
-        presetSelect.addEventListener("change", (e) => {
-            handleOpenaiPresetChange(e.target.value);
-        });
-    }
-
-    if (addKeyBtn && newKeyInput) {
-        addKeyBtn.addEventListener("click", () => {
-            addNewKeyFromInput();
-        });
-        newKeyInput.addEventListener("keydown", (e) => {
-            if (e.key === "Enter") {
-                e.preventDefault();
-                addNewKeyFromInput();
-            }
-        });
-    }
-
-    if (saveKeyManagerBtn) {
-        saveKeyManagerBtn.addEventListener("click", async () => {
-            await saveKeyManagerChanges();
-        });
-    }
-
-    if (probeAllKeysBtn) {
-        probeAllKeysBtn.addEventListener("click", async () => {
-            await probeAllKeysStatus();
-        });
-    }
-
-    // Кнопка обновления списка моделей
-    const refreshModelsBtn = document.getElementById("refresh-models-btn");
-    const sysRefreshModelsBtn = document.getElementById("sys-refresh-models-btn");
-    
-    async function handleRefreshModels(btn) {
-        const originalText = btn ? btn.textContent : "Обновить";
-        if (btn) btn.textContent = "Загрузка...";
-        await loadModelsDropdown();
-        if (btn) btn.textContent = originalText;
-        showToast("Список доступных моделей обновлен", "info");
-    }
-
-    if (refreshModelsBtn) {
-        refreshModelsBtn.addEventListener("click", () => handleRefreshModels(refreshModelsBtn));
-    }
-    if (sysRefreshModelsBtn) {
-        sysRefreshModelsBtn.addEventListener("click", () => handleRefreshModels(sysRefreshModelsBtn));
-    }
-
     // Системные настройки LLM
     const openSystemSettingsBtn = document.getElementById("open-system-settings-btn");
     const openSystemSettingsSidebarBtn = document.getElementById("open-system-settings-sidebar-btn");
@@ -457,8 +336,6 @@ function setupEventListeners() {
     const cancelSystemSettingsBtn = document.getElementById("system-settings-cancel-btn");
     const saveSystemSettingsBtn = document.getElementById("system-settings-save-btn");
     const resetPromptBtn = document.getElementById("sys-reset-prompt-btn");
-    const tempSlider = document.getElementById("sys-temperature");
-    const tempValue = document.getElementById("sys-temp-value");
     const promptEditor = document.getElementById("sys-prompt-editor");
 
     if (openSystemSettingsBtn) {
@@ -532,12 +409,6 @@ function setupEventListeners() {
         });
     }
 
-    if (tempSlider && tempValue) {
-        tempSlider.addEventListener("input", (e) => {
-            tempValue.textContent = parseFloat(e.target.value).toFixed(2);
-        });
-    }
-
     if (resetPromptBtn) {
         resetPromptBtn.addEventListener("click", async () => {
             await resetSystemPrompt();
@@ -570,76 +441,6 @@ function setupEventListeners() {
         });
     }
 
-    // Кастомный выпадающий список моделей (Liquid Glass Custom Select)
-    const customModelTrigger = document.getElementById("custom-model-select-trigger");
-    const customModelDropdown = document.getElementById("custom-model-dropdown");
-    const customModelSearchInput = document.getElementById("custom-model-search-input");
-    const filterAllBtn = document.getElementById("filter-all-models-btn");
-    const filterFreeBtn = document.getElementById("filter-free-models-btn");
-
-    if (customModelTrigger && customModelDropdown) {
-        customModelTrigger.addEventListener("click", (e) => {
-            e.stopPropagation();
-            const isHidden = customModelDropdown.classList.contains("hide");
-            if (isHidden) {
-                customModelDropdown.classList.remove("hide");
-                if (customModelSearchInput) {
-                    customModelSearchInput.value = "";
-                    customModelSearchInput.focus();
-                    filterCustomModelOptions("");
-                }
-            } else {
-                customModelDropdown.classList.add("hide");
-            }
-        });
-    }
-
-    // Закрытие кастомного селекта при клике вне его области
-    document.addEventListener("click", (e) => {
-        if (customModelDropdown && !customModelDropdown.classList.contains("hide")) {
-            const container = document.getElementById("custom-model-select-container");
-            if (container && !container.contains(e.target)) {
-                customModelDropdown.classList.add("hide");
-            }
-        }
-    });
-
-    if (customModelSearchInput) {
-        customModelSearchInput.addEventListener("input", (e) => {
-            filterCustomModelOptions(e.target.value);
-        });
-        customModelSearchInput.addEventListener("click", (e) => {
-            e.stopPropagation();
-        });
-    }
-
-    if (filterAllBtn && filterFreeBtn) {
-        filterAllBtn.addEventListener("click", (e) => {
-            e.stopPropagation();
-            filterAllBtn.classList.add("active");
-            filterFreeBtn.classList.remove("active");
-            currentFreeOnlyFilter = false;
-            filterCustomModelOptions(customModelSearchInput ? customModelSearchInput.value : "");
-        });
-        filterFreeBtn.addEventListener("click", (e) => {
-            e.stopPropagation();
-            filterFreeBtn.classList.add("active");
-            filterAllBtn.classList.remove("active");
-            currentFreeOnlyFilter = true;
-            filterCustomModelOptions(customModelSearchInput ? customModelSearchInput.value : "");
-        });
-    }
-
-    // Кнопки синхронизации моделей с API
-    const syncModelsBtn = document.getElementById("sync-models-btn");
-    const dropdownSyncBtn = document.getElementById("dropdown-sync-btn");
-    if (syncModelsBtn) {
-        syncModelsBtn.addEventListener("click", () => syncProviderModels(activeUnifiedProvider));
-    }
-    if (dropdownSyncBtn) {
-        dropdownSyncBtn.addEventListener("click", () => syncProviderModels(activeUnifiedProvider));
-    }
-
     // Модальное окно каталога всех моделей
     const openCatalogBtn = document.getElementById("open-catalog-modal-btn");
     const catalogModal = document.getElementById("models-catalog-modal");
@@ -650,7 +451,7 @@ function setupEventListeners() {
 
     if (openCatalogBtn) {
         openCatalogBtn.addEventListener("click", () => {
-            openModelsCatalogModal(activeUnifiedProvider || "all");
+            openModelsCatalogModal("all");
         });
     }
     if (catalogCloseBtn && catalogModal) {
@@ -883,13 +684,13 @@ function setupEventListeners() {
         });
     });
 
-    // Клик по статусу LLM провайдеров в сайдбаре открывает Менеджер ключей
+    // Клик по статусу LLM провайдеров в сайдбаре открывает настройки AI-провайдеров
     const aiStatusBox = document.querySelector(".ai-status-indicator");
     if (aiStatusBox) {
         aiStatusBox.style.cursor = "pointer";
-        aiStatusBox.setAttribute("title", "Нажмите для управления API ключами");
+        aiStatusBox.setAttribute("title", "Нажмите для настройки AI-провайдеров");
         aiStatusBox.addEventListener("click", () => {
-            openKeyManager();
+            openSystemSettings();
         });
     }
 
@@ -939,16 +740,8 @@ async function triggerBrowserLogin() {
 // Проверка статуса подключения к hh.ru
 async function checkStatus() {
     try {
-        const [response, modelResponse] = await Promise.all([
-            fetch("/api/status"),
-            fetch("/api/model-status").catch(() => ({ ok: false }))
-        ]);
+        const response = await fetch("/api/status");
         const data = await response.json();
-        
-        let modelData = { status: "error" };
-        if (modelResponse && modelResponse.ok) {
-            modelData = await modelResponse.json();
-        }
         
         if (!settingsLoaded && !settingsLoading) {
             await loadSettings();
@@ -960,56 +753,18 @@ async function checkStatus() {
         const startBtn = document.getElementById("start-scan-btn");
         const statusText = document.getElementById("auth-status-text");
         
-        // Обработка статуса AI
-        const aiDot = document.getElementById("ai-status-dot");
-        const aiLabel = document.getElementById("ai-status-label");
-        let aiCanStart = true;
-        
-        if (modelData.status === "ok") {
-            aiDot.className = "pulse-dot active";
-            aiDot.style.backgroundColor = ""; // reset to css
-            
-            const oAvail = modelData.openai ? modelData.openai.available : 0;
-            const oTotal = modelData.openai ? modelData.openai.total : 0;
-            const gAvail = modelData.gemini ? modelData.gemini.available : 0;
-            const gTotal = modelData.gemini ? modelData.gemini.total : 0;
-            const mAvail = modelData.mistral ? modelData.mistral.available : 0;
-            const mTotal = modelData.mistral ? modelData.mistral.total : 0;
-
-            const activeProviders = [];
-            if (oTotal > 0) {
-                const oPresetKey = (modelData.openai && modelData.openai.preset) || (userSettings && userSettings.openai_provider_preset) || "groq";
-                const pObj = unifiedProvidersMap[oPresetKey] || openaiPresetsMap[oPresetKey];
-                let oName = pObj ? (pObj.name || "").replace(/^[^\wа-яА-ЯёЁ]+/, '').trim() : "";
-                if (!oName) {
-                    const presetNames = { groq: "Groq", openrouter: "OpenRouter", cerebras: "Cerebras", github: "GitHub Models", custom: "Custom OpenAI" };
-                    oName = presetNames[oPresetKey] || "OpenAI";
-                }
-                activeProviders.push(`${oName} (${oAvail}/${oTotal})`);
-            }
-            if (gTotal > 0) activeProviders.push(`Gemini (${gAvail}/${gTotal})`);
-            if (mTotal > 0) activeProviders.push(`Mistral (${mAvail}/${mTotal})`);
-
-            if (activeProviders.length > 0) {
-                aiLabel.textContent = activeProviders.join(" + ");
-            } else {
-                aiLabel.textContent = "Доступно (OK)";
-            }
-            aiLabel.style.color = "var(--accent-green)";
-        } else if (modelData.status === "mock") {
+        // Статус AI — из того же источника, что карточки провайдеров и бейдж в шапке
+        await loadUnifiedProviders();
+        const aiState = aiStartState();
+        const aiCanStart = aiState.canStart;
+        if (aiState.mock) {
+            const aiDot = document.getElementById("ai-status-dot");
+            const aiLabel = document.getElementById("ai-status-label");
             aiDot.className = "pulse-dot";
             aiDot.style.backgroundColor = "var(--accent-blue)";
             aiDot.style.boxShadow = "0 0 10px var(--accent-blue)";
             aiLabel.textContent = "Mock-режим (без API)";
             aiLabel.style.color = "var(--accent-blue)";
-        } else {
-            aiDot.className = "pulse-dot";
-            aiDot.style.backgroundColor = "var(--accent-red)";
-            aiDot.style.boxShadow = "0 0 10px var(--accent-red)";
-            const total = modelData.total !== undefined ? modelData.total : 0;
-            aiLabel.textContent = total > 0 ? `Лимиты исчерпаны (0/${total})` : "Ключи не настроены";
-            aiLabel.style.color = "var(--accent-red)";
-            aiCanStart = false;
         }
 
         if (data.authorized) {
@@ -1024,9 +779,9 @@ async function checkStatus() {
                 startBtn.removeAttribute("title");
             } else {
                 startBtn.setAttribute("disabled", "true");
-                startBtn.title = "Невозможно запустить сканирование: API-ключ невалиден или исчерпаны лимиты.";
+                startBtn.title = aiState.reason;
                 if (window.wasAiAvailable !== false) {
-                    showToast("Gemini API недоступен. Проверьте лимиты или ключ.", "error");
+                    showToast(aiState.reason, "error");
                     window.wasAiAvailable = false;
                 }
             }
@@ -1106,18 +861,8 @@ async function loadSettingsImpl() {
         dryRunToggle.checked = userSettings.dry_run;
         updateDryRunBadge(userSettings.dry_run);
         
-        if (userSettings.gemini_api_keys !== undefined || userSettings.mistral_api_keys !== undefined || userSettings.openai_api_keys !== undefined) {
-            updateKeysPoolFromSettings(userSettings.gemini_api_keys, userSettings.mistral_api_keys, userSettings.openai_api_keys);
-        }
-
         // Загрузка условий автоостановки в модальное окно и бейдж
         updateLimitsModalUIFromSettings();
-        
-        // Подгружаем список доступных моделей
-        await loadModelsDropdown(userSettings.gemini_model, userSettings.mistral_model);
-        
-        // Подгружаем пресеты OpenAI провайдеров
-        await loadOpenaiPresets();
         
         // Подгружаем единые провайдеры
         await loadUnifiedProviders();
@@ -1130,187 +875,38 @@ async function loadSettingsImpl() {
     }
 }
 
-// Загрузка доступных моделей Gemini и Mistral в выпадающие списки
-async function loadModelsDropdown(selectedGeminiModel, selectedMistralModel) {
-    const geminiSelects = [
-        document.getElementById("sys-gemini-model-select"),
-        document.getElementById("model-select")
-    ].filter(Boolean);
-    
-    const mistralSelects = [
-        document.getElementById("sys-mistral-model-select"),
-        document.getElementById("mistral-model-select")
-    ].filter(Boolean);
-    
-    try {
-        const response = await fetch("/api/models");
-        if (response.ok) {
-            const data = await response.json();
-            
-            // Заполнение Gemini моделей
-            const geminiModels = data.gemini || (Array.isArray(data.models) ? data.models : ["gemini-3.6-flash", "gemini-3.5-flash", "gemini-flash-latest", "gemini-3.1-pro-preview"]);
-            geminiSelects.forEach(sel => {
-                const currentVal = selectedGeminiModel || sel.value || "gemini-3.6-flash";
-                sel.innerHTML = "";
-                geminiModels.forEach(m => {
-                    const opt = document.createElement("option");
-                    opt.value = m;
-                    let desc = m;
-                    if (m === "gemini-3.6-flash") desc += " (Рекомендуемая, быстрая)";
-                    else if (m === "gemini-3.5-flash") desc += " (Flash 3.5)";
-                    else if (m === "gemini-flash-latest") desc += " (Flash Latest)";
-                    else if (m.includes("pro")) desc += " (Pro - макс. интеллект)";
-                    opt.textContent = desc;
-                    sel.appendChild(opt);
-                });
-                
-                if (geminiModels.includes(currentVal)) {
-                    sel.value = currentVal;
-                } else if (sel.options.length > 0) {
-                    sel.value = sel.options[0].value;
-                }
-            });
-
-            // Заполнение Mistral моделей
-            const mistralModels = data.mistral || ["open-mistral-nemo", "ministral-8b-latest", "ministral-3b-latest", "mistral-small-latest", "codestral-latest", "mistral-large-latest"];
-            mistralSelects.forEach(sel => {
-                const currentMistralVal = selectedMistralModel || sel.value || "open-mistral-nemo";
-                sel.innerHTML = "";
-                mistralModels.forEach(m => {
-                    const opt = document.createElement("option");
-                    opt.value = m;
-                    let desc = m;
-                    if (m === "open-mistral-nemo") desc += " (Рекомендуемая, 12B, бесплатная)";
-                    else if (m === "ministral-8b-latest") desc += " (8B, быстрая)";
-                    else if (m === "ministral-3b-latest") desc += " (3B, сверхбыстрая)";
-                    else if (m === "codestral-latest") desc += " (Для кода и IT)";
-                    else if (m === "mistral-small-latest") desc += " (Платный тариф)";
-                    else if (m === "mistral-large-latest") desc += " (Максимальное качество, платная)";
-                    opt.textContent = desc;
-                    sel.appendChild(opt);
-                });
-
-                if (mistralModels.includes(currentMistralVal)) {
-                    sel.value = currentMistralVal;
-                } else if (sel.options.length > 0) {
-                    sel.value = sel.options[0].value;
-                }
-            });
-        }
-    } catch (e) {
-        console.error("Error loading models:", e);
-    }
-}
-
-// Загрузка пресетов бесплатных OpenAI провайдеров
-async function loadOpenaiPresets() {
-    try {
-        const response = await fetch("/api/openai-presets");
-        if (response.ok) {
-            const data = await response.json();
-            if (data.presets && Array.isArray(data.presets)) {
-                openaiPresetsMap = {};
-                data.presets.forEach(p => {
-                    openaiPresetsMap[p.id] = p;
-                });
-            }
-        }
-    } catch (e) {
-        console.error("Error loading OpenAI presets:", e);
-    }
-}
-
-// Обработка переключения пресета OpenAI провайдера
-function handleOpenaiPresetChange(presetId, selectedModel = null, customBaseUrl = null) {
-    const preset = openaiPresetsMap[presetId];
-    const descEl = document.getElementById("sys-openai-preset-desc");
-    const keyLinkEl = document.getElementById("sys-openai-get-key-link");
-    const modelSelect = document.getElementById("sys-openai-model-select");
-    const urlContainer = document.getElementById("sys-openai-url-container");
-    const baseUrlInput = document.getElementById("sys-openai-base-url");
-
-    if (!preset) return;
-
-    if (descEl) {
-        descEl.textContent = `${preset.badge || "⚡"} ${preset.description || ""}`;
-    }
-
-    if (keyLinkEl) {
-        if (preset.get_key_url) {
-            keyLinkEl.style.display = "inline-flex";
-            keyLinkEl.href = preset.get_key_url;
-            keyLinkEl.innerHTML = `<span>🔗 Получить ключ ${preset.name}</span><span>↗</span>`;
-        } else {
-            keyLinkEl.style.display = "none";
-        }
-    }
-
-    if (modelSelect) {
-        modelSelect.innerHTML = "";
-        const models = preset.models || [preset.default_model];
-        models.forEach(m => {
-            const opt = document.createElement("option");
-            opt.value = m;
-            let label = m;
-            if (m === preset.default_model) {
-                label += " (Рекомендуемая)";
-            }
-            opt.textContent = label;
-            modelSelect.appendChild(opt);
-        });
-
-        const targetModel = selectedModel || preset.default_model;
-        if (models.includes(targetModel)) {
-            modelSelect.value = targetModel;
-        } else if (presetId === "custom" && targetModel) {
-            const customOpt = document.createElement("option");
-            customOpt.value = targetModel;
-            customOpt.textContent = targetModel;
-            modelSelect.appendChild(customOpt);
-            modelSelect.value = targetModel;
-        } else if (modelSelect.options.length > 0) {
-            modelSelect.value = modelSelect.options[0].value;
-        }
-    }
-
-    if (baseUrlInput) {
-        if (customBaseUrl !== null && customBaseUrl !== undefined && customBaseUrl !== "") {
-            baseUrlInput.value = customBaseUrl;
-        } else {
-            baseUrlInput.value = preset.base_url || "";
-        }
-    }
-
-    if (urlContainer) {
-        urlContainer.style.display = presetId === "custom" ? "block" : "none";
-    }
-
-    // Если сейчас открыт таб OpenAI в менеджере ключей, обновим там тоже вендорную подсказку
-    if (activeKeyManagerTab === "openai") {
-        const vendorDesc = document.getElementById("key-vendor-desc");
-        const vendorLink = document.getElementById("key-vendor-link");
-        const newKeyInput = document.getElementById("new-key-input");
-        if (vendorDesc) vendorDesc.textContent = `${preset.badge || "⚡"} ${preset.name}: ${preset.description}`;
-        if (vendorLink) {
-            if (preset.get_key_url) {
-                vendorLink.style.display = "inline-flex";
-                vendorLink.href = preset.get_key_url;
-                vendorLink.innerHTML = `<span>Получить ключ ${preset.name}</span><span>↗</span>`;
-            } else {
-                vendorLink.style.display = "none";
-            }
-        }
-        if (newKeyInput && preset.key_prefix_hint) {
-            newKeyInput.placeholder = `Вставьте ключ (${preset.key_prefix_hint})`;
-        }
-    }
-}
-
 // ----------------------------------------------------
 // Единая система LLM-провайдеров и динамический каталог моделей
 // ----------------------------------------------------
 
 // Загрузка метаданных всех доступных провайдеров
+// Можно ли запускать анализ: нужен хотя бы один включённый провайдер с доступным ключом.
+// Без ключей вообще работает эвристический mock-анализ.
+function aiStartState() {
+    const enabled = Object.values(unifiedProvidersMap).filter(p => p.is_enabled !== false);
+    const configured = enabled.filter(p => p.operational_status && p.operational_status !== "unconfigured");
+    if (configured.length === 0) {
+        return { canStart: true, mock: true, reason: "" };
+    }
+    if (configured.some(p => p.operational_status === "active")) {
+        return { canStart: true, mock: false, reason: "" };
+    }
+    const limited = configured.filter(p => p.operational_status === "rate_limited");
+    if (limited.length > 0) {
+        const until = limited.map(p => p.status_info && p.status_info.retry_at).filter(Boolean).sort((a, b) => a - b)[0];
+        return {
+            canStart: false, mock: false,
+            reason: until ? `У всех AI-провайдеров исчерпаны лимиты (ближайший освободится в ${formatRetryTime(until)}).`
+                          : "У всех AI-провайдеров исчерпаны лимиты."
+        };
+    }
+    return { canStart: false, mock: false, reason: "Нет рабочих API-ключей: проверьте ключи в настройках AI-провайдеров." };
+}
+
+function setLocalPrimaryProvider(providerId) {
+    Object.values(unifiedProvidersMap).forEach(p => { p.is_primary = p.id === providerId; });
+}
+
 async function loadUnifiedProviders() {
     try {
         const response = await fetch("/api/providers");
@@ -1326,6 +922,40 @@ async function loadUnifiedProviders() {
         }
     } catch (e) {
         console.error("Error loading unified providers:", e);
+    }
+}
+
+function providerDisplayName(p) {
+    if (!p) return "AI";
+    const raw = p.name || p.id || "AI";
+    return raw.replace(/^[^\wа-яА-ЯёЁ]+/, '').trim() || raw;
+}
+
+function formatRetryTime(retryAt) {
+    if (!retryAt) return "";
+    return new Date(retryAt * 1000).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
+}
+
+// Короткое состояние провайдера: «(2/2)», «лимит до 07:15», «ошибка»
+function providerStateText(p) {
+    const info = p.status_info || {};
+    const total = info.keys_count !== undefined ? info.keys_count : (p.keys_count || 0);
+    switch (p.operational_status) {
+        case "active": {
+            const avail = info.available_keys_count !== undefined ? info.available_keys_count : total;
+            return `(${avail}/${total})`;
+        }
+        case "rate_limited": {
+            const until = formatRetryTime(info.retry_at);
+            return until ? `лимит до ${until}` : "лимит исчерпан";
+        }
+        case "error":
+        case "unavailable":
+            return "ошибка ключей";
+        case "disabled":
+            return "отключен";
+        default:
+            return "не настроен";
     }
 }
 
@@ -1352,38 +982,42 @@ function updateDashboardAiStatus() {
     const activeList = providers.filter(p => p.operational_status === "active" && p.is_enabled !== false);
     const rateLimitedList = providers.filter(p => p.operational_status === "rate_limited" && p.is_enabled !== false);
     
-    // Преобразуем legacy "openai" в конкретный пресет
-    let primaryId = activeUnifiedProvider || (userSettings && userSettings.primary_provider) || "groq";
-    if (primaryId === "openai") {
-        primaryId = (userSettings && userSettings.openai_provider_preset) || "groq";
-    }
-    const primaryProvider = unifiedProvidersMap[primaryId] || activeList[0];
+    // Основной провайдер отмечает бэкенд (is_primary) — по той же настройке, что использует пайплайн
+    const primaryProvider = providers.find(p => p.is_primary) || activeList[0];
 
     if (activeList.length > 0) {
-        const primaryBadge = primaryProvider ? (primaryProvider.badge || "⚡") : "⚡";
-        let rawName = primaryProvider ? (primaryProvider.name || "AI") : "AI";
-        const primaryName = rawName.replace(/^[^\wа-яА-ЯёЁ]+/, '').trim() || rawName;
+        const primaryName = providerDisplayName(primaryProvider);
+        const primaryActive = !!primaryProvider && activeList.includes(primaryProvider);
+        const fallback = primaryActive ? null : activeList[0];
+        const reserveCount = activeList.length - (primaryActive ? 1 : 0);
 
         if (pill && dot && text) {
-            pill.className = "ai-status-pill status-active";
-            dot.className = "status-dot green";
-            text.textContent = `${primaryBadge} ${primaryName}: ${activeList.length} активен`;
-            pill.title = `Активных AI-провайдеров: ${activeList.length}. Основной: ${primaryName}. Нажмите для детальных настроек.`;
+            if (primaryActive) {
+                pill.className = "ai-status-pill status-active";
+                dot.className = "status-dot green";
+                text.textContent = reserveCount > 0
+                    ? `${primaryName}: активен · резерв ${reserveCount}`
+                    : `${primaryName}: активен`;
+                pill.title = `Основной провайдер: ${primaryName}. Резервных активно: ${reserveCount}. Нажмите для детальных настроек.`;
+            } else {
+                // Основной недоступен — анализ идёт через резервного провайдера
+                pill.className = "ai-status-pill status-rate_limited";
+                dot.className = "status-dot amber";
+                const reason = primaryProvider ? providerStateText(primaryProvider) : "не настроен";
+                text.textContent = `${primaryName}: ${reason} → ${providerDisplayName(fallback)}`;
+                pill.title = `Основной провайдер ${primaryName} сейчас недоступен (${reason}). Вакансии анализирует ${providerDisplayName(fallback)}.`;
+            }
         }
 
         if (aiSideDot && aiSideLabel) {
             aiSideDot.className = "pulse-dot active";
-            aiSideDot.style.backgroundColor = "";
-            const activeSummary = activeList.map(p => {
-                const clean = (p.name || "").replace(/^[^\wа-яА-ЯёЁ]+/, '').trim() || p.id;
-                const kCount = p.status_info && p.status_info.available_keys_count !== undefined 
-                    ? p.status_info.available_keys_count 
-                    : (p.keys_count || (p.api_keys ? p.api_keys.length : 0));
-                const totalK = p.keys_count || (p.api_keys ? p.api_keys.length : 0);
-                return `${clean} (${kCount}/${totalK})`;
-            }).join(" + ");
-            aiSideLabel.textContent = activeSummary || `${primaryName} (OK)`;
-            aiSideLabel.style.color = "var(--accent-green)";
+            aiSideDot.style.backgroundColor = primaryActive ? "" : "var(--accent-amber, #f59e0b)";
+            aiSideDot.style.boxShadow = primaryActive ? "" : "0 0 10px rgba(245, 158, 11, 0.4)";
+            const configured = providers.filter(p => p.is_enabled !== false && p.operational_status !== "unconfigured");
+            // Основной — первым, затем остальные
+            configured.sort((a, b) => (b === primaryProvider) - (a === primaryProvider));
+            aiSideLabel.textContent = configured.map(p => `${providerDisplayName(p)} ${providerStateText(p)}`).join(" · ");
+            aiSideLabel.style.color = primaryActive ? "var(--accent-green)" : "#fbbf24";
         }
     } else if (rateLimitedList.length > 0) {
         if (pill && dot && text) {
@@ -1469,7 +1103,7 @@ async function probeAllProviders() {
 
 // Создание элемента карточки провайдера
 function createProviderCardElement(p) {
-    const isPrimary = (p.id === activeUnifiedProvider) || (p.is_primary);
+    const isPrimary = !!p.is_primary;
     const opStatus = p.operational_status || "unconfigured";
     const statusInfo = p.status_info || {};
 
@@ -1496,7 +1130,8 @@ function createProviderCardElement(p) {
     } else if (opStatus === "rate_limited") {
         dotClass = "amber";
         statusBadgeClass = "status-rate_limited";
-        statusText = "Лимит исчерпан (429)";
+        const until = formatRetryTime(statusInfo.retry_at);
+        statusText = until ? `Лимит до ${until}` : "Лимит исчерпан (429)";
     } else if (opStatus === "error" || opStatus === "unavailable") {
         dotClass = "red";
         statusBadgeClass = "status-error";
@@ -1633,10 +1268,8 @@ function renderProvidersCards() {
 
     // Заполняем селектор основного рабочего провайдера
     if (primarySelect) {
-        let currentPrimary = activeUnifiedProvider || (userSettings && userSettings.primary_provider) || "groq";
-        if (currentPrimary === "openai") {
-            currentPrimary = (userSettings && userSettings.openai_provider_preset) || "groq";
-        }
+        const flagged = providers.find(p => p.is_primary);
+        const currentPrimary = flagged ? flagged.id : "";
         primarySelect.innerHTML = "";
         providers.forEach(p => {
             const opt = document.createElement("option");
@@ -1652,8 +1285,9 @@ function renderProvidersCards() {
             if (p.id === currentPrimary) opt.selected = true;
             primarySelect.appendChild(opt);
         });
+        // Выбор применяется к карточкам сразу, а сохраняется кнопкой «Сохранить»
         primarySelect.onchange = (e) => {
-            activeUnifiedProvider = e.target.value;
+            setLocalPrimaryProvider(e.target.value);
             renderProvidersCards();
             updateDashboardAiStatus();
         };
@@ -1871,7 +1505,7 @@ async function openProviderDetailModal(providerId) {
         }
 
         if (enabledToggle) enabledToggle.checked = p.is_enabled !== false;
-        if (primaryToggle) primaryToggle.checked = (p.id === activeUnifiedProvider) || p.is_primary;
+        if (primaryToggle) primaryToggle.checked = !!p.is_primary;
 
         const currentTemp = p.temperature !== undefined ? p.temperature : 0.2;
         if (tempSlider) tempSlider.value = currentTemp;
@@ -2227,9 +1861,6 @@ async function saveProviderDetailSettings() {
         });
 
         if (res.ok) {
-            if (payload.is_primary) {
-                activeUnifiedProvider = currentDetailProviderId;
-            }
             showToast("Настройки провайдера сохранены!", "success");
             if (modal) modal.classList.add("hide");
 
@@ -2373,10 +2004,6 @@ async function deleteCustomProvider(providerId) {
             const modal = document.getElementById("provider-detail-modal");
             if (modal) modal.classList.add("hide");
 
-            if (activeUnifiedProvider === providerId) {
-                activeUnifiedProvider = "groq";
-            }
-
             await loadUnifiedProviders();
             renderProvidersCards();
         } else {
@@ -2389,271 +2016,10 @@ async function deleteCustomProvider(providerId) {
     }
 }
 
-// Отрисовка интерактивных чипов провайдеров в модальном окне настроек
-function renderProviderChips(selectedProviderId) {
-    const container = document.getElementById("sys-provider-chips");
-    if (!container) return;
-    container.innerHTML = "";
-
-    const providers = Object.values(unifiedProvidersMap);
-    if (providers.length === 0) return;
-
-    providers.forEach(p => {
-        const chip = document.createElement("div");
-        chip.className = `provider-chip ${p.id === selectedProviderId ? 'active' : ''}`;
-        chip.setAttribute("data-provider", p.id);
-        chip.innerHTML = `
-            <div class="provider-chip-title">
-                <span>${p.badge || "⚡"}</span>
-                <span>${escapeHtml(p.name)}</span>
-            </div>
-        `;
-        chip.addEventListener("click", () => {
-            selectUnifiedProvider(p.id);
-        });
-        container.appendChild(chip);
-    });
-}
-
-// Выбор активного единого провайдера
-async function selectUnifiedProvider(providerId, targetModelId = null, customBaseUrl = null) {
-    activeUnifiedProvider = providerId || "groq";
-    const provider = unifiedProvidersMap[activeUnifiedProvider];
-    if (!provider) return;
-
-    // Обновляем визуальный активный чип
-    const chips = document.querySelectorAll("#sys-provider-chips .provider-chip");
-    chips.forEach(c => {
-        if (c.getAttribute("data-provider") === activeUnifiedProvider) {
-            c.classList.add("active");
-        } else {
-            c.classList.remove("active");
-        }
-    });
-
-    // Обновляем информационный баннер провайдера
-    const bannerIcon = document.getElementById("sys-provider-banner-icon");
-    const bannerTitle = document.getElementById("sys-provider-banner-title");
-    const bannerDesc = document.getElementById("sys-provider-banner-desc");
-    const getKeyLink = document.getElementById("sys-provider-get-key-link");
-    const providerNameLabel = document.getElementById("sys-selected-provider-name");
-
-    if (bannerIcon) bannerIcon.textContent = provider.badge || "⚡";
-    if (bannerTitle) bannerTitle.textContent = provider.name;
-    if (bannerDesc) bannerDesc.textContent = provider.description || "";
-    if (providerNameLabel) providerNameLabel.textContent = provider.name;
-
-    if (getKeyLink) {
-        if (provider.get_key_url) {
-            getKeyLink.style.display = "inline-flex";
-            getKeyLink.href = provider.get_key_url;
-            getKeyLink.innerHTML = `<span>🔗 Получить ключ ${provider.name}</span><span>↗</span>`;
-        } else {
-            getKeyLink.style.display = "none";
-        }
-    }
-
-    // Base URL для Custom
-    const urlContainer = document.getElementById("sys-provider-url-container");
-    const baseUrlInput = document.getElementById("sys-provider-base-url");
-    if (urlContainer) {
-        urlContainer.style.display = activeUnifiedProvider === "custom" ? "block" : "none";
-    }
-    if (baseUrlInput && customBaseUrl !== null && customBaseUrl !== undefined) {
-        baseUrlInput.value = customBaseUrl;
-    }
-
-    // Синхронизируем скрытые legacy контролы для совместимости
-    const primarySelect = document.getElementById("sys-primary-provider");
-    const presetSelect = document.getElementById("sys-openai-preset-select");
-    const legacyBaseUrl = document.getElementById("sys-openai-base-url");
-
-    if (primarySelect) {
-        if (activeUnifiedProvider === "gemini") {
-            primarySelect.value = "gemini";
-        } else if (activeUnifiedProvider === "mistral") {
-            primarySelect.value = "mistral";
-        } else {
-            primarySelect.value = "openai";
-            if (presetSelect) presetSelect.value = activeUnifiedProvider;
-        }
-    }
-    if (legacyBaseUrl && baseUrlInput) {
-        legacyBaseUrl.value = baseUrlInput.value;
-    }
-
-    // Загружаем список моделей для этого провайдера в кастомный дропдаун
-    await loadProviderModels(activeUnifiedProvider, targetModelId);
-}
-
-// Загрузка моделей провайдера из SQLite кэша / API
-async function loadProviderModels(providerId, preferredModelId = null) {
-    const displayNameEl = document.getElementById("custom-model-display-name");
-    const badgesEl = document.getElementById("custom-model-badges");
-    const optionsList = document.getElementById("custom-model-options-list");
-    if (!optionsList) return;
-
-    if (displayNameEl) displayNameEl.textContent = "Загрузка моделей...";
-    if (badgesEl) badgesEl.innerHTML = "";
-
-    try {
-        const res = await fetch(`/api/models?provider=${encodeURIComponent(providerId)}&catalog=true`);
-        if (res.ok) {
-            const data = await res.json();
-            currentProviderModels = data.catalog || [];
-        } else {
-            currentProviderModels = [];
-        }
-    } catch (e) {
-        console.error("Error loading models for provider:", providerId, e);
-        currentProviderModels = [];
-    }
-
-    // Если моделей в БД еще нет, формируем из дефолтных настроек провайдера
-    if (currentProviderModels.length === 0) {
-        const provider = unifiedProvidersMap[providerId];
-        const defaultModels = (provider && provider.default_models) ? provider.default_models : [];
-        currentProviderModels = defaultModels.map(m => ({
-            provider: providerId,
-            model_id: m,
-            display_name: m,
-            description: "",
-            context_window: "",
-            is_free: provider ? provider.is_free : false,
-            is_default: provider ? (m === provider.default_model) : false
-        }));
-    }
-
-    // Определяем активную модель
-    let activeModel = null;
-    if (preferredModelId) {
-        activeModel = currentProviderModels.find(m => m.model_id === preferredModelId);
-    }
-    if (!activeModel) {
-        activeModel = currentProviderModels.find(m => m.is_default) || currentProviderModels[0];
-    }
-
-    if (activeModel) {
-        activeSelectedModelId = activeModel.model_id;
-        if (displayNameEl) displayNameEl.textContent = activeModel.display_name || activeModel.model_id;
-        if (badgesEl) {
-            badgesEl.innerHTML = `
-                ${activeModel.is_free ? '<span class="glass-badge badge-free">Free</span>' : ''}
-                ${activeModel.context_window ? `<span class="glass-badge badge-ctx">${escapeHtml(activeModel.context_window)}</span>` : ''}
-                ${activeModel.is_default ? '<span class="glass-badge badge-def">Default</span>' : ''}
-            `;
-        }
-        syncLegacyModelSelects(providerId, activeSelectedModelId);
-    } else {
-        if (displayNameEl) displayNameEl.textContent = "Нет доступных моделей";
-        if (badgesEl) badgesEl.innerHTML = "";
-    }
-
-    renderCustomModelOptions();
-}
-
-// Отрисовка опций в кастомном выпадающем списке моделей
-function renderCustomModelOptions() {
-    const optionsList = document.getElementById("custom-model-options-list");
-    if (!optionsList) return;
-    optionsList.innerHTML = "";
-
-    const searchInput = document.getElementById("custom-model-search-input");
-    const searchVal = searchInput ? searchInput.value.toLowerCase().trim() : "";
-
-    const filtered = currentProviderModels.filter(m => {
-        if (currentFreeOnlyFilter && !m.is_free) return false;
-        if (searchVal) {
-            const str = `${m.model_id} ${m.display_name || ''} ${m.description || ''}`.toLowerCase();
-            return str.includes(searchVal);
-        }
-        return true;
-    });
-
-    if (filtered.length === 0) {
-        optionsList.innerHTML = `
-            <div style="padding: 16px; text-align: center; color: var(--text-secondary); font-size: 12px;">
-                Модели не найдены. Нажмите «Обновить из API» ниже.
-            </div>
-        `;
-        return;
-    }
-
-    filtered.forEach(m => {
-        const isSelected = m.model_id === activeSelectedModelId;
-        const opt = document.createElement("div");
-        opt.className = `glass-select-option ${isSelected ? 'selected' : ''}`;
-        opt.innerHTML = `
-            <div class="option-name-box">
-                <span class="option-title">${escapeHtml(m.display_name || m.model_id)}</span>
-                ${m.description ? `<span class="option-desc">${escapeHtml(m.description)}</span>` : ''}
-            </div>
-            <div class="option-badges-box">
-                ${m.is_free ? '<span class="glass-badge badge-free">Free</span>' : ''}
-                ${m.context_window ? `<span class="glass-badge badge-ctx">${escapeHtml(m.context_window)}</span>` : ''}
-                ${m.is_default ? '<span class="glass-badge badge-def">Default</span>' : ''}
-            </div>
-        `;
-        opt.addEventListener("click", () => {
-            selectActiveModelInDropdown(m);
-        });
-        optionsList.appendChild(opt);
-    });
-}
-
-// Фильтрация опций кастомного селекта
-function filterCustomModelOptions(searchVal) {
-    renderCustomModelOptions();
-}
-
-// Выбор модели в кастомном выпадающем списке
-function selectActiveModelInDropdown(model) {
-    activeSelectedModelId = model.model_id;
-    const displayNameEl = document.getElementById("custom-model-display-name");
-    const badgesEl = document.getElementById("custom-model-badges");
-    const dropdown = document.getElementById("custom-model-dropdown");
-
-    if (displayNameEl) displayNameEl.textContent = model.display_name || model.model_id;
-    if (badgesEl) {
-        badgesEl.innerHTML = `
-            ${model.is_free ? '<span class="glass-badge badge-free">Free</span>' : ''}
-            ${model.context_window ? `<span class="glass-badge badge-ctx">${escapeHtml(model.context_window)}</span>` : ''}
-            ${model.is_default ? '<span class="glass-badge badge-def">Default</span>' : ''}
-        `;
-    }
-
-    if (dropdown) dropdown.classList.add("hide");
-    syncLegacyModelSelects(model.provider || activeUnifiedProvider, model.model_id);
-    renderCustomModelOptions();
-}
-
-// Синхронизация скрытых нативных select-элементов для обратной совместимости
-function syncLegacyModelSelects(provider, modelId) {
-    const sysGeminiSelect = document.getElementById("sys-gemini-model-select");
-    const sysMistralSelect = document.getElementById("sys-mistral-model-select");
-    const sysOpenaiModelSelect = document.getElementById("sys-openai-model-select");
-
-    if (provider === "gemini" && sysGeminiSelect) {
-        sysGeminiSelect.value = modelId;
-    } else if (provider === "mistral" && sysMistralSelect) {
-        sysMistralSelect.value = modelId;
-    } else if (sysOpenaiModelSelect) {
-        sysOpenaiModelSelect.value = modelId;
-    }
-}
-
 // Запуск динамической синхронизации моделей через API провайдера
 async function syncProviderModels(provider = "all") {
-    const syncIcons = [
-        document.getElementById("sync-models-icon"),
-        document.getElementById("dropdown-sync-btn") ? document.getElementById("dropdown-sync-btn").querySelector(".spin-icon") : null,
-        document.getElementById("catalog-sync-icon")
-    ].filter(Boolean);
-
-    const btnTexts = [
-        document.getElementById("sync-models-btn-text"),
-        document.getElementById("catalog-sync-btn-text")
-    ].filter(Boolean);
+    const syncIcons = [document.getElementById("catalog-sync-icon")].filter(Boolean);
+    const btnTexts = [document.getElementById("catalog-sync-btn-text")].filter(Boolean);
 
     syncIcons.forEach(icon => icon.classList.add("spinning"));
     btnTexts.forEach(btn => {
@@ -2672,9 +2038,6 @@ async function syncProviderModels(provider = "all") {
             const data = await response.json();
             const total = data.total || 0;
             showToast(`Синхронизировано моделей: ${total}`, "success");
-            
-            // Перезагружаем модели для текущего активного провайдера
-            await loadProviderModels(activeUnifiedProvider, activeSelectedModelId);
 
             // Если открыт каталог, обновляем и его
             const catalogModal = document.getElementById("models-catalog-modal");
@@ -2787,7 +2150,7 @@ function renderCatalogCards() {
     grid.innerHTML = "";
     filtered.forEach(m => {
         const providerInfo = unifiedProvidersMap[m.provider] || { name: m.provider, badge: "⚡" };
-        const isActive = (m.provider === activeUnifiedProvider && m.model_id === activeSelectedModelId) || m.is_default;
+        const isActive = !!unifiedProvidersMap[m.provider] && unifiedProvidersMap[m.provider].active_model === m.model_id;
         
         const card = document.createElement("div");
         card.className = `model-catalog-card ${isActive ? 'active' : ''}`;
@@ -2837,12 +2200,8 @@ async function selectModelFromCatalog(providerId, modelId) {
 
         if (res.ok) {
             showToast(`Модель ${modelId} выбрана активной!`, "success");
-            // Если провайдер совпадает с выбранным в настройках, обновляем дропдаун
-            if (providerId === activeUnifiedProvider) {
-                activeSelectedModelId = modelId;
-                await loadProviderModels(providerId, modelId);
-            }
-            // Перерисовываем карточки каталога
+            await loadUnifiedProviders();
+            renderProvidersCards();
             await loadAndRenderCatalog(currentCatalogProviderFilter);
         } else {
             showToast("Не удалось активировать модель", "error");
@@ -2942,15 +2301,6 @@ async function saveSettings(e) {
         .map(q => q.trim())
         .filter(Boolean);
         
-    const modelSelect = document.getElementById("sys-gemini-model-select") || document.getElementById("model-select");
-    const selectedModel = modelSelect ? modelSelect.value : (userSettings.gemini_model || "gemini-3.6-flash");
-    const mistralModelSelect = document.getElementById("sys-mistral-model-select") || document.getElementById("mistral-model-select");
-    const selectedMistralModel = mistralModelSelect ? mistralModelSelect.value : (userSettings.mistral_model || "open-mistral-nemo");
-
-    const openaiPresetSelect = document.getElementById("sys-openai-preset-select");
-    const openaiModelSelect = document.getElementById("sys-openai-model-select");
-    const openaiBaseUrlInput = document.getElementById("sys-openai-base-url");
-
     const modalAppsInput = document.getElementById("modal-limit-apps-input");
     const modalProcInput = document.getElementById("modal-limit-proc-input");
 
@@ -2960,12 +2310,6 @@ async function saveSettings(e) {
         threshold: parseInt(document.getElementById("threshold-range").value, 10),
         resume_id: document.getElementById("resume-select").value,
         dry_run: document.getElementById("dryrun-toggle").checked,
-        // Ключи здесь не отправляем: ими управляют Менеджер ключей и окно провайдера
-        gemini_model: selectedModel,
-        mistral_model: selectedMistralModel,
-        openai_provider_preset: openaiPresetSelect ? openaiPresetSelect.value : (userSettings.openai_provider_preset || "groq"),
-        openai_base_url: openaiBaseUrlInput ? openaiBaseUrlInput.value.trim() : (userSettings.openai_base_url || "https://api.groq.com/openai/v1"),
-        openai_model: openaiModelSelect ? openaiModelSelect.value : (userSettings.openai_model || "llama-3.3-70b-versatile"),
         stop_condition: currentSelectedLimitMode || userSettings.stop_condition || "both",
         limit_applications: modalAppsInput ? (parseInt(modalAppsInput.value, 10) || 10) : (userSettings.limit_applications || 10),
         limit_processed: modalProcInput ? (parseInt(modalProcInput.value, 10) || 20) : (userSettings.limit_processed || 20),
@@ -3218,12 +2562,6 @@ async function saveLimitsSettingsFromModal() {
         freshness_mode: freshnessToggle && freshnessToggle.checked ? "fresh_first" : "off",
         freshness_max_days: parseInt(daysInput ? daysInput.value : "7", 10) || 7
     };
-    // Ключи в userSettings могут быть устаревшими — не отправляем их, чтобы не затереть актуальные
-    const limitsPayload = { ...updatedSettings };
-    delete limitsPayload.gemini_api_keys;
-    delete limitsPayload.mistral_api_keys;
-    delete limitsPayload.openai_api_keys;
-
     if (saveBtn) {
         saveBtn.disabled = true;
         saveBtn.textContent = "Сохранение...";
@@ -3233,7 +2571,7 @@ async function saveLimitsSettingsFromModal() {
         const response = await fetch("/api/settings", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(limitsPayload)
+            body: JSON.stringify(updatedSettings)
         });
 
         if (response.ok) {
@@ -4300,424 +3638,6 @@ function showConfirm(message) {
         modal.addEventListener("click", onBackdrop);
     });
 }
-// Переключение табов в Менеджере Ключей
-function switchKeyManagerTab(tab) {
-    activeKeyManagerTab = tab;
-    const tabOpenaiBtn = document.getElementById("tab-openai-btn");
-    const tabGeminiBtn = document.getElementById("tab-gemini-btn");
-    const tabMistralBtn = document.getElementById("tab-mistral-btn");
-    const addKeyLabel = document.getElementById("add-key-label");
-    const newKeyInput = document.getElementById("new-key-input");
-    const keysPoolTitle = document.getElementById("keys-pool-title");
-    const vendorBanner = document.getElementById("key-vendor-banner");
-    const vendorDesc = document.getElementById("key-vendor-desc");
-    const vendorLink = document.getElementById("key-vendor-link");
-
-    // Сброс стилей всех табов
-    [tabOpenaiBtn, tabGeminiBtn, tabMistralBtn].forEach(btn => {
-        if (btn) {
-            btn.style.background = "rgba(255, 255, 255, 0.05)";
-            btn.style.color = "var(--text-secondary)";
-            btn.style.borderColor = "rgba(255, 255, 255, 0.1)";
-        }
-    });
-
-    if (tab === "openai") {
-        if (tabOpenaiBtn) {
-            tabOpenaiBtn.style.background = "rgba(59, 130, 246, 0.2)";
-            tabOpenaiBtn.style.color = "#60a5fa";
-            tabOpenaiBtn.style.borderColor = "rgba(59, 130, 246, 0.4)";
-        }
-        const activePreset = openaiPresetsMap[userSettings.openai_provider_preset || "groq"];
-        if (activePreset) {
-            if (addKeyLabel) addKeyLabel.textContent = `Добавить ключ ${activePreset.name} API`;
-            if (newKeyInput) newKeyInput.placeholder = activePreset.key_prefix_hint ? `Вставьте ключ (${activePreset.key_prefix_hint})` : "Вставьте API ключ";
-            if (keysPoolTitle) keysPoolTitle.textContent = `Пул ключей ${activePreset.name}`;
-            if (vendorBanner) vendorBanner.style.display = "flex";
-            if (vendorDesc) vendorDesc.textContent = `${activePreset.badge || "⚡"} ${activePreset.name}: ${activePreset.description || "Бесплатные лимиты"}`;
-            if (vendorLink) {
-                if (activePreset.get_key_url) {
-                    vendorLink.style.display = "inline-flex";
-                    vendorLink.href = activePreset.get_key_url;
-                    vendorLink.innerHTML = `<span>Получить ключ ${activePreset.name}</span><span>↗</span>`;
-                } else {
-                    vendorLink.style.display = "none";
-                }
-            }
-        } else {
-            if (addKeyLabel) addKeyLabel.textContent = "Добавить ключ OpenAI / Groq / OpenRouter API";
-            if (newKeyInput) newKeyInput.placeholder = "Вставьте ключ (например: gsk_... для Groq, sk-or-... для OpenRouter)";
-            if (keysPoolTitle) keysPoolTitle.textContent = "Пул ключей OpenAI / Groq";
-            if (vendorBanner) vendorBanner.style.display = "flex";
-            if (vendorDesc) vendorDesc.textContent = "⚡ Groq: сверхбыстрый LPU инференс Llama 3.3 70B.";
-            if (vendorLink) {
-                vendorLink.style.display = "inline-flex";
-                vendorLink.href = "https://console.groq.com/keys";
-                vendorLink.innerHTML = "<span>Получить ключ Groq</span><span>↗</span>";
-            }
-        }
-    } else if (tab === "gemini") {
-        if (tabGeminiBtn) {
-            tabGeminiBtn.style.background = "rgba(59, 130, 246, 0.2)";
-            tabGeminiBtn.style.color = "#60a5fa";
-            tabGeminiBtn.style.borderColor = "rgba(59, 130, 246, 0.4)";
-        }
-        if (addKeyLabel) addKeyLabel.textContent = "Добавить ключ Google Gemini API";
-        if (newKeyInput) newKeyInput.placeholder = "Вставьте ключ Gemini (например: AIzaSy...)";
-        if (keysPoolTitle) keysPoolTitle.textContent = "Пул ключей Gemini API";
-        if (vendorBanner) vendorBanner.style.display = "flex";
-        if (vendorDesc) vendorDesc.textContent = "🔵 Google AI Studio: мультимодальные модели Flash.";
-        if (vendorLink) {
-            vendorLink.href = "https://aistudio.google.com/app/apikey";
-            vendorLink.innerHTML = "<span>Получить ключ Gemini</span><span>↗</span>";
-        }
-    } else {
-        if (tabMistralBtn) {
-            tabMistralBtn.style.background = "rgba(249, 115, 22, 0.2)";
-            tabMistralBtn.style.color = "#fdba74";
-            tabMistralBtn.style.borderColor = "rgba(249, 115, 22, 0.4)";
-        }
-        if (addKeyLabel) addKeyLabel.textContent = "Добавить ключ Mistral AI API";
-        if (newKeyInput) newKeyInput.placeholder = "Вставьте ключ Mistral (например: mistral_...)";
-        if (keysPoolTitle) keysPoolTitle.textContent = "Пул ключей Mistral AI";
-        if (vendorBanner) vendorBanner.style.display = "flex";
-        if (vendorDesc) vendorDesc.textContent = "🟠 Mistral AI: европейский провайдер с бесплатной 12B моделью open-mistral-nemo.";
-        if (vendorLink) {
-            vendorLink.href = "https://console.mistral.ai/api-keys/";
-            vendorLink.innerHTML = "<span>Получить ключ Mistral</span><span>↗</span>";
-        }
-    }
-
-    renderKeysList();
-}
-
-// Обновление пула ключей из загруженных настроек
-function updateKeysPoolFromSettings(geminiKeysStr, mistralKeysStr, openaiKeysStr) {
-    currentGeminiKeys = parseKeysList(geminiKeysStr);
-    currentMistralKeys = parseKeysList(mistralKeysStr);
-    currentOpenaiKeys = parseKeysList(openaiKeysStr);
-
-    currentApiKeys = currentOpenaiKeys.length > 0 ? currentOpenaiKeys : currentGeminiKeys;
-    updateKeyManagerBadge();
-}
-
-function updateKeyManagerBadge() {
-    const badge = document.getElementById("key-manager-badge");
-    const openaiBadge = document.getElementById("openai-keys-badge");
-    const geminiBadge = document.getElementById("gemini-keys-badge");
-    const mistralBadge = document.getElementById("mistral-keys-badge");
-
-    const totalKeys = currentOpenaiKeys.length + currentGeminiKeys.length + currentMistralKeys.length;
-
-    if (openaiBadge) openaiBadge.textContent = currentOpenaiKeys.length;
-    if (geminiBadge) geminiBadge.textContent = currentGeminiKeys.length;
-    if (mistralBadge) mistralBadge.textContent = currentMistralKeys.length;
-
-    if (badge) {
-        badge.textContent = `${currentOpenaiKeys.length} O | ${currentGeminiKeys.length} G | ${currentMistralKeys.length} M`;
-        if (totalKeys > 0) {
-            badge.style.background = "rgba(59, 130, 246, 0.25)";
-            badge.style.color = "#60a5fa";
-        } else {
-            badge.style.background = "rgba(239, 68, 68, 0.2)";
-            badge.style.color = "#f87171";
-        }
-    }
-}
-
-// Открытие Менеджера Ключей
-async function openKeyManager() {
-    const modal = document.getElementById("key-manager-modal");
-    if (!modal) return;
-    
-    // Ключи могли измениться в окне провайдера — берём актуальный пул с сервера перед редактированием
-    try {
-        const settingsRes = await fetch("/api/settings");
-        if (settingsRes.ok) {
-            const fresh = await settingsRes.json();
-            userSettings.gemini_api_keys = fresh.gemini_api_keys;
-            userSettings.mistral_api_keys = fresh.mistral_api_keys;
-            userSettings.openai_api_keys = fresh.openai_api_keys;
-            userSettings.openai_provider_preset = fresh.openai_provider_preset;
-            updateKeysPoolFromSettings(fresh.gemini_api_keys, fresh.mistral_api_keys, fresh.openai_api_keys);
-        }
-    } catch (e) {
-        console.error("Error refreshing keys before opening key manager:", e);
-    }
-
-    switchKeyManagerTab(activeKeyManagerTab || "openai");
-    modal.classList.remove("hide");
-    
-    // Запрашиваем актуальный статус ключей
-    try {
-        const response = await fetch("/api/model-status");
-        if (response.ok) {
-            const data = await response.json();
-            if (data.keys && Array.isArray(data.keys)) {
-                keyStatusesMap = {};
-                data.keys.forEach(k => {
-                    keyStatusesMap[k.key] = k;
-                });
-                renderKeysList();
-            }
-        }
-    } catch (e) {
-        console.error("Error fetching model keys status:", e);
-    }
-}
-
-// Отрисовка списка ключей в модалке для активного таба
-function renderKeysList() {
-    const container = document.getElementById("keys-list-container");
-    const countLabel = document.getElementById("keys-count-label");
-    if (!container) return;
-    
-    let activeList = currentOpenaiKeys;
-    let providerName = "OpenAI / Groq";
-    if (activeKeyManagerTab === "gemini") {
-        activeList = currentGeminiKeys;
-        providerName = "Gemini API";
-    } else if (activeKeyManagerTab === "mistral") {
-        activeList = currentMistralKeys;
-        providerName = "Mistral AI";
-    }
-
-    if (countLabel) {
-        countLabel.textContent = `${activeList.length} ${activeList.length === 1 ? 'ключ' : 'ключей'}`;
-    }
-    
-    if (activeList.length === 0) {
-        container.innerHTML = `
-            <div style="text-align: center; padding: 24px; color: var(--text-secondary); font-size: 13px; border: 1px dashed rgba(255,255,255,0.1); border-radius: 8px;">
-                Ключи ${providerName} еще не добавлены. Введите ключ выше и нажмите «+ Добавить».
-            </div>
-        `;
-        return;
-    }
-    
-    container.innerHTML = "";
-    activeList.forEach((key, index) => {
-        const card = document.createElement("div");
-        card.className = "key-item-card";
-        
-        // Маскируем ключ (показываем первые 6 и последние 4 символа)
-        const maskedKey = maskApiKey(key);
-            
-        const keyInfo = keyStatusesMap[maskedKey] || { status: "ok" };
-        const keyHidden = isMaskedKey(key);
-        let statusBadge = `<span style="font-size: 11px; padding: 2px 6px; border-radius: 4px; background: rgba(52, 211, 153, 0.15); color: #34d399;">Активен</span>`;
-        if (keyInfo.status === "error") {
-            if (keyInfo.reason === "rate_limit_or_quota") {
-                statusBadge = `<span style="font-size: 11px; padding: 2px 6px; border-radius: 4px; background: rgba(239, 68, 68, 0.15); color: #f87171;" title="${escapeHtml(keyInfo.detail || '')}">Лимит исчерпан</span>`;
-            } else {
-                statusBadge = `<span style="font-size: 11px; padding: 2px 6px; border-radius: 4px; background: rgba(239, 68, 68, 0.15); color: #f87171;" title="${escapeHtml(keyInfo.detail || '')}">Ошибка</span>`;
-            }
-        }
-        
-        card.innerHTML = `
-            <div class="key-item-info">
-                <span style="font-size: 12px; color: var(--text-secondary); font-weight: 600; width: 20px;">#${index + 1}</span>
-                <span class="key-item-text" id="key-text-${index}">${escapeHtml(maskedKey)}</span>
-                ${statusBadge}
-            </div>
-            <div class="key-item-actions">
-                ${keyHidden ? "" : `<button type="button" class="key-btn-icon" data-action="toggle-visibility" data-index="${index}" title="Показать/скрыть ключ">👁️</button>`}
-                <button type="button" class="key-btn-icon" data-action="edit" data-index="${index}" title="Редактировать ключ">✏️</button>
-                <button type="button" class="key-btn-icon key-btn-delete" data-action="delete" data-index="${index}" title="Удалить ключ">🗑️</button>
-            </div>
-        `;
-        
-        // Обработчики кнопок карточки
-        const toggleBtn = card.querySelector('[data-action="toggle-visibility"]');
-        const editBtn = card.querySelector('[data-action="edit"]');
-        const deleteBtn = card.querySelector('[data-action="delete"]');
-        const textSpan = card.querySelector(`#key-text-${index}`);
-        
-        let isRevealed = false;
-        if (toggleBtn) toggleBtn.addEventListener("click", () => {
-            isRevealed = !isRevealed;
-            if (isRevealed) {
-                textSpan.textContent = key;
-                toggleBtn.textContent = "🔒";
-            } else {
-                textSpan.textContent = maskedKey;
-                toggleBtn.textContent = "👁️";
-            }
-        });
-        
-        editBtn.addEventListener("click", () => {
-            const newKey = keyHidden
-                ? prompt(`Сохранённый ключ скрыт (${maskedKey}). Вставьте новый ключ, чтобы заменить #${index + 1}:`, "")
-                : prompt(`Изменить API-ключ #${index + 1}:`, key);
-            if (newKey !== null) {
-                const trimmed = newKey.trim();
-                if (trimmed) {
-                    activeList[index] = trimmed;
-                    renderKeysList();
-                    updateKeyManagerBadge();
-                }
-            }
-        });
-        
-        deleteBtn.addEventListener("click", async () => {
-            const confirmed = await showConfirm(`Удалить ключ #${index + 1} (${maskedKey}) из пула ${providerName}?`);
-            if (confirmed) {
-                activeList.splice(index, 1);
-                renderKeysList();
-                updateKeyManagerBadge();
-            }
-        });
-        
-        container.appendChild(card);
-    });
-}
-
-// Добавление ключа из поля ввода
-function addNewKeyFromInput() {
-    const input = document.getElementById("new-key-input");
-    if (!input) return;
-    
-    const raw = input.value.trim();
-    if (!raw) {
-        showToast("Пожалуйста, введите или вставьте API ключ.", "error");
-        return;
-    }
-    
-    let activeList = currentOpenaiKeys;
-    let placeholderFilter = "your_openai_api_key";
-    let providerName = "OpenAI / Groq";
-
-    if (activeKeyManagerTab === "gemini") {
-        activeList = currentGeminiKeys;
-        placeholderFilter = "your_gemini_api_key";
-        providerName = "Gemini API";
-    } else if (activeKeyManagerTab === "mistral") {
-        activeList = currentMistralKeys;
-        placeholderFilter = "your_mistral_api_key";
-        providerName = "Mistral AI";
-    }
-
-    const parts = parseKeysList(raw);
-    let addedCount = 0;
-    
-    parts.forEach(p => {
-        if (!activeList.includes(p) && !p.toLowerCase().includes(placeholderFilter)) {
-            activeList.push(p);
-            addedCount++;
-        }
-    });
-    
-    input.value = "";
-    renderKeysList();
-    updateKeyManagerBadge();
-    
-    if (addedCount > 0) {
-        showToast(`Добавлено ключей в пул ${providerName}: ${addedCount}`, "success");
-    } else {
-        showToast("Такой ключ уже присутствует в списке.", "info");
-    }
-}
-
-// Сохранение изменений менеджера ключей на сервер
-async function saveKeyManagerChanges() {
-    const saveBtn = document.getElementById("key-manager-save-btn");
-    const modal = document.getElementById("key-manager-modal");
-    
-    if (saveBtn) {
-        saveBtn.setAttribute("disabled", "true");
-        saveBtn.textContent = "Сохранение...";
-    }
-    
-    try {
-        const payload = {
-            queries: document.getElementById("queries-input").value.split(",").map(q => q.trim()).filter(Boolean),
-            area_id: document.getElementById("area-select").value,
-            threshold: parseInt(document.getElementById("threshold-range").value, 10),
-            resume_id: document.getElementById("resume-select").value,
-            dry_run: document.getElementById("dryrun-toggle").checked,
-            gemini_api_keys: currentGeminiKeys.join(","),
-            gemini_model: userSettings.gemini_model || "gemini-3.6-flash",
-            mistral_api_keys: currentMistralKeys.join(","),
-            mistral_model: userSettings.mistral_model || "open-mistral-nemo",
-            openai_api_keys: currentOpenaiKeys.join(","),
-            openai_provider_preset: userSettings.openai_provider_preset || "groq",
-            openai_base_url: userSettings.openai_base_url || "https://api.groq.com/openai/v1",
-            openai_model: userSettings.openai_model || "llama-3.3-70b-versatile"
-        };
-        
-        const response = await fetch("/api/settings", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(payload)
-        });
-        
-        if (response.ok) {
-            userSettings.gemini_api_keys = payload.gemini_api_keys;
-            userSettings.mistral_api_keys = payload.mistral_api_keys;
-            userSettings.openai_api_keys = payload.openai_api_keys;
-            updateKeyManagerBadge();
-            if (modal) modal.classList.add("hide");
-            showToast("Список API ключей успешно сохранен!", "success");
-            // Перепроверяем статус
-            await checkStatus();
-        } else {
-            showToast("Ошибка при сохранении ключей.", "error");
-        }
-    } catch (e) {
-        console.error("Error saving keys:", e);
-        showToast("Сетевая ошибка при сохранении ключей.", "error");
-    } finally {
-        if (saveBtn) {
-            saveBtn.removeAttribute("disabled");
-            saveBtn.textContent = "Сохранить изменения";
-        }
-    }
-}
-
-// Принудительная проверка доступности всех ключей
-async function probeAllKeysStatus() {
-    const probeBtn = document.getElementById("probe-all-keys-btn");
-    if (probeBtn) {
-        probeBtn.setAttribute("disabled", "true");
-        probeBtn.textContent = "Проверяем...";
-    }
-    
-    try {
-        showToast("Выполняется проверка всех ключей в пуле...", "info");
-        const response = await fetch("/api/model-status?probe=true");
-        if (response.ok) {
-            const data = await response.json();
-            if (data.keys && Array.isArray(data.keys)) {
-                keyStatusesMap = {};
-                data.keys.forEach(k => {
-                    keyStatusesMap[k.key] = k;
-                });
-                renderKeysList();
-            }
-            let toastMsg = `Проверка завершена: доступно ${data.available || 0} из ${data.total || 0}`;
-            const parts = [];
-            if (data.openai && data.openai.total > 0) parts.push(`OpenAI/Groq (${data.openai.available}/${data.openai.total})`);
-            if (data.gemini && data.gemini.total > 0) parts.push(`Gemini (${data.gemini.available}/${data.gemini.total})`);
-            if (data.mistral && data.mistral.total > 0) parts.push(`Mistral (${data.mistral.available}/${data.mistral.total})`);
-            if (parts.length > 0) {
-                toastMsg = `Проверка: ${parts.join(", ")}`;
-            }
-            showToast(toastMsg, "success");
-            await checkStatus();
-        } else {
-            showToast("Не удалось выполнить проверку ключей.", "error");
-        }
-    } catch (e) {
-        console.error("Error probing keys:", e);
-        showToast("Ошибка соединения при проверке ключей.", "error");
-    } finally {
-        if (probeBtn) {
-            probeBtn.removeAttribute("disabled");
-            probeBtn.textContent = "🔄 Проверить доступность всех";
-        }
-    }
-}
-
 // Вспомогательная функция вставки текста в позицию курсора
 function insertAtCursor(textarea, text) {
     if (!textarea) return;
@@ -4742,92 +3662,14 @@ async function openSystemSettings() {
             const data = await response.json();
             
             const promptEditor = document.getElementById("sys-prompt-editor");
-            const primaryProviderSelect = document.getElementById("sys-primary-provider");
-            const fallbackToggle = document.getElementById("sys-fallback-toggle");
-            const tempSlider = document.getElementById("sys-temperature");
-            const tempValue = document.getElementById("sys-temp-value");
-            const sysGeminiSelect = document.getElementById("sys-gemini-model-select");
-            const sysMistralSelect = document.getElementById("sys-mistral-model-select");
-
-            if (promptEditor) {
-                promptEditor.value = data.system_prompt || data.default_system_prompt || "";
-            }
             const postfixInput = document.getElementById("sys-cover-letter-postfix");
-            if (postfixInput) {
-                postfixInput.value = data.cover_letter_postfix || "";
-            }
-            if (primaryProviderSelect) {
-                primaryProviderSelect.value = data.primary_provider || "gemini";
-            }
-            if (fallbackToggle) {
-                fallbackToggle.checked = data.fallback_enabled !== false;
-            }
-            if (tempSlider) {
-                tempSlider.value = data.temperature !== undefined ? data.temperature : 0.2;
-                if (tempValue) tempValue.textContent = parseFloat(tempSlider.value).toFixed(2);
-            }
-            if (sysGeminiSelect && data.gemini_model) {
-                sysGeminiSelect.value = data.gemini_model;
-            }
-            if (sysMistralSelect && data.mistral_model) {
-                sysMistralSelect.value = data.mistral_model;
-            }
+            const fallbackToggle = document.getElementById("sys-fallback-toggle");
+            if (promptEditor) promptEditor.value = data.system_prompt || data.default_system_prompt || "";
+            if (postfixInput) postfixInput.value = data.cover_letter_postfix || "";
+            if (fallbackToggle) fallbackToggle.checked = data.fallback_enabled !== false;
 
-            // Подгружаем и заполняем пресеты OpenAI (обратная совместимость)
-            if (data.openai_presets && Array.isArray(data.openai_presets)) {
-                openaiPresetsMap = {};
-                data.openai_presets.forEach(p => {
-                    openaiPresetsMap[p.id] = p;
-                });
-            } else if (Object.keys(openaiPresetsMap).length === 0) {
-                await loadOpenaiPresets();
-            }
-
-            const sysOpenaiPresetSelect = document.getElementById("sys-openai-preset-select");
-            if (sysOpenaiPresetSelect) {
-                if (Object.keys(openaiPresetsMap).length > 0) {
-                    sysOpenaiPresetSelect.innerHTML = "";
-                    Object.values(openaiPresetsMap).forEach(p => {
-                        const opt = document.createElement("option");
-                        opt.value = p.id;
-                        opt.textContent = `${p.badge || "⚡"} ${p.name}`;
-                        sysOpenaiPresetSelect.appendChild(opt);
-                    });
-                }
-                const activePreset = data.openai_provider_preset || userSettings.openai_provider_preset || "groq";
-                sysOpenaiPresetSelect.value = activePreset;
-                handleOpenaiPresetChange(activePreset, data.openai_model || userSettings.openai_model, data.openai_base_url || userSettings.openai_base_url);
-            }
-            
-            await loadModelsDropdown(data.gemini_model || userSettings.gemini_model, data.mistral_model || userSettings.mistral_model);
-
-            // Инициализация единых провайдеров и карточек
             await loadUnifiedProviders();
-            
-            let activeProv = "groq";
-            if (data.primary_provider === "gemini") {
-                activeProv = "gemini";
-            } else if (data.primary_provider === "mistral") {
-                activeProv = "mistral";
-            } else if (data.openai_provider_preset) {
-                activeProv = data.openai_provider_preset;
-            } else if (userSettings.openai_provider_preset) {
-                activeProv = userSettings.openai_provider_preset;
-            }
-
-            activeUnifiedProvider = activeProv;
             renderProvidersCards();
-
-            let targetModel = null;
-            if (activeProv === "gemini") {
-                targetModel = data.gemini_model || userSettings.gemini_model;
-            } else if (activeProv === "mistral") {
-                targetModel = data.mistral_model || userSettings.mistral_model;
-            } else {
-                targetModel = data.openai_model || userSettings.openai_model;
-            }
-
-            await selectUnifiedProvider(activeProv, targetModel, data.openai_base_url || userSettings.openai_base_url);
         }
     } catch (e) {
         console.error("Error loading system settings:", e);
@@ -4856,29 +3698,14 @@ async function saveSystemSettings(closeModal = true) {
         const postfixInput = document.getElementById("sys-cover-letter-postfix");
         const mainPrimarySelect = document.getElementById("sys-main-primary-select");
 
-        const selectedPrimary = (mainPrimarySelect && mainPrimarySelect.value) 
-            ? mainPrimarySelect.value 
-            : (activeUnifiedProvider || (userSettings && userSettings.primary_provider) || "groq");
-
-        let primaryProvider = "openai";
-        let openaiPreset = selectedPrimary;
-
-        if (selectedPrimary === "gemini") {
-            primaryProvider = "gemini";
-        } else if (selectedPrimary === "mistral") {
-            primaryProvider = "mistral";
-        } else {
-            primaryProvider = "openai";
-            openaiPreset = selectedPrimary;
-        }
-
         const payload = {
             system_prompt: promptEditor ? promptEditor.value : "",
             cover_letter_postfix: postfixInput ? postfixInput.value : "",
-            primary_provider: primaryProvider,
-            fallback_enabled: fallbackToggle ? fallbackToggle.checked : true,
-            openai_provider_preset: openaiPreset
+            fallback_enabled: fallbackToggle ? fallbackToggle.checked : true
         };
+        if (mainPrimarySelect && mainPrimarySelect.value) {
+            payload.primary_provider = mainPrimarySelect.value;
+        }
 
         const response = await fetch("/api/system-settings", {
             method: "POST",
@@ -4887,17 +3714,6 @@ async function saveSystemSettings(closeModal = true) {
         });
 
         if (response.ok) {
-            userSettings.primary_provider = primaryProvider;
-            userSettings.openai_provider_preset = openaiPreset;
-            activeUnifiedProvider = selectedPrimary;
-
-            // Синхронизируем флаг is_primary для выбранного провайдера
-            fetch(`/api/providers/${encodeURIComponent(selectedPrimary)}`, {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ is_primary: true })
-            }).catch(() => {});
-
             showToast("Системные настройки успешно сохранены!", "success");
             if (closeModal && modal) {
                 modal.classList.add("hide");

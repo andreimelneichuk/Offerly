@@ -82,16 +82,6 @@ class SearchSettings(BaseModel):
     threshold: int
     resume_id: str
     dry_run: bool
-    # Ключи = None означает "не менять": основная форма настроек их не присылает,
-    # чтобы не перезаписать ключи, изменённые в окне провайдера, устаревшими значениями
-    gemini_api_keys: Optional[str] = None
-    gemini_model: str = "gemini-3.6-flash"
-    mistral_api_keys: Optional[str] = None
-    mistral_model: str = "open-mistral-nemo"
-    openai_api_keys: Optional[str] = None
-    openai_provider_preset: Optional[str] = "groq"
-    openai_base_url: Optional[str] = "https://api.groq.com/openai/v1"
-    openai_model: Optional[str] = "llama-3.3-70b-versatile"
     stop_condition: Optional[str] = "both"
     limit_applications: Optional[int] = 10
     limit_processed: Optional[int] = 20
@@ -99,17 +89,11 @@ class SearchSettings(BaseModel):
     freshness_max_days: Optional[int] = None
 
 class SystemSettingsPayload(BaseModel):
+    # None — «не менять»: частичное сохранение не должно сбрасывать остальные настройки
     system_prompt: Optional[str] = None
     cover_letter_postfix: Optional[str] = None
-    primary_provider: Optional[str] = "gemini"
-    fallback_enabled: Optional[bool] = True
-    temperature: Optional[float] = 0.2
-    gemini_model: Optional[str] = None
-    mistral_model: Optional[str] = None
-    openai_provider_preset: Optional[str] = None
-    openai_base_url: Optional[str] = None
-    openai_model: Optional[str] = None
-    openai_api_keys: Optional[str] = None
+    primary_provider: Optional[str] = None
+    fallback_enabled: Optional[bool] = None
 
 class UserProfileAnswerPayload(BaseModel):
     key: str
@@ -132,6 +116,7 @@ class ProviderConfigPayload(BaseModel):
     is_enabled: Optional[bool] = None
     description: Optional[str] = None
     get_key_url: Optional[str] = None
+    is_primary: Optional[bool] = None  # True — сделать основным (системная настройка primary_provider)
 
 class ProviderProbePayload(BaseModel):
     api_key: Optional[str] = None

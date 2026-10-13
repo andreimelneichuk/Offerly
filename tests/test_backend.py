@@ -172,33 +172,25 @@ class TestHHApplierComprehensive(unittest.TestCase):
         self.assertIn("Запущена переоценка 2", data["message"])
 
     def test_05_mistral_settings_api(self):
-        """Тестирование сохранения и загрузки настроек Mistral через API."""
-        payload = {
-            "queries": ["Python Lead"],
-            "area_id": "113",
-            "threshold": 80,
-            "resume_id": "res_123",
-            "dry_run": True,
-            "gemini_api_keys": "gemini_key_1,gemini_key_2",
-            "gemini_model": "gemini-3.6-flash",
-            "mistral_api_keys": "mistral_key_abc",
-            "mistral_model": "mistral-small-latest"
-        }
-        res = self.client.post("/api/settings", json=payload)
+        """Ключи и модель Mistral сохраняются в настройках провайдера и отдаются маскированными."""
+        res = self.client.post("/api/providers/mistral", json={"api_keys": ["mistral_key_abc"], "active_model": "mistral-small-latest"})
         self.assertEqual(res.status_code, 200)
 
-        get_res = self.client.get("/api/settings")
-        self.assertEqual(get_res.status_code, 200)
-        data = get_res.json()
-        self.assertEqual(data["mistral_api_keys"], database.mask_api_key("mistral_key_abc"))
-        self.assertEqual(data["mistral_model"], "mistral-small-latest")
-        self.assertEqual(data["gemini_api_keys"], database.mask_keys_field("gemini_key_1,gemini_key_2"))
+        data = self.client.get("/api/providers/mistral").json()
+        self.assertEqual(data["api_keys"], [database.mask_api_key("mistral_key_abc")])
+        self.assertEqual(data["active_model"], "mistral-small-latest")
+        self.assertEqual(database.get_provider_config("mistral")["api_keys"], ["mistral_key_abc"])
+        # Общие настройки поиска больше не содержат ключей и моделей LLM
+        settings = self.client.get("/api/settings").json()
+        self.assertNotIn("mistral_api_keys", settings)
+        self.assertNotIn("gemini_model", settings)
+        database.save_provider_config("mistral", {"api_keys": []})
 
     def test_06_mistral_direct_and_fallback(self):
         """Тестирование прямого вызова Mistral и fallback при исчерпании Gemini."""
-        from src.clients.llm import LLMAnalyzer, QuotaExceededError
-        import requests
+        from src.clients.llm import LLMAnalyzer, KeyCallError
 
+        database.set_system_setting("primary_provider", "gemini")
         analyzer = LLMAnalyzer(
             gemini_api_keys=["invalid_gemini_key"],
             mistral_api_keys=["valid_mistral_key"]
@@ -217,9 +209,9 @@ class TestHHApplierComprehensive(unittest.TestCase):
         }
 
         # Симулируем 429 ошибку на Gemini и успешный ответ на Mistral
-        with patch.object(analyzer, "_call_gemini", side_effect=QuotaExceededError("Gemini 429")), \
+        with patch.object(analyzer, "_gemini_request", side_effect=KeyCallError("rate_limit", "Gemini 429")), \
              patch("requests.post", return_value=mock_mistral_response):
-            
+
             res = analyzer.analyze_vacancy(
                 resume_text="Senior Python Developer, FastAPI, LLM",
                 vacancy={"title": "Python AI Engineer", "company": "TechLab", "salary": "300k", "skills": ["Python", "LLM"], "description": "Looking for Python AI engineer"},
@@ -230,14 +222,17 @@ class TestHHApplierComprehensive(unittest.TestCase):
             self.assertTrue(res.is_match)
             self.assertIn("Отличный опыт", res.reasoning)
 
-    def test_07_model_status_endpoint(self):
-        """Тестирование эндпоинта статуса моделей."""
-        res = self.client.get("/api/model-status")
+    def test_07_providers_status_endpoint(self):
+        """Статусы провайдеров отдаёт /api/providers (старый /api/model-status удалён)."""
+        res = self.client.get("/api/providers")
         self.assertEqual(res.status_code, 200)
-        data = res.json()
-        self.assertIn("status", data)
-        self.assertIn("gemini", data)
-        self.assertIn("mistral", data)
+        providers = {p["id"]: p for p in res.json()["providers"]}
+        self.assertIn("gemini", providers)
+        self.assertIn("mistral", providers)
+        for p in providers.values():
+            self.assertIn("operational_status", p)
+            self.assertIn("is_primary", p)
+        self.assertEqual(self.client.get("/api/model-status").status_code, 404)
 
     def test_08_mistral_only_mode(self):
         """Тестирование работы анализатора, когда настроен только Mistral."""
@@ -312,10 +307,7 @@ class TestHHApplierComprehensive(unittest.TestCase):
         payload = {
             "system_prompt": "CUSTOM PROMPT FOR {vacancy_title} AND {company}",
             "primary_provider": "mistral",
-            "fallback_enabled": False,
-            "temperature": 0.5,
-            "gemini_model": "gemini-3.6-flash",
-            "mistral_model": "mistral-large-latest"
+            "fallback_enabled": False
         }
         res = self.client.post("/api/system-settings", json=payload)
         self.assertEqual(res.status_code, 200)
@@ -326,7 +318,7 @@ class TestHHApplierComprehensive(unittest.TestCase):
         self.assertEqual(data["system_prompt"], "CUSTOM PROMPT FOR {vacancy_title} AND {company}")
         self.assertEqual(data["primary_provider"], "mistral")
         self.assertFalse(data["fallback_enabled"])
-        self.assertEqual(data["temperature"], 0.5)
+        database.set_system_setting("fallback_enabled", "true")
 
     def test_11_custom_prompt_variable_substitution(self):
         """Тестирование подстановки переменных в кастомный системный промпт."""
@@ -384,10 +376,10 @@ class TestHHApplierComprehensive(unittest.TestCase):
             ]
         }
 
-        # _call_gemini НЕ должен вызываться, так как Mistral основной и вернул 200
-        with patch.object(analyzer, "_call_gemini") as mock_gemini, \
+        # Gemini НЕ должен вызываться, так как Mistral основной и вернул 200
+        with patch.object(analyzer, "_gemini_request") as mock_gemini, \
              patch("requests.post", return_value=mock_mistral_response):
-            
+
             res = analyzer.analyze_vacancy(
                 resume_text="Python Lead",
                 vacancy={"title": "Team Lead", "company": "BigTech", "skills": ["Python"]},
@@ -774,76 +766,35 @@ class TestHHApplierComprehensive(unittest.TestCase):
             self.assertEqual(result_apps["stats"]["matched"], 2)
             self.assertEqual(result_apps["stats"]["stopped_reason"], "limit_applications")
 
-    def test_24_openai_presets_and_system_settings_api(self):
-        """Тестирование получения пресетов OpenAI и сохранения системных настроек OpenAI."""
-        # 1. Проверяем эндпоинт /api/openai-presets
-        presets_res = self.client.get("/api/openai-presets")
-        self.assertEqual(presets_res.status_code, 200)
-        presets_data = presets_res.json()
-        self.assertIn("presets", presets_data)
-        preset_ids = [p["id"] for p in presets_data["presets"]]
-        self.assertIn("groq", preset_ids)
-        self.assertIn("openrouter", preset_ids)
-        self.assertIn("github", preset_ids)
-        self.assertIn("cerebras", preset_ids)
-        self.assertIn("custom", preset_ids)
+    def test_24_primary_provider_is_stored_as_provider_id(self):
+        """Основной провайдер сохраняется как id провайдера; пресеты OpenAI отдельно больше не нужны."""
+        self.assertEqual(self.client.get("/api/openai-presets").status_code, 404)
 
-        groq_preset = next(p for p in presets_data["presets"] if p["id"] == "groq")
-        self.assertEqual(groq_preset["base_url"], "https://api.groq.com/openai/v1")
-        self.assertIn("console.groq.com", groq_preset["get_key_url"])
-
-        # 2. Проверяем сохранение настроек через /api/system-settings
-        save_res = self.client.post("/api/system-settings", json={
-            "primary_provider": "openai",
-            "openai_provider_preset": "openrouter",
-            "openai_base_url": "https://openrouter.ai/api/v1",
-            "openai_model": "meta-llama/llama-3.3-70b-instruct:free"
-        })
+        save_res = self.client.post("/api/system-settings", json={"primary_provider": "openrouter"})
         self.assertEqual(save_res.status_code, 200)
+        data = self.client.get("/api/system-settings").json()
+        self.assertEqual(data["primary_provider"], "openrouter")
+        self.assertNotIn("openai_presets", data)
+        primary = [p["id"] for p in self.client.get("/api/providers").json()["providers"] if p["is_primary"]]
+        self.assertEqual(primary, ["openrouter"])
+        database.set_system_setting("primary_provider", "gemini")
 
-        get_res = self.client.get("/api/system-settings")
-        self.assertEqual(get_res.status_code, 200)
-        data = get_res.json()
-        self.assertEqual(data["primary_provider"], "openai")
-        self.assertEqual(data["openai_provider_preset"], "openrouter")
-        self.assertEqual(data["openai_base_url"], "https://openrouter.ai/api/v1")
-        self.assertEqual(data["openai_model"], "meta-llama/llama-3.3-70b-instruct:free")
-        self.assertIn("openai_presets", data)
-
-    def test_25_openai_keys_settings_and_model_status(self):
-        """Тестирование сохранения ключей OpenAI и отображения в /api/model-status."""
-        # 1. Сохраняем ключи через /api/settings
-        res = self.client.post("/api/settings", json={
-            "queries": ["Python"],
-            "area_id": "113",
-            "threshold": 75,
-            "resume_id": "res_test",
-            "dry_run": True,
-            "openai_api_keys": "gsk_test_key_1,gsk_test_key_2",
-            "openai_provider_preset": "groq",
-            "openai_base_url": "https://api.groq.com/openai/v1",
-            "openai_model": "llama-3.3-70b-versatile"
-        })
+    def test_25_openai_keys_settings_and_provider_status(self):
+        """Ключи OpenAI-совместимого провайдера сохраняются в его настройках и видны в /api/providers."""
+        res = self.client.post("/api/providers/groq", json={"api_keys": ["gsk_test_key_1", "gsk_test_key_2"]})
         self.assertEqual(res.status_code, 200)
 
-        # 2. Проверяем /api/settings
-        get_res = self.client.get("/api/settings")
-        self.assertEqual(get_res.status_code, 200)
-        settings_data = get_res.json()
-        self.assertEqual(settings_data["openai_api_keys"], database.mask_keys_field("gsk_test_key_1,gsk_test_key_2"))
-
-        # 3. Проверяем /api/model-status
-        status_res = self.client.get("/api/model-status")
-        self.assertEqual(status_res.status_code, 200)
-        status_data = status_res.json()
-        self.assertIn("openai", status_data)
-        self.assertEqual(status_data["openai"]["total"], 2)
-        self.assertEqual(status_data["openai"]["preset"], "groq")
+        groq = next(p for p in self.client.get("/api/providers").json()["providers"] if p["id"] == "groq")
+        self.assertEqual(groq["status_info"]["keys_count"], 2)
+        self.assertEqual(groq["api_keys"], [database.mask_api_key("gsk_test_key_1"), database.mask_api_key("gsk_test_key_2")])
+        # Ключи одного OpenAI-совместимого провайдера не попадают в другие
+        openrouter = next(p for p in self.client.get("/api/providers").json()["providers"] if p["id"] == "openrouter")
+        self.assertEqual(openrouter["status_info"]["keys_count"], 0)
+        database.save_provider_config("groq", {"api_keys": []})
 
     def test_26_openai_direct_analysis_and_fallback(self):
         """Тестирование анализа вакансии через OpenAI-совместимый эндпоинт и каскадного fallback."""
-        from src.clients.llm import LLMAnalyzer, QuotaExceededError
-        import requests
+        from src.clients.llm import LLMAnalyzer, KeyCallError
 
         analyzer = LLMAnalyzer(
             gemini_api_keys=["gemini_fallback_key"],
@@ -876,7 +827,7 @@ class TestHHApplierComprehensive(unittest.TestCase):
             ]
         }
 
-        database.set_system_setting("primary_provider", "openai")
+        database.set_system_setting("primary_provider", "groq")
         database.set_system_setting("fallback_enabled", "true")
 
         with patch("requests.post", return_value=mock_openai_response):
@@ -901,9 +852,9 @@ class TestHHApplierComprehensive(unittest.TestCase):
             is_match=True,
             reasoning="Ответ от Gemini fallback",
             cover_letter="Письмо от Gemini"
-        )
-        with patch.object(analyzer, "_call_openai_compatible", side_effect=QuotaExceededError("Groq 429 Quota Exceeded")), \
-             patch.object(analyzer, "_call_gemini", return_value=expected_gemini_ans):
+        ).model_dump_json()
+        with patch.object(analyzer, "_chat_request", side_effect=KeyCallError("rate_limit", "Groq 429 Quota Exceeded")), \
+             patch.object(analyzer, "_gemini_request", return_value=expected_gemini_ans):
             fallback_res = analyzer.analyze_vacancy(
                 resume_text="Python Developer",
                 vacancy={"title": "Python Dev", "company": "Co", "skills": ["Python"]},
@@ -916,8 +867,11 @@ class TestHHApplierComprehensive(unittest.TestCase):
         """Тестирование генерации ответов на вопросы и сопроводительного письма через OpenAI провайдер."""
         from src.clients.llm import LLMAnalyzer, QuestionAnswer, QuestionsAnalysisResult
 
+        # test_26 пометил этот ключ как исчерпавший квоту — сбрасываем статусы ключей
+        LLMAnalyzer._key_statuses.clear()
+        LLMAnalyzer._key_cursor.clear()
         analyzer = LLMAnalyzer(openai_api_keys=["gsk_test_key"])
-        database.set_system_setting("primary_provider", "openai")
+        database.set_system_setting("primary_provider", "groq")
 
         mock_qa_response = MagicMock()
         mock_qa_response.status_code = 200
@@ -1063,7 +1017,7 @@ class TestHHApplierComprehensive(unittest.TestCase):
 
         # Проверяем выбор активной модели
         database.set_active_provider_model("groq", "test-model-2")
-        active = database.get_active_provider_model("groq")
+        active = database.get_provider_config("groq")["active_model"]
         self.assertEqual(active, "test-model-2")
 
         # Проверяем API /api/models?catalog=true
@@ -1095,7 +1049,7 @@ class TestHHApplierComprehensive(unittest.TestCase):
         sel_res = self.client.post("/api/models/select", json={"provider": "groq", "model_id": "llama-3.3-70b-versatile"})
         self.assertEqual(sel_res.status_code, 200)
         self.assertEqual(sel_res.json()["active_model"], "llama-3.3-70b-versatile")
-        self.assertEqual(database.get_active_provider_model("groq"), "llama-3.3-70b-versatile")
+        self.assertEqual(database.get_provider_config("groq")["active_model"], "llama-3.3-70b-versatile")
 
     def test_34_provider_operational_statuses(self):
         """Тестирование отображения статусов: активные, лимиты исчерпаны (429), не настроены."""
@@ -1276,7 +1230,7 @@ class TestHHApplierComprehensive(unittest.TestCase):
             match_score=90,
             is_match=False
         )
-        with patch.object(analyzer_gemini, "_call_gemini", return_value=mock_analysis_result):
+        with patch.object(analyzer_gemini, "_gemini_request", return_value=mock_analysis_result.model_dump_json()):
             res_analysis = analyzer_gemini.analyze_vacancy(
                 resume_text="Senior Python Dev",
                 vacancy={"title": "Python Dev", "location": "Москва, офис"},

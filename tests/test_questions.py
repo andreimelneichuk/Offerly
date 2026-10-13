@@ -205,7 +205,8 @@ class TestQuestionsAndAnswersSupport(unittest.TestCase):
             all_confident=True
         )
 
-        with patch.object(LLMAnalyzer, "_call_gemini_questions", return_value=expected_ans):
+        database.set_system_setting("primary_provider", "gemini")
+        with patch.object(LLMAnalyzer, "_gemini_request", return_value=expected_ans.model_dump_json()):
             result = analyzer.answer_questions(
                 resume_text=resume_text,
                 vacancy=vacancy,

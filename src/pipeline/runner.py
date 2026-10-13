@@ -214,17 +214,22 @@ def _resume_entry(resume_id: str, resume_data: Dict[str, Any], listed: Dict[str,
 def load_candidate_resumes(hh_client: HHBrowserClient, target_resume_id: str = None) -> List[Dict[str, Any]]:
     """Загружает резюме кандидата для анализа: все резюме профиля или одно выбранное, иначе локальный файл."""
     candidate_resumes: List[Dict[str, Any]] = []
-    if not target_resume_id or target_resume_id.lower() in ("all", "__all__"):
+    load_all = not target_resume_id or target_resume_id.lower() in ("all", "__all__")
+    if load_all:
         logger.info("Режим 'Все резюме (Автовыбор ИИ)'. Загрузка всех резюме пользователя...")
-        for listed in hh_client.get_my_resumes():
-            r_id = listed.get("id")
-            if not r_id:
-                continue
+        listed_resumes = [r for r in hh_client.get_my_resumes() if r.get("id")]
+        failed: List[str] = []
+        for listed in listed_resumes:
+            r_id = listed["id"]
             r_data = hh_client.get_resume(r_id)
-            if r_data:
-                entry = _resume_entry(r_id, r_data, listed)
-                if entry["text"]:
-                    candidate_resumes.append(entry)
+            entry = _resume_entry(r_id, r_data, listed) if r_data else None
+            if entry and entry["text"]:
+                candidate_resumes.append(entry)
+            else:
+                failed.append(f"{listed.get('title') or 'Резюме'} ({r_id})")
+        if failed:
+            # Без этих резюме ИИ выберет из оставшихся — отклик может уйти не с тем резюме
+            logger.error(f"Не удалось загрузить {len(failed)} из {len(listed_resumes)} резюме, они не участвуют в автовыборе: {'; '.join(failed)}")
     else:
         logger.info(f"Загрузка выбранного резюме {target_resume_id} из браузера...")
         r_data = hh_client.get_resume(target_resume_id)
@@ -237,7 +242,7 @@ def load_candidate_resumes(hh_client: HHBrowserClient, target_resume_id: str = N
         local_text = load_resume_text()
         if local_text:
             candidate_resumes.append({
-                "id": target_resume_id or "local",
+                "id": "local" if load_all else target_resume_id,
                 "title": "Локальное резюме",
                 "text": local_text
             })
@@ -501,7 +506,7 @@ def run_pipeline(queries: List[str] = None, area_id: str = None,
                         threshold=target_threshold
                     )
                 except QuotaExceededError as qe:
-                    logger.error(f"Превышена квота запросов к Gemini API (429): {qe}. Принудительная остановка сканирования.")
+                    logger.error(f"Все LLM-провайдеры недоступны: {qe}. Принудительная остановка сканирования.")
                     database.save_vacancy(
                         vacancy_id=vacancy_id,
                         title=title,
@@ -655,10 +660,9 @@ def run_pipeline(queries: List[str] = None, area_id: str = None,
 
 def run():
     """Совместимая точка входа для консольного запуска."""
-    # Валидация
-    warnings = Config.validate()
-    for warning in warnings:
-        logger.warning(warning)
+    database.init_db()
+    if not LLMAnalyzer()._get_execution_providers():
+        logger.warning("Ни один LLM-провайдер не настроен: анализ будет эвристическим (mock).")
     run_pipeline()
 
 if __name__ == "__main__":

@@ -19,7 +19,6 @@ BASE_SETTINGS = {
     "threshold": 70,
     "resume_id": "all",
     "dry_run": True,
-    "openai_provider_preset": "groq",
 }
 
 
@@ -46,16 +45,22 @@ class TestSettingsKeysConsistency(unittest.TestCase):
         res = self.client.post("/api/settings", json=BASE_SETTINGS)
         self.assertEqual(res.status_code, 200)
         self.assertEqual(database.get_provider_config("gemini")["api_keys"], ["gem_new_1", "gem_new_2"])
-        self.assertEqual(self.client.get("/api/settings").json()["gemini_api_keys"],
-                         ",".join(database.mask_api_key(k) for k in ["gem_new_1", "gem_new_2"]))
+        self.assertNotIn("gemini_api_keys", self.client.get("/api/settings").json())
 
-    def test_openai_keys_belong_to_selected_preset(self):
-        """Сохранение ключей OpenRouter не должно подменять ключи выбранного пресета Groq."""
-        self.client.post("/api/settings", json={**BASE_SETTINGS, "openai_api_keys": "gsk_groq_key"})
+    def test_legacy_key_fields_in_settings_are_ignored(self):
+        """Ключи хранятся только в настройках провайдеров — старые поля формы ничего не меняют."""
+        self.client.post("/api/providers/groq", json={"api_keys": ["gsk_groq_key"]})
+        res = self.client.post("/api/settings", json={**BASE_SETTINGS, "openai_api_keys": "gsk_other", "gemini_api_keys": "gem_other"})
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(database.get_provider_config("groq")["api_keys"], ["gsk_groq_key"])
+        self.assertEqual(database.get_provider_config("gemini")["api_keys"], [])
+
+    def test_openai_compatible_providers_keep_own_keys(self):
+        """Сохранение ключей OpenRouter не должно подменять ключи Groq."""
+        self.client.post("/api/providers/groq", json={"api_keys": ["gsk_groq_key"]})
         self.client.post("/api/providers/openrouter", json={"api_keys": ["sk-or-key"]})
-        data = self.client.get("/api/settings").json()
-        self.assertEqual(data["openai_provider_preset"], "groq")
-        self.assertEqual(data["openai_api_keys"], database.mask_api_key("gsk_groq_key"))
+        self.assertEqual(database.get_provider_config("groq")["api_keys"], ["gsk_groq_key"])
+        self.assertEqual(database.get_provider_config("openrouter")["api_keys"], ["sk-or-key"])
 
 
 GEM_KEY_1 = "AIzaSyC-fake-test-key-0001"
@@ -93,13 +98,6 @@ class TestApiKeysMasked(unittest.TestCase):
         self._assert_no_raw_keys(self.client.post("/api/providers/gemini", json={"api_keys": [GEM_KEY_1, GEM_KEY_2]}))
         self._assert_no_raw_keys(self.client.get("/api/system-settings"))
 
-    def test_masked_keys_round_trip_through_settings(self):
-        """Форма присылает маски обратно вместе с новым ключом — сохранённые ключи остаются настоящими."""
-        masked = self.client.get("/api/settings").json()["gemini_api_keys"]
-        res = self.client.post("/api/settings", json={**BASE_SETTINGS, "gemini_api_keys": masked + ",AIzaSyC-new-key-0003"})
-        self.assertEqual(res.status_code, 200)
-        self.assertEqual(database.get_provider_config("gemini")["api_keys"], [GEM_KEY_1, GEM_KEY_2, "AIzaSyC-new-key-0003"])
-
     def test_masked_keys_round_trip_through_provider_modal(self):
         masked = self.client.get("/api/providers/gemini").json()["api_keys"]
         # Удаляем первый ключ в модалке и сохраняем
@@ -113,8 +111,9 @@ class TestApiKeysMasked(unittest.TestCase):
     def test_probe_accepts_masked_key(self):
         groq_key = "gsk_real-groq-secret-0001"
         self.client.post("/api/providers/groq", json={"api_keys": [groq_key]})
-        with patch("src.api.routes.settings.requests.post") as post:
+        with patch("src.clients.llm.requests.post") as post:
             post.return_value.status_code = 200
+            post.return_value.json.return_value = {"choices": [{"message": {"content": "Hi"}}]}
             res = self.client.post("/api/providers/groq/probe", json={"api_key": database.mask_api_key(groq_key)})
         self.assertEqual(res.status_code, 200)
         self.assertNotIn(groq_key, res.text)

@@ -45,31 +45,6 @@ class TestE2EComprehensive(unittest.TestCase):
         cls.patcher_login = patch.object(HHBrowserClient, "is_logged_in", return_value=True)
         cls.patcher_login.start()
 
-        cls.patcher_info = patch.object(
-            HHBrowserClient, "get_my_info",
-            return_value={"first_name": "Тест", "last_name": "Пользователь"}
-        )
-        cls.patcher_info.start()
-
-        cls.patcher_models = patch.object(
-            LLMAnalyzer, "check_availability", 
-            return_value={
-                "status": "ok",
-                "available": 1,
-                "total": 1,
-                "gemini": {"available": 1, "total": 1, "keys": [{"key": "mock_key", "status": "active"}]},
-                "mistral": {"available": 0, "total": 0, "keys": []},
-                "openai": {"available": 0, "total": 0, "keys": []},
-            }
-        )
-        cls.patcher_models.start()
-
-        cls.patcher_available_models = patch.object(
-            LLMAnalyzer, "get_available_models",
-            return_value=["gemini-3.6-flash", "gemini-2.5-flash"]
-        )
-        cls.patcher_available_models.start()
-
         # 2. Настраиваем тестовую БД
         if os.path.exists(TEST_E2E_DB):
             try:
@@ -166,9 +141,6 @@ class TestE2EComprehensive(unittest.TestCase):
     def tearDownClass(cls):
         cls.patcher_resumes.stop()
         cls.patcher_login.stop()
-        cls.patcher_info.stop()
-        cls.patcher_models.stop()
-        cls.patcher_available_models.stop()
         cls.server.should_exit = True
         if os.path.exists(TEST_E2E_DB):
             try:

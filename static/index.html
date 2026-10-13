@@ -366,85 +366,6 @@
         </div>
     </div>
 
-    <!-- Модальное окно: Менеджер API Ключей (Gemini + Mistral + OpenAI/Groq) -->
-    <div id="key-manager-modal" class="modal hide" style="z-index: 1750;">
-        <div class="modal-content glass-panel" style="max-width: 700px; max-height: 85vh; padding: 24px 28px;">
-            <header class="modal-header" style="padding-bottom: 16px; border-bottom: 1px solid rgba(255,255,255,0.08); display: flex; justify-content: space-between; align-items: center;">
-                <div>
-                    <h2 style="font-size: 18px; margin: 0; color: white; display: flex; align-items: center; gap: 8px;">
-                        <span>🔑</span>
-                        <span>Менеджер API Ключей (Gemini, Mistral, OpenAI/Groq)</span>
-                    </h2>
-                    <p style="margin: 4px 0 0 0; font-size: 12px; color: var(--text-secondary);">
-                        Пул токенов Gemini, Mistral и бесплатных провайдеров OpenAI (Groq, OpenRouter) для непрерывного анализа без сбоев (429)
-                    </p>
-                </div>
-                <button type="button" class="close-btn" id="key-manager-close-btn" aria-label="Закрыть">
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
-                </button>
-            </header>
-
-            <!-- Переключатель провайдеров (Табы) -->
-            <div style="display: flex; gap: 8px; margin-top: 16px; border-bottom: 1px solid rgba(255,255,255,0.08); padding-bottom: 10px;">
-                <button type="button" id="tab-openai-btn" class="btn" style="flex: 1; padding: 8px 12px; font-size: 12px; background: rgba(59, 130, 246, 0.2); color: #60a5fa; border: 1px solid rgba(59, 130, 246, 0.4); border-radius: 8px; font-weight: 600; display: flex; align-items: center; justify-content: center; gap: 6px;">
-                    <span>⚡ OpenAI / Groq</span>
-                    <span id="openai-keys-badge" class="badge" style="background: rgba(59, 130, 246, 0.3); color: #93c5fd; font-size: 11px;">0</span>
-                </button>
-                <button type="button" id="tab-gemini-btn" class="btn" style="flex: 1; padding: 8px 12px; font-size: 12px; background: rgba(255,255,255,0.05); color: var(--text-secondary); border: 1px solid rgba(255,255,255,0.1); border-radius: 8px; font-weight: 600; display: flex; align-items: center; justify-content: center; gap: 6px;">
-                    <span>🔵 Gemini API</span>
-                    <span id="gemini-keys-badge" class="badge" style="background: rgba(59, 130, 246, 0.3); color: #93c5fd; font-size: 11px;">0</span>
-                </button>
-                <button type="button" id="tab-mistral-btn" class="btn" style="flex: 1; padding: 8px 12px; font-size: 12px; background: rgba(255,255,255,0.05); color: var(--text-secondary); border: 1px solid rgba(255,255,255,0.1); border-radius: 8px; font-weight: 600; display: flex; align-items: center; justify-content: center; gap: 6px;">
-                    <span>🟠 Mistral AI</span>
-                    <span id="mistral-keys-badge" class="badge" style="background: rgba(249, 115, 22, 0.2); color: #fdba74; font-size: 11px;">0</span>
-                </button>
-            </div>
-
-            <!-- Информационная карточка вендора с прямой ссылкой на бесплатный ключ -->
-            <div id="key-vendor-banner" style="margin-top: 12px; padding: 10px 14px; background: rgba(59, 130, 246, 0.08); border: 1px solid rgba(59, 130, 246, 0.2); border-radius: 8px; font-size: 12px; display: flex; justify-content: space-between; align-items: center; gap: 10px;">
-                <div>
-                    <span id="key-vendor-desc" style="color: #cbd5e1;">Groq: сверхбыстрый LPU инференс Llama</span>
-                </div>
-                <a id="key-vendor-link" href="https://console.groq.com/keys" target="_blank" class="btn btn-secondary" style="text-decoration: none; font-size: 11px; padding: 5px 12px; color: #60a5fa; border-color: rgba(59, 130, 246, 0.4); background: rgba(59, 130, 246, 0.15); white-space: nowrap; display: flex; align-items: center; gap: 4px;">
-                    <span>Получить ключ</span>
-                    <span>↗</span>
-                </a>
-            </div>
-
-            <div class="modal-body" style="padding: 16px 0; overflow-y: auto; display: flex; flex-direction: column; gap: 16px;">
-                <!-- Добавление нового ключа -->
-                <div class="glass-panel" style="background: rgba(255,255,255,0.03); padding: 14px 16px; border-radius: 10px; border: 1px solid rgba(255,255,255,0.06);">
-                    <label id="add-key-label" style="font-size: 12px; font-weight: 600; color: var(--text-secondary); margin-bottom: 8px; display: block;">Добавить ключ Gemini</label>
-                    <div style="display: flex; gap: 10px;">
-                        <input type="text" id="new-key-input" placeholder="Вставьте ключ Gemini (например: AIzaSy...)" style="flex: 1; padding: 8px 12px; font-size: 13px; font-family: monospace; background: rgba(0,0,0,0.3); border: 1px solid rgba(255,255,255,0.15); border-radius: 8px; color: white;">
-                        <button type="button" id="add-key-btn" class="btn btn-primary" style="font-size: 13px; padding: 8px 16px; white-space: nowrap;">+ Добавить</button>
-                    </div>
-                </div>
-
-                <!-- Список добавленных ключей -->
-                <div>
-                    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
-                        <h4 id="keys-pool-title" style="margin: 0; font-size: 13px; color: white; text-transform: uppercase; letter-spacing: 0.05em;">Пул ключей Gemini</h4>
-                        <span id="keys-count-label" style="font-size: 12px; color: var(--text-secondary);">0 ключей</span>
-                    </div>
-                    <div id="keys-list-container" style="display: flex; flex-direction: column; gap: 8px;">
-                        <!-- Элементы ключей генерируются через JS -->
-                    </div>
-                </div>
-            </div>
-
-            <footer style="padding-top: 16px; border-top: 1px solid rgba(255,255,255,0.08); display: flex; justify-content: space-between; align-items: center;">
-                <button type="button" id="probe-all-keys-btn" class="btn btn-secondary" style="font-size: 12px; padding: 8px 14px;">
-                    🔄 Проверить доступность всех
-                </button>
-                <div style="display: flex; gap: 10px;">
-                    <button type="button" id="key-manager-cancel-btn" class="btn btn-secondary" style="font-size: 13px; padding: 8px 16px;">Закрыть</button>
-                    <button type="button" id="key-manager-save-btn" class="btn btn-primary btn-glow" style="font-size: 13px; padding: 8px 20px;">Сохранить изменения</button>
-                </div>
-            </footer>
-        </div>
-    </div>
-
     <!-- Модальное окно: Системные настройки LLM и Промпта -->
     <div id="system-settings-modal" class="modal hide" style="z-index: 1600;">
         <div class="modal-content glass-panel" style="max-width: 820px; max-height: 90vh; padding: 24px 28px; display: flex; flex-direction: column;">
@@ -578,21 +499,6 @@
                                 <span>🛑 Лимит и условия автоостановки</span>
                                 <span id="sys-limits-badge" class="badge" style="background: rgba(239, 68, 68, 0.25); color: #fca5a5; font-size: 11px; padding: 2px 8px;">Оба: 10/20</span>
                             </button>
-                        </div>
-
-                        <!-- Скрытые элементы для обратной совместимости -->
-                        <div style="display: none;">
-                            <select id="sys-gemini-model-select"></select>
-                            <select id="sys-mistral-model-select"></select>
-                            <select id="sys-openai-preset-select"></select>
-                            <select id="sys-openai-model-select"></select>
-                            <select id="sys-primary-provider"></select>
-                            <input type="text" id="sys-openai-base-url">
-                            <input type="range" id="sys-temperature" min="0" max="1" step="0.05" value="0.2">
-                            <span id="sys-temp-value">0.20</span>
-                            <div id="sys-provider-chips"></div>
-                            <button type="button" id="sys-open-key-manager-btn"></button>
-                            <span id="key-manager-badge">0</span>
                         </div>
                     </div>
                 </div>
@@ -1137,6 +1043,6 @@
     <!-- Контейнер для Toast-уведомлений -->
     <div id="toast-container" class="toast-container"></div>
 
-    <script src="/static/index.js?v=41"></script>
+    <script src="/static/index.js?v=42"></script>
 </body>
 </html>

@@ -11,7 +11,7 @@ import src.db.database as database
 from src.core.config import Config
 from src.clients.llm import (
     LLMAnalyzer, VacancyAnalysis, EvaluationScores, QuestionAnswer,
-    QuestionsAnalysisResult, QuotaExceededError, OPENAI_PROVIDER_PRESETS
+    QuestionsAnalysisResult, QuotaExceededError, KeyCallError
 )
 
 TEST_DB_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "test_llm_comprehensive_db.db")
@@ -189,7 +189,7 @@ class TestLLMComprehensive(unittest.TestCase):
             is_match=False
         )
 
-        with patch.object(analyzer, "_call_gemini", return_value=location_blocked_analysis):
+        with patch.object(analyzer, "_gemini_request", return_value=location_blocked_analysis.model_dump_json()):
             result = analyzer.analyze_vacancy(
                 resume_text="Python Senior Developer",
                 vacancy={"title": "Python Dev", "location": "Новосибирск, офис"},
@@ -211,7 +211,7 @@ class TestLLMComprehensive(unittest.TestCase):
             is_match=False
         )
 
-        with patch.object(analyzer, "_call_gemini", return_value=legal_blocked_analysis):
+        with patch.object(analyzer, "_gemini_request", return_value=legal_blocked_analysis.model_dump_json()):
             result_legal = analyzer.analyze_vacancy(
                 resume_text="Python Senior Developer",
                 vacancy={"title": "Security Engineer", "description": "Только граждане ЕС"},
@@ -236,15 +236,14 @@ class TestLLMComprehensive(unittest.TestCase):
             cover_letter="Здравствуйте! Рад познакомиться. С уважением, Андрей"
         )
 
-        with patch.object(analyzer, "_call_gemini", return_value=mock_gemini_resp):
+        with patch.object(analyzer, "_gemini_request", return_value=mock_gemini_resp.model_dump_json()):
             res = analyzer.analyze_vacancy(
                 resume_text="Senior Python Dev",
                 vacancy={"title": "Python Dev", "company": "CloudCorp"},
-                threshold=70,
-                model="gemini-2.5-flash"
+                threshold=70
             )
             self.assertEqual(res.analyzed_by_provider, "Google Gemini")
-            self.assertEqual(res.analyzed_by_model, "gemini-2.5-flash")
+            self.assertEqual(res.analyzed_by_model, database.get_provider_config("gemini")["active_model"])
 
             # Сохраняем в БД
             database.save_vacancy(
@@ -262,15 +261,16 @@ class TestLLMComprehensive(unittest.TestCase):
             job = database.get_vacancy("vac_track_777")
             self.assertIsNotNone(job)
             self.assertEqual(job["analyzed_by_provider"], "Google Gemini")
-            self.assertEqual(job["analyzed_by_model"], "gemini-2.5-flash")
+            self.assertEqual(job["analyzed_by_model"], res.analyzed_by_model)
 
     def test_07_provider_failover_gemini_to_mistral(self):
         """Проверка автоматического перехода на следующего провайдера при исчерпании квоты (429)."""
         analyzer = LLMAnalyzer()
 
         mock_provs = [
-            {"id": "gemini", "protocol": "gemini", "name": "Google Gemini", "active_model": "gemini-2.5-flash"},
-            {"id": "mistral", "protocol": "mistral", "name": "Mistral AI", "active_model": "open-mistral-nemo"}
+            {"id": "gemini", "protocol": "gemini", "name": "Google Gemini", "active_model": "gemini-2.5-flash", "api_keys": ["gemini_failover_key"]},
+            {"id": "mistral", "protocol": "mistral", "name": "Mistral AI", "active_model": "open-mistral-nemo",
+             "base_url": "https://api.mistral.ai/v1", "api_keys": ["mistral_failover_key"]}
         ]
 
         mistral_resp = VacancyAnalysis(
@@ -282,8 +282,8 @@ class TestLLMComprehensive(unittest.TestCase):
         )
 
         with patch.object(analyzer, "_get_execution_providers", return_value=mock_provs), \
-             patch.object(analyzer, "_call_gemini", side_effect=QuotaExceededError("Gemini quota 429")), \
-             patch.object(analyzer, "_call_mistral", return_value=mistral_resp):
+             patch.object(analyzer, "_gemini_request", side_effect=KeyCallError("rate_limit", "Gemini quota 429")), \
+             patch.object(analyzer, "_chat_request", return_value=mistral_resp.model_dump_json()):
 
             res = analyzer.analyze_vacancy(
                 resume_text="Senior Python",

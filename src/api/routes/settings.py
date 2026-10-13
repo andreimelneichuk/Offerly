@@ -1,12 +1,9 @@
-import os
-import time
-import requests
-from typing import Optional, Dict, Any
+from typing import Optional
 from fastapi import APIRouter, HTTPException
 from src.core.config import Config
 from src.db import database
 from src.clients.browser import HHBrowserClient
-from src.clients.llm import LLMAnalyzer, OPENAI_PROVIDER_PRESETS, UNIFIED_PROVIDERS, DEAD_OPENROUTER_MODELS
+from src.clients.llm import LLMAnalyzer, UNIFIED_PROVIDERS, DEAD_OPENROUTER_MODELS
 from src.pipeline.runner import FRESHNESS_MODES, FRESHNESS_TIERS
 from src.api.state import (
     SearchSettings, SystemSettingsPayload, UserProfileAnswerPayload,
@@ -14,28 +11,8 @@ from src.api.state import (
     ProviderProbePayload, ensure_browser_available
 )
 
-try:
-    from google import genai
-except ImportError:
-    genai = None
-
 router = APIRouter(tags=["Settings"])
 
-
-def _resolve_provider_keys(provider_id: str, legacy_config_key: str, env_name: str, config_fallback: str) -> str:
-    """Возвращает ключи провайдера так же, как их использует LLMAnalyzer.
-
-    Источник правды — providers_config; legacy app_config/env используются только если строки провайдера нет.
-    (legacy "openai_api_keys" перезаписывается при сохранении любого OpenAI-совместимого провайдера,
-    поэтому читать его первым нельзя — фронт получил бы ключи чужого провайдера.)
-    """
-    cfg = database.get_provider_config(provider_id)
-    if cfg is not None:
-        return ",".join(cfg.get("api_keys", []))
-    raw = database.get_config_value(legacy_config_key)
-    if raw is None:
-        raw = os.getenv(env_name, "") or config_fallback
-    return ",".join(database._parse_keys_field(raw))
 
 def _mask_provider(cfg: dict) -> dict:
     """Копия конфигурации провайдера без открытых ключей (для ответа API)."""
@@ -68,25 +45,6 @@ def get_settings():
     else:
         dry_run = Config.DRY_RUN
         
-    gemini_api_keys = _resolve_provider_keys("gemini", "gemini_api_keys", "GEMINI_API_KEYS", Config.GEMINI_API_KEY)
-
-    gem_cfg = database.get_provider_config("gemini")
-    gemini_model = (gem_cfg.get("active_model") if gem_cfg else None) or database.get_config_value("gemini_model") or Config.GEMINI_MODEL or "gemini-3.6-flash"
-
-    mistral_api_keys = _resolve_provider_keys("mistral", "mistral_api_keys", "MISTRAL_API_KEYS", Config.MISTRAL_API_KEY)
-
-    mis_cfg = database.get_provider_config("mistral")
-    mistral_model = (mis_cfg.get("active_model") if mis_cfg else None) or database.get_config_value("mistral_model") or Config.MISTRAL_MODEL or "open-mistral-nemo"
-
-    openai_provider_preset = database.get_config_value("openai_provider_preset") or Config.OPENAI_PROVIDER_PRESET or "groq"
-    preset_info = OPENAI_PROVIDER_PRESETS.get(openai_provider_preset, {})
-    oa_cfg = database.get_provider_config(openai_provider_preset)
-
-    openai_api_keys = _resolve_provider_keys(openai_provider_preset, "openai_api_keys", "OPENAI_API_KEYS", Config.OPENAI_API_KEY)
-
-    openai_base_url = (oa_cfg.get("base_url") if oa_cfg else None) or database.get_config_value("openai_base_url") or Config.OPENAI_BASE_URL or preset_info.get("base_url", "https://api.groq.com/openai/v1")
-    openai_model = (oa_cfg.get("active_model") if oa_cfg else None) or database.get_config_value("openai_model") or Config.OPENAI_MODEL or preset_info.get("default_model", "llama-3.3-70b-versatile")
-
     stop_condition = database.get_config_value("stop_condition") or "both"
     limit_apps_str = database.get_config_value("limit_applications")
     try:
@@ -116,15 +74,6 @@ def get_settings():
         "threshold": threshold,
         "resume_id": resume_id,
         "dry_run": dry_run,
-        # Ключи отдаются только маскированными; при сохранении маски сопоставляются с сохранёнными ключами
-        "gemini_api_keys": database.mask_keys_field(gemini_api_keys),
-        "gemini_model": gemini_model,
-        "mistral_api_keys": database.mask_keys_field(mistral_api_keys),
-        "mistral_model": mistral_model,
-        "openai_api_keys": database.mask_keys_field(openai_api_keys),
-        "openai_provider_preset": openai_provider_preset,
-        "openai_base_url": openai_base_url,
-        "openai_model": openai_model,
         "stop_condition": stop_condition,
         "limit_applications": limit_applications,
         "limit_processed": limit_processed,
@@ -140,55 +89,6 @@ def save_settings(settings: SearchSettings):
     database.set_config_value("match_threshold", str(settings.threshold))
     database.set_config_value("resume_id", settings.resume_id)
     database.set_config_value("dry_run", str(settings.dry_run))
-    if settings.gemini_model:
-        database.set_config_value("gemini_model", settings.gemini_model)
-        try:
-            database.save_provider_config("gemini", {"active_model": settings.gemini_model})
-        except Exception:
-            pass
-    if settings.gemini_api_keys is not None:
-        gemini_keys = database.resolve_masked_keys(
-            settings.gemini_api_keys,
-            _resolve_provider_keys("gemini", "gemini_api_keys", "GEMINI_API_KEYS", Config.GEMINI_API_KEY)
-        )
-        database.set_config_value("gemini_api_keys", ",".join(gemini_keys))
-        try:
-            database.save_provider_config("gemini", {"api_keys": gemini_keys})
-        except Exception:
-            pass
-    if settings.mistral_model:
-        database.set_config_value("mistral_model", settings.mistral_model)
-        try:
-            database.save_provider_config("mistral", {"active_model": settings.mistral_model})
-        except Exception:
-            pass
-    if settings.mistral_api_keys is not None:
-        mistral_keys = database.resolve_masked_keys(
-            settings.mistral_api_keys,
-            _resolve_provider_keys("mistral", "mistral_api_keys", "MISTRAL_API_KEYS", Config.MISTRAL_API_KEY)
-        )
-        database.set_config_value("mistral_api_keys", ",".join(mistral_keys))
-        try:
-            database.save_provider_config("mistral", {"api_keys": mistral_keys})
-        except Exception:
-            pass
-    if settings.openai_provider_preset:
-        database.set_config_value("openai_provider_preset", settings.openai_provider_preset)
-    if settings.openai_api_keys is not None:
-        preset = settings.openai_provider_preset or database.get_config_value("openai_provider_preset") or "groq"
-        openai_keys = database.resolve_masked_keys(
-            settings.openai_api_keys,
-            _resolve_provider_keys(preset, "openai_api_keys", "OPENAI_API_KEYS", Config.OPENAI_API_KEY)
-        )
-        database.set_config_value("openai_api_keys", ",".join(openai_keys))
-        try:
-            database.save_provider_config(preset, {"api_keys": openai_keys})
-        except Exception:
-            pass
-    if settings.openai_base_url:
-        database.set_config_value("openai_base_url", settings.openai_base_url)
-    if settings.openai_model:
-        database.set_config_value("openai_model", settings.openai_model)
     if settings.stop_condition is not None:
         database.set_config_value("stop_condition", settings.stop_condition)
     if settings.limit_applications is not None:
@@ -199,64 +99,30 @@ def save_settings(settings: SearchSettings):
         database.set_config_value("freshness_mode", settings.freshness_mode)
     if settings.freshness_max_days in FRESHNESS_TIERS:
         database.set_config_value("freshness_max_days", str(settings.freshness_max_days))
-        
-    # Сбрасываем кэш проверки LLM чтобы перепроверить новые ключи
-    LLMAnalyzer._initialized_keys = False
     return {"status": "ok"}
 
 @router.get("/api/system-settings")
 def get_system_settings():
-    """Возвращает системные настройки LLM, стратегию и редактируемый промпт."""
+    """Возвращает системные настройки LLM: промпт, постфикс письма, основной провайдер и fallback."""
     all_settings = database.get_all_system_settings()
-    gemini_model = database.get_config_value("gemini_model") or Config.GEMINI_MODEL or "gemini-3.6-flash"
-    mistral_model = database.get_config_value("mistral_model") or Config.MISTRAL_MODEL or "open-mistral-nemo"
-    
-    openai_provider_preset = database.get_config_value("openai_provider_preset") or Config.OPENAI_PROVIDER_PRESET or "groq"
-    preset_info = OPENAI_PROVIDER_PRESETS.get(openai_provider_preset, {})
-    oa_cfg = database.get_provider_config(openai_provider_preset)
-    openai_base_url = (oa_cfg.get("base_url") if oa_cfg else None) or database.get_config_value("openai_base_url") or Config.OPENAI_BASE_URL or preset_info.get("base_url", "https://api.groq.com/openai/v1")
-    openai_model = (oa_cfg.get("active_model") if oa_cfg else None) or database.get_config_value("openai_model") or Config.OPENAI_MODEL or preset_info.get("default_model", "llama-3.3-70b-versatile")
-    if oa_cfg and "api_keys" in oa_cfg:
-        openai_api_keys = ",".join(oa_cfg["api_keys"])
-    else:
-        raw_openai = database.get_config_value("openai_api_keys")
-        if raw_openai is None:
-            raw_openai = os.getenv("OPENAI_API_KEYS", "") or Config.OPENAI_API_KEY
-        openai_api_keys = raw_openai or ""
-    if openai_api_keys.startswith("your_"):
-        openai_api_keys = ""
-
     fallback_str = all_settings.get("fallback_enabled", "true")
-    fallback_bool = fallback_str.lower() in ("true", "1", "yes") if fallback_str else True
-    
-    try:
-        temp_float = float(all_settings.get("temperature", "0.2"))
-    except (ValueError, TypeError):
-        temp_float = 0.2
-
     return {
         "system_prompt": all_settings.get("system_prompt", database.DEFAULT_SYSTEM_PROMPT),
         "default_system_prompt": database.DEFAULT_SYSTEM_PROMPT,
         "cover_letter_postfix": all_settings.get("cover_letter_postfix", ""),
-        "primary_provider": all_settings.get("primary_provider", "gemini"),
-        "fallback_enabled": fallback_bool,
-        "temperature": temp_float,
-        "gemini_model": gemini_model,
-        "mistral_model": mistral_model,
-        "openai_provider_preset": openai_provider_preset,
-        "openai_base_url": openai_base_url,
-        "openai_model": openai_model,
-        "openai_api_keys": database.mask_keys_field(openai_api_keys),
-        "openai_presets": list(OPENAI_PROVIDER_PRESETS.values()),
-        "providers": list(UNIFIED_PROVIDERS.values())
+        "primary_provider": database.get_primary_provider(),
+        "fallback_enabled": fallback_str.lower() in ("true", "1", "yes") if fallback_str else True,
     }
+
 
 @router.get("/api/providers")
 def get_all_providers():
     """Возвращает единый список всех провайдеров из базы данных с актуальными статусами."""
     providers_list = database.get_all_providers_config()
+    primary_id = database.get_primary_provider()
     # Обогащаем метаданными из пресетов и операционным статусом
     for item in providers_list:
+        item["is_primary"] = item["id"] == primary_id
         preset = UNIFIED_PROVIDERS.get(item["id"], {})
         if preset:
             if not item.get("description"):
@@ -309,6 +175,7 @@ def get_provider_detail(provider_id: str):
     cfg["operational_status"] = status_info["status"]
     cfg["status_label"] = status_info["label"]
     cfg["status_color"] = status_info["color"]
+    cfg["is_primary"] = cfg["id"] == database.get_primary_provider()
 
     key_statuses = LLMAnalyzer.get_key_statuses()
     cfg["keys_detail"] = [
@@ -332,7 +199,6 @@ def add_custom_provider(payload: CustomProviderCreatePayload):
     """Создает новый пользовательский OpenAI-совместимый провайдер."""
     data = payload.model_dump() if hasattr(payload, "model_dump") else payload.dict()
     created = database.create_custom_provider(data)
-    LLMAnalyzer._initialized_keys = False
     return {"status": "ok", "provider": _mask_provider(created)}
 
 @router.delete("/api/providers/custom/{provider_id}")
@@ -344,7 +210,8 @@ def remove_custom_provider(provider_id: str):
         raise HTTPException(status_code=400, detail=str(e))
     if not ok:
         raise HTTPException(status_code=404, detail="Provider not found")
-    LLMAnalyzer._initialized_keys = False
+    if database.get_primary_provider() == provider_id:
+        database.set_system_setting("primary_provider", "gemini")
     return {"status": "ok"}
 
 @router.post("/api/providers/probe-all")
@@ -364,6 +231,7 @@ def probe_all_providers():
 def update_provider_settings(provider_id: str, payload: ProviderConfigPayload):
     """Обновляет настройки провайдера (ключи, модель, температуру, base_url, активность)."""
     data = payload.model_dump(exclude_unset=True) if hasattr(payload, "model_dump") else payload.dict(exclude_unset=True)
+    make_primary = data.pop("is_primary", None)
     old_cfg = database.get_provider_config(provider_id)
     if "api_keys" in data:
         data["api_keys"] = database.resolve_masked_keys(data["api_keys"], (old_cfg or {}).get("api_keys", []))
@@ -380,8 +248,8 @@ def update_provider_settings(provider_id: str, payload: ProviderConfigPayload):
         for rk in removed_keys:
             LLMAnalyzer.remove_key_status(rk)
 
-    # Сбрасываем кэш проверки LLM
-    LLMAnalyzer._initialized_keys = False
+    if make_primary:
+        database.set_system_setting("primary_provider", updated["id"])
     return {"status": "ok", "provider": _mask_provider(updated)}
 
 @router.post("/api/providers/{provider_id}/probe")
@@ -398,97 +266,10 @@ def probe_provider_keys(provider_id: str, payload: Optional[ProviderProbePayload
             raise HTTPException(status_code=404, detail="Ключ не найден среди сохранённых")
         target_key = resolved[0]
 
-    protocol = cfg.get("protocol", "openai")
-    active_model = cfg.get("active_model", "")
-    base_url = cfg.get("base_url", "")
+    analyzer = LLMAnalyzer()
 
     def _test_single_key(k: str) -> tuple[str, str, str, int]:
-        t0 = time.time()
-        status = "ok"
-        reason = ""
-        detail = ""
-        clean_k = database._clean_key(k)
-        try:
-            if protocol == "gemini":
-                model_name = active_model or "gemini-2.5-flash"
-                if genai:
-                    try:
-                        client = genai.Client(api_key=clean_k)
-                        client.models.generate_content(model=model_name, contents="Hi")
-                    except Exception as ge:
-                        err_s = str(ge).lower()
-                        status = "error"
-                        reason = "rate_limit_or_quota" if ("429" in err_s or "resource_exhausted" in err_s) else ("invalid_api_key" if any(x in err_s for x in ("401", "403", "api_key_invalid", "permission_denied")) else "api_error")
-                        detail = str(ge)[:200]
-                else:
-                    r = requests.post(
-                        f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={clean_k}",
-                        json={"contents": [{"parts": [{"text": "Hi"}]}]},
-                        timeout=10
-                    )
-                    if r.status_code != 200:
-                        status = "error"
-                        reason = "rate_limit_or_quota" if r.status_code == 429 else ("invalid_api_key" if r.status_code in (401, 403) else f"http_{r.status_code}")
-                        detail = r.text[:200]
-            elif protocol == "mistral":
-                url = f"{(base_url or 'https://api.mistral.ai/v1').rstrip('/')}/chat/completions"
-                r = requests.post(
-                    url,
-                    headers={"Authorization": f"Bearer {clean_k}", "Content-Type": "application/json"},
-                    json={"model": active_model or "open-mistral-nemo", "messages": [{"role": "user", "content": "Hi"}], "max_tokens": 5},
-                    timeout=10
-                )
-                if r.status_code != 200:
-                    status = "error"
-                    reason = "rate_limit_or_quota" if r.status_code == 429 else ("invalid_api_key" if r.status_code in (401, 403) else f"http_{r.status_code}")
-                    detail = r.text[:200]
-            else: # openai
-                url = f"{(base_url or 'https://api.groq.com/openai/v1').rstrip('/')}/chat/completions"
-                headers = {"Authorization": f"Bearer {clean_k}", "Content-Type": "application/json"}
-                if "openrouter.ai" in url:
-                    headers["HTTP-Referer"] = "https://github.com/andreimelneichuk/hh_job_applier"
-                    headers["X-Title"] = "HH Job Applier"
-                test_model = active_model or "gpt-4o-mini"
-                if "openrouter.ai" in url and (not active_model or active_model in DEAD_OPENROUTER_MODELS):
-                    test_model = "openrouter/free"
-                r = requests.post(
-                    url,
-                    headers=headers,
-                    json={"model": test_model, "messages": [{"role": "user", "content": "Hi"}], "max_tokens": 5},
-                    timeout=20
-                )
-                if r.status_code != 200:
-                    # Если на OpenRouter выбранная модель устарела или платная, пробуем fallback на openrouter/free
-                    if "openrouter.ai" in url and test_model != "openrouter/free":
-                        try:
-                            r_fallback = requests.post(
-                                url,
-                                headers=headers,
-                                json={"model": "openrouter/free", "messages": [{"role": "user", "content": "Hi"}], "max_tokens": 5},
-                                timeout=20
-                            )
-                            if r_fallback.status_code == 200:
-                                r = r_fallback
-                                test_model = "openrouter/free"
-                                try:
-                                    database.save_provider_config("openrouter", {"active_model": "openrouter/free"})
-                                except Exception:
-                                    pass
-                        except Exception:
-                            pass
-
-                if r.status_code != 200:
-                    status = "error"
-                    reason = "rate_limit_or_quota" if r.status_code == 429 else ("invalid_api_key" if r.status_code in (401, 403) else f"http_{r.status_code}")
-                    detail = r.text[:200]
-        except Exception as e:
-            status = "error"
-            reason = "network_error"
-            detail = str(e)[:200]
-
-        latency_ms = max(1, int((time.time() - t0) * 1000))
-        LLMAnalyzer.record_key_status(clean_k, status, reason=reason, detail=detail, provider_id=provider_id, latency_ms=latency_ms)
-        return status, reason, detail, latency_ms
+        return analyzer.probe_key(cfg, database._clean_key(k))
 
     if target_key:
         st, reas, det, lat = _test_single_key(target_key)
@@ -576,12 +357,6 @@ def sync_models(payload: ModelSyncPayload):
 def select_active_model(payload: ModelSelectPayload):
     """Фиксирует выбранную модель для провайдера в базе данных."""
     database.set_active_provider_model(payload.provider, payload.model_id)
-    if payload.provider == "gemini":
-        database.set_config_value("gemini_model", payload.model_id)
-    elif payload.provider == "mistral":
-        database.set_config_value("mistral_model", payload.model_id)
-    else:
-        database.set_config_value("openai_model", payload.model_id)
     return {
         "status": "ok",
         "provider": payload.provider,
@@ -597,37 +372,13 @@ def save_system_settings(payload: SystemSettingsPayload):
     if payload.cover_letter_postfix is not None:
         database.set_system_setting("cover_letter_postfix", payload.cover_letter_postfix)
     if payload.primary_provider is not None:
-        database.set_system_setting("primary_provider", payload.primary_provider)
+        provider_id = payload.primary_provider.strip().lower()
+        if not database.get_provider_config(provider_id):
+            raise HTTPException(status_code=400, detail=f"Неизвестный провайдер: {payload.primary_provider}")
+        database.set_system_setting("primary_provider", provider_id)
     if payload.fallback_enabled is not None:
         database.set_system_setting("fallback_enabled", str(payload.fallback_enabled).lower())
-    if payload.temperature is not None:
-        database.set_system_setting("temperature", str(payload.temperature))
-    if payload.gemini_model:
-        database.set_config_value("gemini_model", payload.gemini_model)
-        database.set_active_provider_model("gemini", payload.gemini_model)
-    if payload.mistral_model:
-        database.set_config_value("mistral_model", payload.mistral_model)
-        database.set_active_provider_model("mistral", payload.mistral_model)
-    if payload.openai_provider_preset:
-        database.set_config_value("openai_provider_preset", payload.openai_provider_preset)
-    if payload.openai_base_url:
-        database.set_config_value("openai_base_url", payload.openai_base_url)
-    if payload.openai_model:
-        database.set_config_value("openai_model", payload.openai_model)
-        if payload.openai_provider_preset:
-            database.set_active_provider_model(payload.openai_provider_preset, payload.openai_model)
-    if payload.openai_api_keys is not None:
-        existing = database.get_config_value("openai_api_keys") or ""
-        database.set_config_value("openai_api_keys", ",".join(database.resolve_masked_keys(payload.openai_api_keys, existing)))
-        
-    # Сбрасываем кэш проверки LLM чтобы перепроверить новые настройки/ключи
-    LLMAnalyzer._initialized_keys = False
     return {"status": "ok"}
-
-@router.get("/api/openai-presets")
-def get_openai_presets():
-    """Возвращает готовые пресеты бесплатных провайдеров OpenAI API со ссылками на получение ключей."""
-    return {"presets": list(OPENAI_PROVIDER_PRESETS.values())}
 
 @router.post("/api/system-settings/reset-prompt")
 def reset_system_prompt():
@@ -654,39 +405,10 @@ def delete_user_profile_answer(key: str):
     return {"status": "ok"}
 
 @router.get("/api/models")
-def get_available_models(provider: str = "all", free_only: bool = False, catalog: bool = False):
-    """Возвращает список доступных моделей для Gemini, Mistral и OpenAI пресетов."""
-    if catalog or provider == "catalog":
-        target = None if provider in ("all", "catalog") else provider
-        models = database.get_provider_models(target, is_free_only=free_only)
-        if not models:
-            analyzer = LLMAnalyzer()
-            analyzer.get_available_models(provider="all")
-            models = database.get_provider_models(target, is_free_only=free_only)
-        return {"catalog": models, "models": models}
-
-    analyzer = LLMAnalyzer()
-    models = analyzer.get_available_models(provider=provider, free_only=free_only)
-    if isinstance(models, list):
-        return {"models": models}
-    return models
-
-@router.get("/api/model-status")
-def get_model_status(probe: bool = False):
-    """Возвращает статус доступности LLM (Gemini, Mistral, OpenAI/Groq) и подробный статус ключей."""
-    analyzer = LLMAnalyzer()
-    res = analyzer.check_availability(force_probe=probe)
-    all_keys = []
-    if "gemini" in res and "keys" in res["gemini"]:
-        all_keys.extend(res["gemini"]["keys"])
-    if "mistral" in res and "keys" in res["mistral"]:
-        all_keys.extend(res["mistral"]["keys"])
-    if "openai" in res and "keys" in res["openai"]:
-        all_keys.extend(res["openai"]["keys"])
-    for key_info in all_keys:
-        key_info["key"] = database.mask_api_key(key_info.get("key"))
-    res["keys"] = all_keys
-    return res
+def get_available_models(provider: str = "all", free_only: bool = False):
+    """Каталог моделей всех провайдеров (или одного провайдера)."""
+    models = LLMAnalyzer.get_model_catalog(None if provider in ("all", "catalog") else provider, free_only=free_only)
+    return {"catalog": models, "models": models}
 
 @router.get("/api/resumes")
 def get_resumes():
