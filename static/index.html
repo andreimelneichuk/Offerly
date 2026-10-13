@@ -7,7 +7,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&family=Plus+Jakarta+Sans:wght@300;400;500;600;700&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="/static/index.css?v=31">
+    <link rel="stylesheet" href="/static/index.css?v=35">
 </head>
 <body>
     <div class="glass-bg"></div>
@@ -320,11 +320,6 @@
                                 <span id="modal-blocker-text">Блокирующий фактор</span>
                             </div>
                         </div>
-
-                        <div class="reasoning-box">
-                            <h4>Анализ релевантности (Chain of Thought):</h4>
-                            <p id="modal-reasoning-text">Здесь будет текст разбора...</p>
-                        </div>
                     </div>
 
                     <!-- Правая колонка: Вопросы работодателя и Сопроводительное письмо -->
@@ -342,18 +337,37 @@
                             <div id="modal-questions-list" style="display: flex; flex-direction: column; gap: 12px;"></div>
                         </div>
 
-                        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px;">
-                            <h4 style="margin: 0;">Сопроводительное письмо</h4>
-                            <button id="modal-generate-letter-btn" type="button" class="btn btn-secondary" style="font-size: 11px; padding: 4px 10px; border-radius: var(--radius-pill); border-color: rgba(168, 85, 247, 0.4); background: rgba(168, 85, 247, 0.15); color: #d8b4fe; display: inline-flex; align-items: center; gap: 5px; cursor: pointer; transition: all 0.2s;" title="Сгенерировать сопроводительное письмо с помощью ИИ">
-                                <span id="modal-generate-letter-icon">✨</span>
-                                <span id="modal-generate-letter-text">Сгенерировать письмо с ИИ</span>
-                            </button>
+                        <!-- Письмо и разбор ИИ — аккордеон: открыт один блок, второй свёрнут в строку -->
+                        <div id="modal-letter-panel" class="acc-panel">
+                            <div class="acc-head">
+                                <button type="button" class="acc-toggle" id="modal-letter-toggle">
+                                    <span class="acc-title">✉️ Сопроводительное письмо</span>
+                                    <span class="acc-preview" id="modal-letter-preview"></span>
+                                    <span class="acc-chevron" aria-hidden="true">▾</span>
+                                </button>
+                                <button id="modal-generate-letter-btn" type="button" class="btn btn-secondary acc-action" title="Сгенерировать сопроводительное письмо с помощью ИИ">
+                                    <span id="modal-generate-letter-icon">✨</span>
+                                    <span id="modal-generate-letter-text">Сгенерировать письмо с ИИ</span>
+                                </button>
+                            </div>
+                            <div class="acc-body" id="modal-letter-body">
+                                <p class="text-muted subtext">Вы можете скорректировать текст письма перед отправкой.</p>
+                                <textarea id="modal-cover-letter-input" rows="8"></textarea>
+                            </div>
                         </div>
-                        <p class="text-muted subtext">Вы можете скорректировать сгенерированный текст письма перед отправкой.</p>
-                        <div id="modal-letter-hint" class="hide" style="margin-bottom: 8px; padding: 6px 10px; border-radius: 6px; font-size: 11px; background: rgba(168, 85, 247, 0.1); border: 1px solid rgba(168, 85, 247, 0.25); color: #e9d5ff;">
-                            💡 Вакансия была отсеяна ИИ, поэтому письмо не создавалось автоматически. Нажмите <b>«Сгенерировать письмо с ИИ»</b>, чтобы составить персонализированное письмо.
+
+                        <div id="modal-reasoning-panel" class="acc-panel">
+                            <div class="acc-head">
+                                <button type="button" class="acc-toggle" id="modal-reasoning-toggle">
+                                    <span class="acc-title">🧠 Анализ релевантности</span>
+                                    <span class="acc-preview" id="modal-reasoning-preview"></span>
+                                    <span class="acc-chevron" aria-hidden="true">▾</span>
+                                </button>
+                            </div>
+                            <div class="acc-body">
+                                <p id="modal-reasoning-text" class="acc-reasoning-text">Здесь будет текст разбора...</p>
+                            </div>
                         </div>
-                        <textarea id="modal-cover-letter-input" rows="8"></textarea>
                     </div>
                 </div>
             </div>
@@ -1043,6 +1057,6 @@
     <!-- Контейнер для Toast-уведомлений -->
     <div id="toast-container" class="toast-container"></div>
 
-    <script src="/static/index.js?v=47"></script>
+    <script src="/static/index.js?v=50"></script>
 </body>
 </html>

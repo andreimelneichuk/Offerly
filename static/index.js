@@ -3403,7 +3403,29 @@ function openModal(job) {
     const genLetterBtn = document.getElementById("modal-generate-letter-btn");
     const genLetterText = document.getElementById("modal-generate-letter-text");
     const genLetterIcon = document.getElementById("modal-generate-letter-icon");
-    const letterHint = document.getElementById("modal-letter-hint");
+    const rightCol = document.querySelector("#vacancy-modal .modal-right");
+    const letterToggle = document.getElementById("modal-letter-toggle");
+    const reasoningToggle = document.getElementById("modal-reasoning-toggle");
+    const letterPreview = document.getElementById("modal-letter-preview");
+    const reasoningPreview = document.getElementById("modal-reasoning-preview");
+    const oneLine = (text) => String(text || "").replace(/\*\*/g, "").replace(/\s+/g, " ").trim();
+
+    // "none" — письма нет, виден только разбор; "letter" / "analysis" — открыт один блок, второй свёрнут в строку
+    const setRightView = (view) => {
+        if (!rightCol) return;
+        rightCol.dataset.view = view;
+        if (letterPreview) letterPreview.textContent = oneLine(textarea.value);
+        if (reasoningPreview) reasoningPreview.textContent = oneLine(job.reasoning);
+        if (view === "letter") requestAnimationFrame(() => autoFitTextarea(textarea));
+    };
+    const switchRightView = () => {
+        if (rightCol && rightCol.dataset.view !== "none") {
+            setRightView(rightCol.dataset.view === "letter" ? "analysis" : "letter");
+        }
+    };
+    if (letterToggle) letterToggle.onclick = switchRightView;
+    if (reasoningToggle) reasoningToggle.onclick = switchRightView;
+    setRightView(textarea.value.trim() ? "letter" : "none");
 
     const updateLetterBtnState = () => {
         if (!genLetterBtn) return;
@@ -3415,13 +3437,6 @@ function openModal(job) {
             if (genLetterIcon) genLetterIcon.textContent = "✨";
             if (genLetterText) {
                 genLetterText.textContent = textarea.value.trim() ? "Перегенерировать с ИИ" : "Сгенерировать письмо с ИИ";
-            }
-        }
-        if (letterHint) {
-            if (job.status === "ignored" && !textarea.value.trim()) {
-                letterHint.classList.remove("hide");
-            } else {
-                letterHint.classList.add("hide");
             }
         }
     };
@@ -3458,7 +3473,8 @@ function openModal(job) {
 
     if (genLetterBtn) {
         genLetterBtn.onclick = async () => {
-            await doGenerateCoverLetter(job, textarea, genLetterBtn, genLetterText, genLetterIcon, letterHint);
+            await doGenerateCoverLetter(job, textarea, genLetterBtn, genLetterText, genLetterIcon, null);
+            if (textarea.value.trim()) setRightView("letter");
         };
     }
     
