@@ -7,7 +7,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&family=Plus+Jakarta+Sans:wght@300;400;500;600;700&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="/static/index.css?v=30">
+    <link rel="stylesheet" href="/static/index.css?v=31">
 </head>
 <body>
     <div class="glass-bg"></div>
@@ -422,23 +422,22 @@
                             </div>
                         </div>
 
-                        <!-- Быстрые переключатели: Основной провайдер и Fallback -->
-                        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 14px; align-items: center; background: rgba(0,0,0,0.25); padding: 12px 14px; border-radius: 10px; border: 1px solid rgba(255,255,255,0.05);">
-                            <div>
-                                <label for="sys-main-primary-select" style="font-size: 11.5px; font-weight: 600; color: var(--text-secondary); margin-bottom: 4px; display: block;">
-                                    🎯 Основной рабочий провайдер:
-                                </label>
-                                <select id="sys-main-primary-select" style="width: 100%; box-sizing: border-box; padding: 6px 10px; font-size: 12px; background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.15); border-radius: 6px; color: white;">
-                                    <!-- Опции провайдеров заполняются динамически -->
-                                </select>
-                            </div>
-                            <div style="display: flex; align-items: center; justify-content: space-between; padding-left: 10px; border-left: 1px solid rgba(255,255,255,0.06);">
+                        <!-- Порядок использования провайдеров и Fallback -->
+                        <div class="provider-order-panel">
+                            <div class="provider-order-head">
                                 <div>
-                                    <div style="font-size: 12px; font-weight: 600; color: white;">Автоматический Fallback</div>
-                                    <div style="font-size: 10.5px; color: var(--text-secondary);">Резерв при ошибках 429 / исчерпании лимитов</div>
+                                    <div class="provider-order-title">🎯 Порядок использования</div>
+                                    <div class="provider-order-hint">Перетащите или используйте ↑/↓. №1 — основной, дальше — резерв по очереди. Сохраняется сразу.</div>
                                 </div>
-                                <input type="checkbox" id="sys-fallback-toggle" class="ios-toggle" checked>
+                                <label class="provider-order-fallback" for="sys-fallback-toggle">
+                                    <span>
+                                        <span class="provider-order-fallback-title">Автоматический Fallback</span>
+                                        <span class="provider-order-hint">Переход к следующему при 429 / ошибках</span>
+                                    </span>
+                                    <input type="checkbox" id="sys-fallback-toggle" class="ios-toggle" checked>
+                                </label>
                             </div>
+                            <ol id="provider-order-list" class="provider-order-list"></ol>
                         </div>
 
                         <!-- Сетка карточек провайдеров -->
@@ -703,7 +702,8 @@
                 </div>
             </div>
 
-            <footer style="padding-top: 14px; border-top: 1px solid rgba(255,255,255,0.08); display: flex; justify-content: flex-end; gap: 10px;">
+            <footer style="padding-top: 14px; border-top: 1px solid rgba(255,255,255,0.08); display: flex; justify-content: flex-end; align-items: center; gap: 10px; flex-wrap: wrap;">
+                <span style="margin-right: auto; font-size: 10.5px; color: var(--text-secondary);">Тест идёт с выбранной моделью без сохранения. «Отмена» откатывает все изменения.</span>
                 <button type="button" id="pdm-cancel-btn" class="btn btn-secondary" style="font-size: 12.5px; padding: 8px 16px;">Отмена</button>
                 <button type="button" id="pdm-save-btn" class="btn btn-primary btn-glow" style="font-size: 12.5px; padding: 8px 22px;">Сохранить настройки</button>
             </footer>
@@ -1043,6 +1043,6 @@
     <!-- Контейнер для Toast-уведомлений -->
     <div id="toast-container" class="toast-container"></div>
 
-    <script src="/static/index.js?v=44"></script>
+    <script src="/static/index.js?v=47"></script>
 </body>
 </html>

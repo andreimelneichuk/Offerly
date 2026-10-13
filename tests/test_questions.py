@@ -205,7 +205,7 @@ class TestQuestionsAndAnswersSupport(unittest.TestCase):
             all_confident=True
         )
 
-        database.set_system_setting("primary_provider", "gemini")
+        database.set_primary_provider("gemini")
         with patch.object(LLMAnalyzer, "_gemini_request", return_value=expected_ans.model_dump_json()):
             result = analyzer.answer_questions(
                 resume_text=resume_text,

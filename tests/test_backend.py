@@ -190,7 +190,7 @@ class TestHHApplierComprehensive(unittest.TestCase):
         """Тестирование прямого вызова Mistral и fallback при исчерпании Gemini."""
         from src.clients.llm import LLMAnalyzer, KeyCallError
 
-        database.set_system_setting("primary_provider", "gemini")
+        database.set_primary_provider("gemini")
         analyzer = LLMAnalyzer(
             gemini_api_keys=["invalid_gemini_key"],
             mistral_api_keys=["valid_mistral_key"]
@@ -239,7 +239,7 @@ class TestHHApplierComprehensive(unittest.TestCase):
         from src.clients.llm import LLMAnalyzer
         import requests
 
-        database.set_system_setting("primary_provider", "mistral")
+        database.set_primary_provider("mistral")
         analyzer = LLMAnalyzer(
             gemini_api_keys=[],
             mistral_api_keys=["mistral_key_single"]
@@ -271,7 +271,7 @@ class TestHHApplierComprehensive(unittest.TestCase):
         from src.clients.llm import LLMAnalyzer
         import requests
 
-        database.set_system_setting("primary_provider", "mistral")
+        database.set_primary_provider("mistral")
         analyzer = LLMAnalyzer(
             gemini_api_keys=[],
             mistral_api_keys=["mistral_key_1", "mistral_key_2"]
@@ -356,7 +356,7 @@ class TestHHApplierComprehensive(unittest.TestCase):
         from src.clients.llm import LLMAnalyzer
         import requests
 
-        database.set_system_setting("primary_provider", "mistral")
+        database.set_primary_provider("mistral")
         database.set_system_setting("fallback_enabled", "true")
 
         analyzer = LLMAnalyzer(
@@ -777,7 +777,7 @@ class TestHHApplierComprehensive(unittest.TestCase):
         self.assertNotIn("openai_presets", data)
         primary = [p["id"] for p in self.client.get("/api/providers").json()["providers"] if p["is_primary"]]
         self.assertEqual(primary, ["openrouter"])
-        database.set_system_setting("primary_provider", "gemini")
+        database.set_primary_provider("gemini")
 
     def test_25_openai_keys_settings_and_provider_status(self):
         """Ключи OpenAI-совместимого провайдера сохраняются в его настройках и видны в /api/providers."""
@@ -827,7 +827,7 @@ class TestHHApplierComprehensive(unittest.TestCase):
             ]
         }
 
-        database.set_system_setting("primary_provider", "groq")
+        database.set_primary_provider("groq")
         database.set_system_setting("fallback_enabled", "true")
 
         with patch("requests.post", return_value=mock_openai_response):
@@ -871,7 +871,7 @@ class TestHHApplierComprehensive(unittest.TestCase):
         LLMAnalyzer._key_statuses.clear()
         LLMAnalyzer._key_cursor.clear()
         analyzer = LLMAnalyzer(openai_api_keys=["gsk_test_key"])
-        database.set_system_setting("primary_provider", "groq")
+        database.set_primary_provider("groq")
 
         mock_qa_response = MagicMock()
         mock_qa_response.status_code = 200
@@ -939,7 +939,7 @@ class TestHHApplierComprehensive(unittest.TestCase):
         self.assertIn("mistral", provider_ids)
         self.assertIn("groq", provider_ids)
         self.assertIn("openrouter", provider_ids)
-        self.assertIn("github", provider_ids)
+        self.assertNotIn("github", provider_ids)  # GitHub Models закрыт
         self.assertIn("cerebras", provider_ids)
 
         groq_p = next(p for p in providers if p["id"] == "groq")
@@ -1221,7 +1221,7 @@ class TestHHApplierComprehensive(unittest.TestCase):
 
         # 5. Проверка автоматического снятия hard blocker по локации
         analyzer_gemini = LLMAnalyzer(gemini_api_keys=["test_gemini_key"])
-        database.set_system_setting("primary_provider", "gemini")
+        database.set_primary_provider("gemini")
         mock_analysis_result = VacancyAnalysis(
             reasoning="Отличный стек, но офис в Москве",
             scores=EvaluationScores(stack_score=30, experience_score=25, grade_score=20, domain_score=15, format_score=0),

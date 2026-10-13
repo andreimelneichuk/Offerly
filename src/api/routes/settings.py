@@ -3,12 +3,12 @@ from fastapi import APIRouter, HTTPException
 from src.core.config import Config
 from src.db import database
 from src.clients.browser import HHBrowserClient
-from src.clients.llm import LLMAnalyzer, UNIFIED_PROVIDERS, DEAD_OPENROUTER_MODELS
+from src.clients.llm import LLMAnalyzer, UNIFIED_PROVIDERS
 from src.pipeline.runner import FRESHNESS_MODES, FRESHNESS_TIERS
 from src.api.state import (
     SearchSettings, SystemSettingsPayload, UserProfileAnswerPayload,
     ModelSyncPayload, ModelSelectPayload, ProviderConfigPayload, CustomProviderCreatePayload,
-    ProviderProbePayload, ensure_browser_available
+    ProviderProbePayload, ProviderOrderPayload, ensure_browser_available
 )
 
 router = APIRouter(tags=["Settings"])
@@ -111,6 +111,7 @@ def get_system_settings():
         "default_system_prompt": database.DEFAULT_SYSTEM_PROMPT,
         "cover_letter_postfix": all_settings.get("cover_letter_postfix", ""),
         "primary_provider": database.get_primary_provider(),
+        "provider_order": database.get_provider_order(),
         "fallback_enabled": fallback_str.lower() in ("true", "1", "yes") if fallback_str else True,
     }
 
@@ -118,11 +119,13 @@ def get_system_settings():
 @router.get("/api/providers")
 def get_all_providers():
     """Возвращает единый список всех провайдеров из базы данных с актуальными статусами."""
-    providers_list = database.get_all_providers_config()
-    primary_id = database.get_primary_provider()
+    order = database.get_provider_order()
+    rank = {pid: i for i, pid in enumerate(order)}
+    providers_list = sorted(database.get_all_providers_config(), key=lambda c: rank.get(c["id"], len(rank)))
     # Обогащаем метаданными из пресетов и операционным статусом
     for item in providers_list:
-        item["is_primary"] = item["id"] == primary_id
+        item["priority"] = rank.get(item["id"], len(rank)) + 1
+        item["is_primary"] = item["priority"] == 1
         preset = UNIFIED_PROVIDERS.get(item["id"], {})
         if preset:
             if not item.get("description"):
@@ -138,9 +141,14 @@ def get_all_providers():
         item["operational_status"] = status_info["status"]
         item["status_label"] = status_info["label"]
         item["status_color"] = status_info["color"]
-        if item["id"] == "openrouter" and (not item.get("active_model") or item.get("active_model") in DEAD_OPENROUTER_MODELS):
-            item["active_model"] = "openrouter/free"
+        item["active_model"] = LLMAnalyzer._resolve_model(item)
     return {"providers": [_mask_provider(item) for item in providers_list]}
+
+
+@router.post("/api/providers/order")
+def save_provider_order(payload: ProviderOrderPayload):
+    """Сохраняет порядок использования провайдеров: первый — основной, остальные — резерв по очереди."""
+    return {"status": "ok", "order": database.set_provider_order(payload.order)}
 
 @router.get("/api/providers/{provider_id}")
 def get_provider_detail(provider_id: str):
@@ -159,13 +167,11 @@ def get_provider_detail(provider_id: str):
         cfg["icon"] = preset.get("icon", "⚡")
         cfg["key_prefix_hint"] = preset.get("key_prefix_hint", "")
 
-    if cfg["id"] == "openrouter" and (not cfg.get("active_model") or cfg.get("active_model") in DEAD_OPENROUTER_MODELS):
-        cfg["active_model"] = "openrouter/free"
+    cfg["active_model"] = LLMAnalyzer._resolve_model(cfg)
 
     # Загружаем сохраненные модели из БД
-    models = database.get_provider_models(cfg["id"])
-    if cfg["id"] == "openrouter":
-        models = [m for m in models if (m.get("model_id") or m.get("id")) not in DEAD_OPENROUTER_MODELS]
+    models = [m for m in database.get_provider_models(cfg["id"])
+              if not database.is_dead_model(cfg["id"], m.get("model_id") or m.get("id"))]
     if not models and preset and preset.get("models"):
         models = preset["models"]
     cfg["models"] = models
@@ -210,8 +216,6 @@ def remove_custom_provider(provider_id: str):
         raise HTTPException(status_code=400, detail=str(e))
     if not ok:
         raise HTTPException(status_code=404, detail="Provider not found")
-    if database.get_primary_provider() == provider_id:
-        database.set_system_setting("primary_provider", "gemini")
     return {"status": "ok"}
 
 @router.post("/api/providers/probe-all")
@@ -249,7 +253,7 @@ def update_provider_settings(provider_id: str, payload: ProviderConfigPayload):
             LLMAnalyzer.remove_key_status(rk)
 
     if make_primary:
-        database.set_system_setting("primary_provider", updated["id"])
+        database.set_primary_provider(updated["id"])
     return {"status": "ok", "provider": _mask_provider(updated)}
 
 @router.post("/api/providers/{provider_id}/probe")
@@ -259,9 +263,19 @@ def probe_provider_keys(provider_id: str, payload: Optional[ProviderProbePayload
     if not cfg:
         raise HTTPException(status_code=404, detail="Provider not found")
 
+    saved_keys = cfg.get("api_keys", [])
+    saved_model = LLMAnalyzer._resolve_model(cfg)
+    model = (payload.model or "").strip() if payload else ""
+    model = model or saved_model
+    probe_cfg = dict(cfg)
+    if payload and payload.base_url and cfg.get("is_custom"):
+        probe_cfg["base_url"] = payload.base_url.strip()
+    # Статус ключа записываем, только если проверялась сохранённая конфигурация
+    record = model == saved_model and probe_cfg.get("base_url") == cfg.get("base_url")
+
     target_key = payload.api_key.strip() if (payload and payload.api_key) else None
     if target_key and database.MASK_CHAR in target_key:
-        resolved = database.resolve_masked_keys([target_key], cfg.get("api_keys", []))
+        resolved = database.resolve_masked_keys([target_key], saved_keys)
         if not resolved:
             raise HTTPException(status_code=404, detail="Ключ не найден среди сохранённых")
         target_key = resolved[0]
@@ -269,7 +283,8 @@ def probe_provider_keys(provider_id: str, payload: Optional[ProviderProbePayload
     analyzer = LLMAnalyzer()
 
     def _test_single_key(k: str) -> tuple[str, str, str, int]:
-        return analyzer.probe_key(cfg, database._clean_key(k))
+        k = database._clean_key(k)
+        return analyzer.probe_key(probe_cfg, k, model=model, record=record and k in saved_keys)
 
     if target_key:
         st, reas, det, lat = _test_single_key(target_key)
@@ -296,7 +311,9 @@ def probe_provider_keys(provider_id: str, payload: Optional[ProviderProbePayload
             }]
         }
 
-    keys = cfg.get("api_keys", [])
+    keys = saved_keys
+    if payload and payload.api_keys is not None:
+        keys = database.resolve_masked_keys(payload.api_keys, saved_keys)
     if not keys:
         prov_status = LLMAnalyzer.get_provider_status(provider_id, [], cfg.get("is_enabled", True))
         return {
@@ -332,6 +349,7 @@ def probe_provider_keys(provider_id: str, payload: Optional[ProviderProbePayload
         "success": available > 0,
         "latency_ms": avg_lat,
         "provider": provider_id,
+        "model": model,
         "available": available,
         "total": len(keys),
         "status_info": prov_status,
@@ -375,7 +393,7 @@ def save_system_settings(payload: SystemSettingsPayload):
         provider_id = payload.primary_provider.strip().lower()
         if not database.get_provider_config(provider_id):
             raise HTTPException(status_code=400, detail=f"Неизвестный провайдер: {payload.primary_provider}")
-        database.set_system_setting("primary_provider", provider_id)
+        database.set_primary_provider(provider_id)
     if payload.fallback_enabled is not None:
         database.set_system_setting("fallback_enabled", str(payload.fallback_enabled).lower())
     return {"status": "ok"}

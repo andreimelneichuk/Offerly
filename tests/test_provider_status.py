@@ -92,7 +92,7 @@ class AnalyzerTests(unittest.TestCase):
     def setUp(self):
         database.DB_PATH = TEST_DB_PATH
         reset_statuses()
-        database.set_system_setting("primary_provider", "gemini")
+        database.set_primary_provider("gemini")
         database.set_system_setting("fallback_enabled", "true")
         self.analyzer = LLMAnalyzer(gemini_api_keys=["g1"], mistral_api_keys=["m1", "m2"])
         self.client = MagicMock()
@@ -140,7 +140,7 @@ class AnalyzerTests(unittest.TestCase):
         self.assertTrue(post.call_args.args[0].startswith("https://api.mistral.ai/v1/"))
 
     def test_mistral_with_all_keys_limited_falls_through_to_next_provider(self):
-        database.set_system_setting("primary_provider", "mistral")
+        database.set_primary_provider("mistral")
         for k in ("m1", "m2"):
             LLMAnalyzer.record_key_status(k, "error", reason="rate_limit_or_quota", detail="429", provider_id="mistral")
         self.client.models.generate_content.return_value = MagicMock(text=VALID_ANALYSIS_JSON)
@@ -185,12 +185,12 @@ class AnalyzerTests(unittest.TestCase):
 
     def test_api_marks_primary_and_provider_toggle_persists_it(self):
         client = TestClient(app, base_url="http://127.0.0.1", headers={TOKEN_HEADER: API_TOKEN})
-        database.set_system_setting("primary_provider", "gemini")
+        database.set_primary_provider("gemini")
         primary = [p["id"] for p in client.get("/api/providers").json()["providers"] if p["is_primary"]]
         self.assertEqual(primary, ["gemini"])
 
         self.assertEqual(client.post("/api/providers/mistral", json={"is_primary": True}).status_code, 200)
-        self.assertEqual(database.get_system_setting("primary_provider"), "mistral")
+        self.assertEqual(database.get_primary_provider(), "mistral")
         self.assertEqual(self.analyzer._get_execution_providers()[0]["id"], "mistral")
         self.assertTrue(client.get("/api/providers/mistral").json()["is_primary"])
 
@@ -201,6 +201,117 @@ class AnalyzerTests(unittest.TestCase):
         # Частичное сохранение (только промпт) не сбрасывает основного провайдера
         client.post("/api/system-settings", json={"cover_letter_postfix": "P.S."})
         self.assertEqual(database.get_primary_provider(), "groq")
+
+    def test_catalog_keeps_presets_for_providers_not_synced(self):
+        """Синхронизация одного провайдера не убирает из каталога модели остальных."""
+        conn = database._connect()
+        conn.execute("DELETE FROM provider_models")
+        conn.commit()
+        conn.close()
+        database.save_provider_models("openrouter", [{"id": "vendor/model:free", "name": "Synced", "is_free": True}])
+
+        providers = {m["provider"] for m in LLMAnalyzer.get_model_catalog()}
+        self.assertTrue({"gemini", "mistral", "groq", "openrouter"} <= providers)
+        self.assertNotIn("custom", providers)  # шаблон для своих провайдеров, а не провайдер
+        gemini_ids = [m["model_id"] for m in LLMAnalyzer.get_model_catalog("gemini")]
+        self.assertIn(database.get_provider_config("gemini")["active_model"], gemini_ids)
+
+    def test_removed_github_provider_is_dropped_on_startup(self):
+        """GitHub Models закрыт: строка провайдера и его модели удаляются, основной провайдер переключается на Gemini."""
+        conn = database._connect()
+        conn.execute("""INSERT OR REPLACE INTO providers_config (id, name, protocol, base_url, api_keys, active_model,
+                        temperature, is_enabled, is_custom, description, get_key_url, metadata)
+                        VALUES ('github', 'GitHub Models', 'openai', 'https://models.inference.ai.azure.com', '["ghp_x"]',
+                        'gpt-4o-mini', 0.2, 1, 0, '', '', '{}')""")
+        conn.commit()
+        conn.close()
+        database.save_provider_models("github", [{"id": "gpt-4o-mini", "name": "gpt-4o-mini"}])
+        database.set_system_setting("primary_provider", "github")
+
+        database.init_db()
+
+        self.assertIsNone(database.get_provider_config("github"))
+        self.assertEqual(database.get_provider_models("github"), [])
+        self.assertEqual(database.get_primary_provider(), "gemini")
+        self.assertNotIn("github", {m["provider"] for m in LLMAnalyzer.get_model_catalog()})
+
+    def test_provider_order_defines_primary_and_fallback_sequence(self):
+        client = TestClient(app, base_url="http://127.0.0.1", headers={TOKEN_HEADER: API_TOKEN})
+        res = client.post("/api/providers/order", json={"order": ["mistral", "unknown", "gemini"]})
+        self.assertEqual(res.status_code, 200)
+        order = res.json()["order"]
+        self.assertEqual(order[:2], ["mistral", "gemini"])
+        self.assertNotIn("unknown", order)
+        self.assertEqual(set(order), {p["id"] for p in database.get_all_providers_config()})
+
+        self.assertEqual(database.get_primary_provider(), "mistral")
+        self.assertEqual([c["id"] for c in self.analyzer._get_execution_providers()], ["mistral", "gemini"])
+        self.assertEqual([c["id"] for c in self.analyzer._get_execution_providers(fallback_enabled=False)], ["mistral"])
+        providers = client.get("/api/providers").json()["providers"]
+        self.assertEqual([p["id"] for p in providers], order)
+        self.assertEqual([p["priority"] for p in providers], list(range(1, len(order) + 1)))
+        self.assertEqual([p["id"] for p in providers if p["is_primary"]], ["mistral"])
+
+        # «Сделать основным» переносит провайдера в начало, не теряя порядок остальных
+        database.set_primary_provider("gemini")
+        self.assertEqual(database.get_provider_order()[:2], ["gemini", "mistral"])
+
+    def test_builtin_base_url_is_fixed_and_dead_model_replaced(self):
+        conn = database._connect()
+        conn.execute("UPDATE providers_config SET base_url = 'https://evil.example/v1', active_model = 'llama-3.3-70b-versatile' WHERE id = 'groq'")
+        conn.commit()
+        conn.close()
+        database.save_provider_models("groq", [{"id": "llama-3.3-70b-versatile", "name": "old"}])
+        database.init_db()
+
+        groq = database.get_provider_config("groq")
+        self.assertEqual(groq["base_url"], "https://api.groq.com/openai/v1")
+        self.assertEqual(groq["active_model"], "qwen/qwen3.8-27b")
+        self.assertNotIn("llama-3.3-70b-versatile", [m["model_id"] for m in database.get_provider_models("groq")])
+
+        client = TestClient(app, base_url="http://127.0.0.1", headers={TOKEN_HEADER: API_TOKEN})
+        client.post("/api/providers/groq", json={"base_url": "https://evil.example/v1", "name": "Hacked"})
+        groq = database.get_provider_config("groq")
+        self.assertEqual(groq["base_url"], "https://api.groq.com/openai/v1")
+        self.assertEqual(groq["name"], "Groq LPU")
+
+    def test_sync_prunes_models_the_provider_no_longer_serves(self):
+        database.save_provider_models("groq", [{"id": "old-model"}, {"id": "qwen/qwen3.8-27b"}])
+        database.prune_provider_models("groq", ["qwen/qwen3.8-27b", "openai/gpt-oss-120b"])
+        self.assertEqual(sorted(m["model_id"] for m in database.get_provider_models("groq")),
+                         ["openai/gpt-oss-120b", "qwen/qwen3.8-27b"])
+
+    def test_missing_model_is_reported_clearly_and_not_retried_on_other_keys(self):
+        self.assertEqual(LLMAnalyzer._classify_error('{"error":{"code":"model_not_found"}}', 404), "model")
+        self.assertEqual(LLMAnalyzer._classify_error("404 NOT_FOUND. models/gemini-x is not found"), "model")
+        mistral_cfg = next(p for p in self.analyzer._get_execution_providers() if p["id"] == "mistral")
+        missing = http_response(404, text='{"error":{"message":"The model `x` does not exist","code":"model_not_found"}}')
+        with patch("src.clients.llm.requests.post", return_value=missing) as post:
+            with self.assertRaises(QuotaExceededError) as ctx:
+                self.analyzer._complete(mistral_cfg, "x", "prompt", ANALYSIS_TASK)
+        self.assertEqual(post.call_count, 1)
+        self.assertIn("Модель «x» недоступна", str(ctx.exception))
+
+    def test_probe_checks_unsaved_model_without_changing_settings_or_status(self):
+        database.save_provider_config("groq", {"api_keys": ["gsk_probe_key"]})
+        client = TestClient(app, base_url="http://127.0.0.1", headers={TOKEN_HEADER: API_TOKEN})
+        missing = http_response(404, text='{"error":{"code":"model_not_found"}}')
+        with patch("src.clients.llm.requests.post", return_value=missing) as post:
+            res = client.post("/api/providers/groq/probe", json={"model": "openai/gpt-oss-120b"}).json()
+        self.assertEqual(post.call_args.kwargs["json"]["model"], "openai/gpt-oss-120b")
+        self.assertFalse(res["success"])
+        self.assertEqual(res["keys"][0]["reason"], "model_not_found")
+        self.assertIn("gpt-oss-120b", res["keys"][0]["detail"])
+        # Настройки и статус ключа не изменились: проверялась несохранённая модель
+        self.assertEqual(database.get_provider_config("groq")["active_model"], "qwen/qwen3.8-27b")
+        self.assertNotIn("gsk_probe_key", LLMAnalyzer.get_key_statuses())
+
+        # Новые ключи из окна (ещё не сохранённые) тоже проверяются
+        with patch("src.clients.llm.requests.post", return_value=http_response(200, content="Hi")) as post:
+            res = client.post("/api/providers/groq/probe", json={"api_keys": ["gsk_new_unsaved"]}).json()
+        self.assertTrue(res["success"])
+        self.assertIn("gsk_new_unsaved", post.call_args.kwargs["headers"]["Authorization"])
+        database.save_provider_config("groq", {"api_keys": []})
 
 
 if __name__ == "__main__":

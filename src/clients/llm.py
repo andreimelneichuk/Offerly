@@ -142,18 +142,6 @@ class CoverLetterResult(BaseModel):
     def _coerce_cover_letter(cls, v: Any) -> str:
         return _coerce_to_str(v)
 
-DEAD_OPENROUTER_MODELS = {
-    "meta-llama/llama-3.3-70b-instruct:free",
-    "google/gemini-2.0-flash-exp:free",
-    "google/gemini-2.0-pro-exp-02-05:free",
-    "qwen/qwen-2.5-72b-instruct:free",
-    "deepseek/deepseek-r1:free",
-    "mistralai/mistral-7b-instruct:free",
-    "z-ai/glm-5.2:free",
-    "meta-llama/llama-3.2-1b-instruct:free",
-    "meta-llama/llama-3.2-3b-instruct:free",
-}
-
 UNIFIED_PROVIDERS = {
     "gemini": {
         "id": "gemini",
@@ -199,21 +187,20 @@ UNIFIED_PROVIDERS = {
     },
     "groq": {
         "id": "groq",
-        "name": "⚡ Groq (Llama 3.3 70B)",
+        "name": "⚡ Groq",
         "icon": "⚡",
         "protocol": "openai",
         "base_url": "https://api.groq.com/openai/v1",
-        "default_model": "llama-3.3-70b-versatile",
+        "default_model": "qwen/qwen3.8-27b",
         "is_free": True,
         "models": [
-            {"id": "llama-3.3-70b-versatile", "name": "llama-3.3-70b-versatile (Рекомендуемая, 70B)", "is_free": True, "is_default": True, "context_window": 128000},
-            {"id": "deepseek-r1-distill-llama-70b", "name": "deepseek-r1-distill-llama-70b (Рассуждающая R1)", "is_free": True, "context_window": 128000},
-            {"id": "llama-3.1-8b-instant", "name": "llama-3.1-8b-instant (Сверхбыстрая 8B)", "is_free": True, "context_window": 128000},
-            {"id": "gemma2-9b-it", "name": "gemma2-9b-it (Google Gemma 2)", "is_free": True, "context_window": 8192}
+            {"id": "qwen/qwen3.8-27b", "name": "qwen3.8-27b (Рекомендуемая)", "is_free": True, "is_default": True, "context_window": 131072},
+            {"id": "openai/gpt-oss-120b", "name": "gpt-oss-120b (120B, рассуждающая)", "is_free": True, "context_window": 131072},
+            {"id": "openai/gpt-oss-20b", "name": "gpt-oss-20b (быстрая)", "is_free": True, "context_window": 131072}
         ],
         "get_key_url": "https://console.groq.com/keys",
         "key_prefix_hint": "gsk_...",
-        "description": "Сверхбыстрый LPU-инференс моделей семейства Llama 3 с мгновенным откликом.",
+        "description": "Сверхбыстрый LPU-инференс открытых моделей (Qwen, GPT-OSS) с мгновенным откликом.",
         "badge": "Groq LPU"
     },
     "openrouter": {
@@ -238,36 +225,17 @@ UNIFIED_PROVIDERS = {
         "description": "Единый API-шлюз ко множеству нейросетей с автоматической маршрутизацией моделей.",
         "badge": "OpenRouter"
     },
-    "github": {
-        "id": "github",
-        "name": "🐙 GitHub Models (Azure AI)",
-        "icon": "🐙",
-        "protocol": "openai",
-        "base_url": "https://models.inference.ai.azure.com",
-        "default_model": "gpt-4o-mini",
-        "is_free": True,
-        "models": [
-            {"id": "gpt-4o-mini", "name": "gpt-4o-mini (Рекомендуемая)", "is_free": True, "is_default": True, "context_window": 128000},
-            {"id": "meta-llama-3.3-70b-instruct", "name": "meta-llama-3.3-70b-instruct (70B)", "is_free": True, "context_window": 128000},
-            {"id": "gpt-4o", "name": "gpt-4o (Флагман OpenAI)", "is_free": True, "context_window": 128000},
-            {"id": "Mistral-large-2411", "name": "Mistral-large-2411", "is_free": True, "context_window": 128000}
-        ],
-        "get_key_url": "https://github.com/settings/tokens",
-        "key_prefix_hint": "ghp_...",
-        "description": "Инференс моделей Azure AI по персональному токену GitHub (PAT classic).",
-        "badge": "GitHub Models"
-    },
     "cerebras": {
         "id": "cerebras",
         "name": "🧠 Cerebras Cloud",
         "icon": "🧠",
         "protocol": "openai",
         "base_url": "https://api.cerebras.ai/v1",
-        "default_model": "llama-3.3-70b",
+        "default_model": "qwen-3.8-27b",
         "is_free": True,
         "models": [
-            {"id": "llama-3.3-70b", "name": "llama-3.3-70b (Рекомендуемая, 70B)", "is_free": True, "is_default": True, "context_window": 128000},
-            {"id": "llama3.1-8b", "name": "llama3.1-8b (Быстрая 8B)", "is_free": True, "context_window": 128000}
+            {"id": "qwen-3.8-27b", "name": "qwen-3.8-27b (Рекомендуемая)", "is_free": True, "is_default": True, "context_window": 65536},
+            {"id": "gpt-oss-120b", "name": "gpt-oss-120b (120B, рассуждающая)", "is_free": True, "context_window": 131072}
         ],
         "get_key_url": "https://cloud.cerebras.ai/",
         "key_prefix_hint": "csk-...",
@@ -612,7 +580,7 @@ class LLMAnalyzer:
     def sync_provider_models(self, provider: str = "all") -> List[Dict[str, Any]]:
         """
         Запрашивает актуальный список моделей из API провайдера и сохраняет в SQLite БД.
-        Поддерживает 'all', 'gemini', 'mistral', 'groq', 'openrouter', 'github', 'cerebras', 'custom'.
+        Поддерживает 'all', 'gemini', 'mistral', 'groq', 'openrouter', 'cerebras', 'custom'.
         """
         target_providers = list(UNIFIED_PROVIDERS.keys()) if provider in ("all", "*", None) else [provider]
         all_synced = []
@@ -692,7 +660,7 @@ class LLMAnalyzer:
                                 data = resp.json().get("data", [])
                                 for m in data:
                                     m_id = m.get("id", "")
-                                    if not any(bad in m_id.lower() for bad in ["whisper", "guard", "distil-whisper", "audio", "embed"]):
+                                    if not any(bad in m_id.lower() for bad in ["whisper", "guard", "audio", "embed", "orpheus", "tts"]):
                                         is_def = (m_id == info.get("default_model"))
                                         ctx = m.get("context_window", 128000) or 128000
                                         fetched_models.append({
@@ -716,7 +684,7 @@ class LLMAnalyzer:
                             has_free_router = False
                             for m in data:
                                 m_id = m.get("id", "")
-                                if m_id in DEAD_OPENROUTER_MODELS:
+                                if database.is_dead_model("openrouter", m_id):
                                     continue
                                 pricing = m.get("pricing", {}) or {}
                                 prompt_price = str(pricing.get("prompt", "")).strip()
@@ -746,7 +714,7 @@ class LLMAnalyzer:
                     except Exception as e:
                         logger.warning(f"Ошибка запроса моделей OpenRouter: {e}")
 
-                elif p in ("github", "cerebras", "custom") or info.get("protocol") == "openai":
+                elif p in ("cerebras", "custom") or info.get("protocol") == "openai":
                     base = (db_cfg or {}).get("base_url") or info.get("base_url", "")
                     headers = {"Authorization": f"Bearer {key}"} if key else {}
                     try:
@@ -774,7 +742,10 @@ class LLMAnalyzer:
                 logger.error(f"Не удалось синхронизировать модели для {p}: {e}")
 
             # Если API не вернул данные, сохраняем стандартные зашитые модели
-            if not fetched_models:
+            if fetched_models:
+                # Модели, которых провайдер больше не отдаёт, убираем из каталога — иначе их можно выбрать и получить 404
+                database.prune_provider_models(p, [m.get("id") or m.get("model_id") for m in fetched_models])
+            else:
                 fetched_models = info.get("models", [])
 
             database.save_provider_models(p, fetched_models)
@@ -784,13 +755,14 @@ class LLMAnalyzer:
 
     @staticmethod
     def get_model_catalog(provider: Optional[str] = None, free_only: bool = False) -> List[Dict[str, Any]]:
-        """Каталог моделей из БД; пустой каталог заполняется встроенными пресетами провайдеров."""
-        models = database.get_provider_models(provider, is_free_only=free_only)
-        if not models and not database.get_provider_models(None):
-            for p, p_info in UNIFIED_PROVIDERS.items():
-                database.save_provider_models(p, p_info.get("models", []))
-            models = database.get_provider_models(provider, is_free_only=free_only)
-        return models
+        """Каталог моделей настроенных провайдеров. Провайдеры, у которых в каталоге ещё нет моделей
+        (не синхронизировались), получают встроенные пресеты — иначе после синхронизации одного провайдера
+        остальные пропадали из каталога. Шаблон "custom" и удалённые провайдеры в каталог не попадают."""
+        known = {c["id"] for c in database.get_all_providers_config()}
+        present = {m["provider"] for m in database.get_provider_models(None)}
+        for p in known - present:
+            database.save_provider_models(p, UNIFIED_PROVIDERS.get(p, {}).get("models", []))
+        return [m for m in database.get_provider_models(provider, is_free_only=free_only) if m["provider"] in known]
 
     @staticmethod
     def _extract_candidate_meta(resume_text: str = "", resumes: List[Dict[str, Any]] = None, user_saved_answers: List[Dict[str, Any]] = None) -> Dict[str, str]:
@@ -929,14 +901,21 @@ class LLMAnalyzer:
 
     @staticmethod
     def _classify_error(text: str, status_code: Optional[int] = None) -> str:
-        """Вид сбоя по HTTP-коду ответа, а для ошибок SDK без кода — по тексту исключения."""
+        """Вид сбоя по HTTP-коду ответа, а для ошибок SDK без кода — по тексту исключения.
+        "model" — модель недоступна (убрана провайдером или платная): ключ при этом исправен."""
+        low = text.lower()
+        model_missing = "model_not_found" in low or "does not exist" in low or "no endpoints found" in low or (
+            "not found" in low and "model" in low)
         if status_code is not None:
             if status_code == 429:
                 return "rate_limit"
             if status_code in (401, 403):
                 return "auth"
+            if status_code in (402, 404) or (status_code == 400 and model_missing):
+                return "model"
             return "unavailable" if status_code >= 500 else "error"
-        low = text.lower()
+        if model_missing or "NOT_FOUND" in text:
+            return "model"
         if "429" in text or "RESOURCE_EXHAUSTED" in text or "quota" in low or "rate limit" in low:
             return "rate_limit"
         if any(m in text for m in ("401", "403", "UNAUTHENTICATED", "PERMISSION_DENIED", "API_KEY_INVALID", "API key not valid")):
@@ -1046,8 +1025,8 @@ class LLMAnalyzer:
     def _resolve_model(cfg: Dict[str, Any]) -> str:
         model = (cfg.get("active_model") or UNIFIED_PROVIDERS.get(cfg.get("id"), {}).get("default_model")
                  or PROTOCOL_DEFAULT_MODELS.get(cfg.get("protocol"), ""))
-        if "openrouter.ai" in (cfg.get("base_url") or "") and model in DEAD_OPENROUTER_MODELS:
-            model = "openrouter/free"
+        if database.is_dead_model(cfg.get("id"), model):
+            model = UNIFIED_PROVIDERS.get(cfg.get("id"), {}).get("default_model") or model
         return model
 
     def _complete(self, cfg: Dict[str, Any], model: str, prompt: str, task: LLMTask) -> str:
@@ -1093,8 +1072,11 @@ class LLMAnalyzer:
                 elif e.kind == "network":
                     logger.warning(f"Сетевая ошибка {name} на ключе {tag}: {e.detail[:200]}")
                     last_reason = f"сетевая ошибка ({e.detail[:120]})"
+                elif e.kind == "model":
+                    # Модель недоступна для всех ключей — перебирать их бессмысленно
+                    raise QuotaExceededError(self.model_unavailable_message(name, model))
                 else:
-                    # Некорректный запрос (неизвестная модель и т.п.) — другие ключи не помогут
+                    # Некорректный запрос — другие ключи не помогут
                     raise QuotaExceededError(f"{name}: ошибка запроса: {e.detail[:300]}")
                 continue
             LLMAnalyzer._key_cursor[pid] = idx
@@ -1125,55 +1107,51 @@ class LLMAnalyzer:
                 logger.warning(f"Провайдер {cfg.get('name', cfg['id'])} не выполнил задачу «{task.label}» ({e}). Переходим к следующему провайдеру...")
         raise QuotaExceededError(f"Все настроенные LLM провайдеры исчерпали квоты или недоступны: {last_error}")
 
-    def probe_key(self, cfg: Dict[str, Any], key: str) -> Tuple[str, str, str, int]:
-        """Проверяет ключ коротким запросом и записывает его статус: (status, reason, detail, latency_ms)."""
+    @staticmethod
+    def model_unavailable_message(provider_name: str, model: str) -> str:
+        return (f"Модель «{model}» недоступна у {provider_name}: провайдер её убрал или она платная. "
+                f"Выберите другую модель в настройках провайдера.")
+
+    def probe_key(self, cfg: Dict[str, Any], key: str, model: Optional[str] = None,
+                  record: bool = True) -> Tuple[str, str, str, int]:
+        """Проверяет ключ коротким запросом: (status, reason, detail, latency_ms). Настройки не меняет.
+
+        model — модель, выбранная в окне провайдера (может быть ещё не сохранена).
+        record=False — не записывать статус ключа (проверялась несохранённая конфигурация)."""
         pid = cfg["id"]
-        model = self._resolve_model(cfg)
+        model = model or self._resolve_model(cfg)
         status, reason, detail, retry_after = "ok", "", "", None
         t0 = time.time()
         try:
-            try:
-                self._send(cfg, key, model, "Hi", max_tokens=5, retry=False)
-            except KeyCallError as e:
-                # Выбранная модель OpenRouter устарела или стала платной — проверяем ключ на бесплатном роутере
-                if "openrouter.ai" not in (cfg.get("base_url") or "") or model == "openrouter/free" or e.kind in ("rate_limit", "auth"):
-                    raise
-                self._send(cfg, key, "openrouter/free", "Hi", max_tokens=5, retry=False)
-                database.save_provider_config(pid, {"active_model": "openrouter/free"})
+            self._send(cfg, key, model, "Hi", max_tokens=5, retry=False)
         except KeyCallError as e:
             status = "error"
-            reason = {"rate_limit": "rate_limit_or_quota", "auth": "invalid_api_key", "network": "network_error"}.get(e.kind, "api_error")
-            detail = e.detail[:200]
+            reason = {"rate_limit": "rate_limit_or_quota", "auth": "invalid_api_key", "network": "network_error",
+                      "model": "model_not_found"}.get(e.kind, "api_error")
+            detail = (self.model_unavailable_message(cfg.get("name", pid), model) if e.kind == "model" else e.detail)[:300]
             retry_after = e.retry_after
         latency_ms = max(1, int((time.time() - t0) * 1000))
-        self.record_key_status(key, status, reason=reason, detail=detail, provider_id=pid, latency_ms=latency_ms, retry_after=retry_after)
+        if record:
+            self.record_key_status(key, status, reason=reason, detail=detail, provider_id=pid, latency_ms=latency_ms,
+                                   retry_after=retry_after)
         return status, reason, detail, latency_ms
 
-    def _get_execution_providers(self, primary_provider_id: str = None, fallback_enabled: bool = None) -> List[Dict[str, Any]]:
-        """
-        Возвращает упорядоченный список провайдеров с ключами для выполнения запроса:
-        первым идет основной провайдер, затем остальные включённые при fallback_enabled=True.
-        """
-        if primary_provider_id is None:
-            primary_provider_id = database.get_primary_provider()
+    def _get_execution_providers(self, fallback_enabled: bool = None) -> List[Dict[str, Any]]:
+        """Провайдеры с ключами в порядке использования (первый — основной). Без fallback — только первый из них."""
         if fallback_enabled is None:
             fb_str = database.get_system_setting("fallback_enabled", "true")
             fallback_enabled = fb_str.lower() in ("true", "1", "yes") if fb_str else True
 
-        valid_providers = []
-        for c in database.get_all_providers_config():
-            if not c.get("is_enabled", True):
+        configs = {c["id"]: c for c in database.get_all_providers_config()}
+        ordered = []
+        for pid in database.get_provider_order():
+            c = configs.get(pid)
+            if not c or not c.get("is_enabled", True):
                 continue
             c["api_keys"] = self._provider_keys(c)
             if c["api_keys"]:
-                valid_providers.append(c)
-
-        ordered = [c for c in valid_providers if c["id"] == primary_provider_id]
-        if fallback_enabled:
-            ordered += [c for c in valid_providers if c["id"] != primary_provider_id]
-        elif not ordered and valid_providers:
-            ordered = [valid_providers[0]]
-        return ordered
+                ordered.append(c)
+        return ordered if fallback_enabled else ordered[:1]
 
     def analyze_vacancy(self, resume_text: Any = "", vacancy: Dict[str, Any] = None, threshold: int = None, resumes: List[Dict[str, Any]] = None) -> VacancyAnalysis:
         """

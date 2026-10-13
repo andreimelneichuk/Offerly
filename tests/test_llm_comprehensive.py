@@ -177,7 +177,7 @@ class TestLLMComprehensive(unittest.TestCase):
         а реальные блокеры (гражданство/гостайна) остаются активными.
         """
         analyzer = LLMAnalyzer(gemini_api_keys=["mock_key"])
-        database.set_system_setting("primary_provider", "gemini")
+        database.set_primary_provider("gemini")
 
         # 1. Вакансия с офисом в другом городе, ошибочно помеченная моделью как hard blocker
         location_blocked_analysis = VacancyAnalysis(
@@ -225,7 +225,7 @@ class TestLLMComprehensive(unittest.TestCase):
     def test_06_provider_model_tracking_and_saving(self):
         """Проверка трекинга провайдера и модели через весь стек (LLM -> DB -> API)."""
         analyzer = LLMAnalyzer(gemini_api_keys=["mock_key"])
-        database.set_system_setting("primary_provider", "gemini")
+        database.set_primary_provider("gemini")
 
         mock_gemini_resp = VacancyAnalysis(
             reasoning="Отличный стек Python и FastAPI",

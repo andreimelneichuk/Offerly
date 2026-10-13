@@ -116,10 +116,17 @@ class ProviderConfigPayload(BaseModel):
     is_enabled: Optional[bool] = None
     description: Optional[str] = None
     get_key_url: Optional[str] = None
-    is_primary: Optional[bool] = None  # True — сделать основным (системная настройка primary_provider)
+    is_primary: Optional[bool] = None  # True — поставить первым в порядке использования
 
 class ProviderProbePayload(BaseModel):
-    api_key: Optional[str] = None
+    """Проверка того, что сейчас выбрано в окне провайдера, без сохранения."""
+    api_key: Optional[str] = None  # проверить один ключ
+    api_keys: Optional[List[str]] = None  # текущий список ключей окна (маски — сохранённые ключи)
+    model: Optional[str] = None
+    base_url: Optional[str] = None  # только для своих провайдеров
+
+class ProviderOrderPayload(BaseModel):
+    order: List[str]
 
 class CustomProviderCreatePayload(BaseModel):
     name: str

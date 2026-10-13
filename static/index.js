@@ -32,17 +32,7 @@ let currentDetailKeys = [];
 let currentDetailKeysData = []; // [{ key, masked, status, reason, detail, latency_ms }]
 let currentProviderStatusFilter = "all"; // "all" | "active" | "rate_limited" | "unconfigured"
 
-const DEAD_OPENROUTER_MODELS = new Set([
-    "meta-llama/llama-3.3-70b-instruct:free",
-    "google/gemini-2.0-flash-exp:free",
-    "google/gemini-2.0-pro-exp-02-05:free",
-    "qwen/qwen-2.5-72b-instruct:free",
-    "deepseek/deepseek-r1:free",
-    "mistralai/mistral-7b-instruct:free",
-    "z-ai/glm-5.2:free",
-    "meta-llama/llama-3.2-1b-instruct:free",
-    "meta-llama/llama-3.2-3b-instruct:free"
-]);
+let currentDetailIsCustom = false;
 
 // Универсальный парсер API ключей (очищает от кавычек, скобок, поддерживает JSON-массивы и списки через запятую)
 // Сохранённые ключи сервер отдаёт только в маскированном виде; открыть или скопировать их нельзя
@@ -524,6 +514,25 @@ function setupEventListeners() {
     if (pdmSaveBtn) {
         pdmSaveBtn.addEventListener("click", () => saveProviderDetailSettings());
     }
+
+    // Fallback сохраняется сразу, как и порядок провайдеров
+    const sysFallbackToggle = document.getElementById("sys-fallback-toggle");
+    if (sysFallbackToggle) {
+        sysFallbackToggle.addEventListener("change", async () => {
+            renderProviderOrderList();
+            try {
+                const res = await fetch("/api/system-settings", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ fallback_enabled: sysFallbackToggle.checked })
+                });
+                if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                updateDashboardAiStatus();
+            } catch (e) {
+                showToast("Не удалось сохранить настройку Fallback", "error");
+            }
+        });
+    }
     if (pdmDeleteBtn) {
         pdmDeleteBtn.addEventListener("click", () => deleteCustomProvider(currentDetailProviderId));
     }
@@ -555,11 +564,10 @@ function setupEventListeners() {
         if (addedCount === 0) {
             showToast("Указанные ключи уже есть в пуле", "warning");
         } else {
-            showToast(`Добавлено ключей: ${addedCount}`, "success");
+            showToast(`Добавлено ключей: ${addedCount}. Нажмите «Сохранить», чтобы применить`, "success");
         }
         pdmNewKeyInput.value = "";
         renderProviderDetailKeys();
-        await autoSaveProviderKeys();
     }
 
     if (pdmAddKeyBtn) pdmAddKeyBtn.addEventListener("click", handleAddDetailKey);
@@ -590,16 +598,13 @@ function setupEventListeners() {
                     const pRes = await fetch(`/api/providers/${encodeURIComponent(currentDetailProviderId)}`);
                     if (pRes.ok) {
                         const pData = await pRes.json();
-                        let models = pData.models || [];
-                        if (currentDetailProviderId === "openrouter") {
-                            models = models.filter(m => !DEAD_OPENROUTER_MODELS.has(m.model_id || m.id));
-                        }
+                        const models = pData.models || [];
                         const modelSelect = document.getElementById("pdm-model-select");
                         if (modelSelect) {
-                            let currentSelected = modelSelect.value;
-                            if (currentDetailProviderId === "openrouter" && (!currentSelected || DEAD_OPENROUTER_MODELS.has(currentSelected))) {
-                                currentSelected = "openrouter/free";
-                            }
+                            // Сохраняем выбор пользователя, если модель осталась у провайдера
+                            const currentSelected = models.some(m => m.model_id === modelSelect.value)
+                                ? modelSelect.value
+                                : ((pData.provider || {}).active_model || "");
                             modelSelect.innerHTML = "";
                             models.forEach(m => {
                                 const opt = document.createElement("option");
@@ -903,10 +908,6 @@ function aiStartState() {
     return { canStart: false, mock: false, reason: "Нет рабочих API-ключей: проверьте ключи в настройках AI-провайдеров." };
 }
 
-function setLocalPrimaryProvider(providerId) {
-    Object.values(unifiedProvidersMap).forEach(p => { p.is_primary = p.id === providerId; });
-}
-
 async function loadUnifiedProviders() {
     try {
         const response = await fetch("/api/providers");
@@ -1156,7 +1157,7 @@ function createProviderCardElement(p) {
         noticeHtml = `<div class="provider-card-notice success"><span>✓</span> <span>Готов к анализу вакансий (ротация активна)</span></div>`;
     }
 
-    const providerIcon = p.icon || (p.name && p.name.match(/^[\p{Emoji}\u2600-\u27BF]/u) ? p.name.match(/^[\p{Emoji}\u2600-\u27BF]/u)[0] : (p.id === 'openrouter' ? '🌐' : (p.id === 'groq' ? '⚡' : (p.id === 'gemini' ? '✨' : (p.id === 'mistral' ? '🌊' : (p.id === 'github' ? '🐙' : (p.id === 'cerebras' ? '🧠' : '⚡')))))));
+    const providerIcon = p.icon || (p.name && p.name.match(/^[\p{Emoji}\u2600-\u27BF]/u) ? p.name.match(/^[\p{Emoji}\u2600-\u27BF]/u)[0] : (p.id === 'openrouter' ? '🌐' : (p.id === 'groq' ? '⚡' : (p.id === 'gemini' ? '✨' : (p.id === 'mistral' ? '🌊' : (p.id === 'cerebras' ? '🧠' : '⚡'))))));
     const cleanName = (p.name || '').replace(/^[\p{Emoji}\u2600-\u27BF\s]+/u, '').trim() || p.name || p.id;
 
     card.innerHTML = `
@@ -1231,11 +1232,121 @@ function renderProviderSection(title, count, badgeClass, subtitle, dotClass, pro
     return sec;
 }
 
+// Порядок использования провайдеров: №1 — основной, дальше — резерв по очереди
+function providerOrderSkipReason(p) {
+    if (p.is_enabled === false) return "отключён";
+    const keys = p.keys_count !== undefined ? p.keys_count : (p.api_keys ? p.api_keys.length : 0);
+    if (!(keys > 0)) return "нет ключей";
+    return null;
+}
+
+function renderProviderOrderList() {
+    const list = document.getElementById("provider-order-list");
+    if (!list) return;
+    const fallbackToggle = document.getElementById("sys-fallback-toggle");
+    const fallbackOn = !fallbackToggle || fallbackToggle.checked;
+    const providers = Object.values(unifiedProvidersMap)
+        .sort((a, b) => (a.priority || 999) - (b.priority || 999));
+
+    list.innerHTML = "";
+    providers.forEach((p, idx) => {
+        const skip = providerOrderSkipReason(p);
+        const st = p.operational_status;
+        let tag = { text: "готов", cls: "ok" };
+        if (skip) tag = { text: `пропускается: ${skip}`, cls: "" };
+        else if (idx > 0 && !fallbackOn) tag = { text: "не используется: fallback выключен", cls: "" };
+        else if (st === "rate_limited") tag = { text: "лимит 429", cls: "warn" };
+        else if (st === "error" || st === "unavailable") tag = { text: "ошибка", cls: "err" };
+
+        const pIcon = p.icon || "⚡";
+        const cName = (p.name || "").replace(/^[\p{Emoji}☀-➿\s]+/u, "").trim() || p.name || p.id;
+        const li = document.createElement("li");
+        li.className = "provider-order-item" + (idx === 0 ? " primary" : "") + (skip || (idx > 0 && !fallbackOn) ? " skipped" : "");
+        li.draggable = true;
+        li.dataset.id = p.id;
+        li.innerHTML = `
+            <span class="provider-order-handle" title="Перетащите">⋮⋮</span>
+            <span class="provider-order-num" title="${idx === 0 ? "Основной" : "Резерв"}">${idx + 1}</span>
+            <span>${escapeHtml(pIcon)}</span>
+            <span class="provider-order-main">
+                <span class="provider-order-name">${escapeHtml(cName)}${idx === 0 ? " · основной" : ""}</span>
+                <span class="provider-order-model">${escapeHtml(p.active_model || "")}</span>
+            </span>
+            <span class="provider-order-tag ${tag.cls}">${escapeHtml(tag.text)}</span>
+            <span class="provider-order-btns">
+                <button type="button" data-move="-1" title="Выше" ${idx === 0 ? "disabled" : ""}>↑</button>
+                <button type="button" data-move="1" title="Ниже" ${idx === providers.length - 1 ? "disabled" : ""}>↓</button>
+            </span>`;
+        li.querySelectorAll("button[data-move]").forEach(btn => {
+            btn.addEventListener("click", (e) => {
+                e.stopPropagation();
+                const ids = providers.map(x => x.id);
+                const to = idx + parseInt(btn.dataset.move, 10);
+                [ids[idx], ids[to]] = [ids[to], ids[idx]];
+                saveProviderOrder(ids);
+            });
+        });
+        li.addEventListener("dragstart", (e) => {
+            li.classList.add("dragging");
+            e.dataTransfer.effectAllowed = "move";
+            e.dataTransfer.setData("text/plain", p.id);
+        });
+        li.addEventListener("dragend", () => {
+            li.classList.remove("dragging");
+            list.querySelectorAll(".drop-before, .drop-after").forEach(el => el.classList.remove("drop-before", "drop-after"));
+        });
+        li.addEventListener("dragover", (e) => {
+            e.preventDefault();
+            const rect = li.getBoundingClientRect();
+            const after = e.clientY > rect.top + rect.height / 2;
+            li.classList.toggle("drop-after", after);
+            li.classList.toggle("drop-before", !after);
+        });
+        li.addEventListener("dragleave", () => li.classList.remove("drop-before", "drop-after"));
+        li.addEventListener("drop", (e) => {
+            e.preventDefault();
+            const draggedId = e.dataTransfer.getData("text/plain");
+            const after = li.classList.contains("drop-after");
+            li.classList.remove("drop-before", "drop-after");
+            if (!draggedId || draggedId === p.id) return;
+            const ids = providers.map(x => x.id).filter(id => id !== draggedId);
+            const pos = ids.indexOf(p.id) + (after ? 1 : 0);
+            ids.splice(pos, 0, draggedId);
+            saveProviderOrder(ids);
+        });
+        list.appendChild(li);
+    });
+}
+
+async function saveProviderOrder(order) {
+    // Сразу показываем новый порядок, затем подтягиваем его с сервера
+    order.forEach((id, i) => {
+        if (unifiedProvidersMap[id]) {
+            unifiedProvidersMap[id].priority = i + 1;
+            unifiedProvidersMap[id].is_primary = i === 0;
+        }
+    });
+    renderProviderOrderList();
+    try {
+        const res = await fetch("/api/providers/order", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ order })
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        showToast("Порядок провайдеров сохранён", "success");
+    } catch (e) {
+        console.error("Error saving provider order:", e);
+        showToast("Не удалось сохранить порядок провайдеров", "error");
+    }
+    await loadUnifiedProviders();
+    renderProvidersCards();
+}
+
 // Отрисовка карточек провайдеров в основном окне настроек
 function renderProvidersCards() {
     const grid = document.getElementById("providers-cards-grid");
     const countBadge = document.getElementById("providers-count-badge");
-    const primarySelect = document.getElementById("sys-main-primary-select");
 
     const providers = Object.values(unifiedProvidersMap);
     if (countBadge) {
@@ -1266,32 +1377,7 @@ function renderProvidersCards() {
     if (countErrorEl) countErrorEl.textContent = errorCount;
     if (countUnconfiguredEl) countUnconfiguredEl.textContent = unconfiguredCount;
 
-    // Заполняем селектор основного рабочего провайдера
-    if (primarySelect) {
-        const flagged = providers.find(p => p.is_primary);
-        const currentPrimary = flagged ? flagged.id : "";
-        primarySelect.innerHTML = "";
-        providers.forEach(p => {
-            const opt = document.createElement("option");
-            opt.value = p.id;
-            let statusSuffix = "";
-            if (!p.is_enabled) statusSuffix = " (отключен)";
-            else if (p.operational_status === "rate_limited") statusSuffix = " (лимит 429)";
-            else if (p.operational_status === "error" || p.operational_status === "unavailable") statusSuffix = " (ошибка)";
-            else if (p.operational_status === "unconfigured") statusSuffix = " (нет ключа)";
-            const pIcon = p.icon || (p.name && p.name.match(/^[\p{Emoji}\u2600-\u27BF]/u) ? p.name.match(/^[\p{Emoji}\u2600-\u27BF]/u)[0] : (p.id === 'openrouter' ? '🌐' : '⚡'));
-            const cName = (p.name || '').replace(/^[\p{Emoji}\u2600-\u27BF\s]+/u, '').trim() || p.name || p.id;
-            opt.textContent = `${pIcon} ${cName}${statusSuffix}`;
-            if (p.id === currentPrimary) opt.selected = true;
-            primarySelect.appendChild(opt);
-        });
-        // Выбор применяется к карточкам сразу, а сохраняется кнопкой «Сохранить»
-        primarySelect.onchange = (e) => {
-            setLocalPrimaryProvider(e.target.value);
-            renderProvidersCards();
-            updateDashboardAiStatus();
-        };
-    }
+    renderProviderOrderList();
 
     if (!grid) return;
     grid.innerHTML = "";
@@ -1431,14 +1517,25 @@ function updatePdmStatusBanner(p) {
 }
 
 // Фоновое обновление статуса текущего открытого провайдера
-async function refreshCurrentDetailProviderStatus() {
+// Параметры теста из формы: модель (и URL своего провайдера) проверяются до сохранения
+function pdmProbeOptions() {
+    const opts = {};
+    const modelSelect = document.getElementById("pdm-model-select");
+    if (modelSelect && modelSelect.value) opts.model = modelSelect.value;
+    const baseUrlInput = document.getElementById("pdm-base-url-input");
+    if (currentDetailIsCustom && baseUrlInput && baseUrlInput.value.trim()) opts.base_url = baseUrlInput.value.trim();
+    return opts;
+}
+
+// keepKeyStatuses: оставить результаты только что выполненной проверки (несохранённые настройки на сервер не пишутся)
+async function refreshCurrentDetailProviderStatus(keepKeyStatuses = false) {
     if (!currentDetailProviderId) return;
     try {
         const res = await fetch(`/api/providers/${encodeURIComponent(currentDetailProviderId)}`);
         if (res.ok) {
             const data = await res.json();
             const p = data.provider || data || {};
-            currentDetailKeysData = p.keys_detail || [];
+            if (!keepKeyStatuses) currentDetailKeysData = p.keys_detail || [];
             updatePdmStatusBanner(p);
             unifiedProvidersMap[p.id] = p;
             updateDashboardAiStatus();
@@ -1481,7 +1578,7 @@ async function openProviderDetailModal(providerId) {
 
         currentDetailKeysData = p.keys_detail || [];
 
-        const pIcon = p.icon || (p.name && p.name.match(/^[\p{Emoji}\u2600-\u27BF]/u) ? p.name.match(/^[\p{Emoji}\u2600-\u27BF]/u)[0] : (p.id === 'openrouter' ? '🌐' : (p.id === 'groq' ? '⚡' : (p.id === 'gemini' ? '✨' : (p.id === 'mistral' ? '🌊' : (p.id === 'github' ? '🐙' : (p.id === 'cerebras' ? '🧠' : '⚡')))))));
+        const pIcon = p.icon || (p.name && p.name.match(/^[\p{Emoji}\u2600-\u27BF]/u) ? p.name.match(/^[\p{Emoji}\u2600-\u27BF]/u)[0] : (p.id === 'openrouter' ? '🌐' : (p.id === 'groq' ? '⚡' : (p.id === 'gemini' ? '✨' : (p.id === 'mistral' ? '🌊' : (p.id === 'cerebras' ? '🧠' : '⚡'))))));
         const cleanName = (p.name || '').replace(/^[\p{Emoji}\u2600-\u27BF\s]+/u, '').trim() || p.name || providerId;
 
         if (titleEl) titleEl.textContent = cleanName;
@@ -1511,8 +1608,10 @@ async function openProviderDetailModal(providerId) {
         if (tempSlider) tempSlider.value = currentTemp;
         if (tempVal) tempVal.textContent = parseFloat(currentTemp).toFixed(2);
 
+        // Адреса встроенных провайдеров зашиты в код, менять можно только у своих
+        currentDetailIsCustom = !!p.is_custom;
         if (baseUrlContainer) {
-            baseUrlContainer.style.display = (p.protocol === "gemini" || p.protocol === "mistral") ? "none" : "block";
+            baseUrlContainer.style.display = p.is_custom ? "block" : "none";
         }
         if (baseUrlInput) {
             baseUrlInput.value = p.base_url || "";
@@ -1521,13 +1620,8 @@ async function openProviderDetailModal(providerId) {
         // Заполняем модели
         if (modelSelect) {
             modelSelect.innerHTML = "";
-            let filteredModels = (p.id === "openrouter")
-                ? models.filter(m => !DEAD_OPENROUTER_MODELS.has(m.model_id || m.id))
-                : models;
-            let activeModel = p.active_model || p.default_model || (filteredModels[0] ? filteredModels[0].model_id : "");
-            if (p.id === "openrouter" && (!activeModel || DEAD_OPENROUTER_MODELS.has(activeModel))) {
-                activeModel = "openrouter/free";
-            }
+            const filteredModels = models;
+            const activeModel = p.active_model || p.default_model || (filteredModels[0] ? filteredModels[0].model_id : "");
             
             if (filteredModels.length === 0 && activeModel) {
                 const opt = document.createElement("option");
@@ -1574,6 +1668,7 @@ async function probeAllDetailKeys() {
     let successCount = 0;
     let rateLimitedCount = 0;
     let errorCount = 0;
+    let modelError = null;
 
     for (let i = 0; i < currentDetailKeys.length; i++) {
         const cleanKey = String(currentDetailKeys[i] || "").trim().replace(/^["'\[]+|["'\]]+$/g, '');
@@ -1581,10 +1676,15 @@ async function probeAllDetailKeys() {
             const res = await fetch(`/api/providers/${encodeURIComponent(currentDetailProviderId)}/probe`, {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ api_key: cleanKey })
+                body: JSON.stringify({ api_key: cleanKey, ...pdmProbeOptions() })
             });
             const result = await res.json();
-            
+            if (result.reason === "model_not_found") {
+                // Модель недоступна — проверять остальные ключи бессмысленно
+                modelError = result.detail || result.error;
+                break;
+            }
+
             const status = result.success ? "valid" : normalizeKeyStatus("error", result.reason);
             if (status === "valid") {
                 successCount++;
@@ -1615,13 +1715,17 @@ async function probeAllDetailKeys() {
     }
 
     renderProviderDetailKeys();
-    await refreshCurrentDetailProviderStatus();
+    await refreshCurrentDetailProviderStatus(true);
 
     if (btn) {
         btn.disabled = false;
         btn.innerHTML = origText;
     }
 
+    if (modelError) {
+        showToast(modelError, "error");
+        return;
+    }
     showToast(`Проверено ключей: ${successCount} активны, ${rateLimitedCount} лимит 429, ${errorCount} ошибок`, successCount > 0 ? "success" : "warning");
 }
 
@@ -1740,8 +1844,7 @@ function renderProviderDetailKeys() {
                 }
                 currentDetailKeys[idx] = cleanedUpdated;
                 renderProviderDetailKeys();
-                await autoSaveProviderKeys();
-                showToast("Ключ обновлен", "success");
+                showToast("Ключ изменён. Нажмите «Сохранить», чтобы применить", "success");
             }
         });
 
@@ -1753,13 +1856,17 @@ function renderProviderDetailKeys() {
                 const res = await fetch(`/api/providers/${encodeURIComponent(currentDetailProviderId)}/probe`, {
                     method: "POST",
                     headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({ api_key: cleanKey })
+                    body: JSON.stringify({ api_key: cleanKey, ...pdmProbeOptions() })
                 });
                 const result = await res.json();
                 
                 const status = result.success ? "valid" : normalizeKeyStatus("error", result.reason);
+                if (result.reason === "model_not_found") {
+                    showToast(result.detail || result.error, "error");
+                    return;
+                }
                 if (status === "valid") {
-                    showToast(`Ключ #${idx + 1} валиден! (${result.latency_ms || 0} ms)`, "success");
+                    showToast(`Ключ #${idx + 1} работает с ${result.model || "моделью"} (${result.latency_ms || 0} ms)`, "success");
                 } else if (status === "rate_limited") {
                     showToast(`Ключ #${idx + 1}: Лимит запросов исчерпан (429)`, "warning");
                 } else {
@@ -1783,7 +1890,7 @@ function renderProviderDetailKeys() {
                 }
 
                 renderProviderDetailKeys();
-                await refreshCurrentDetailProviderStatus();
+                await refreshCurrentDetailProviderStatus(true);
 
             } catch (err) {
                 showToast("Ошибка сетевого запроса проверки", "error");
@@ -1799,32 +1906,11 @@ function renderProviderDetailKeys() {
                 currentDetailKeysData = currentDetailKeysData.filter(kd => kd.key !== maskedKey);
             }
             renderProviderDetailKeys();
-            await autoSaveProviderKeys();
-            showToast("Ключ удален", "info");
+            showToast("Ключ убран. Нажмите «Сохранить», чтобы применить", "info");
         });
 
         container.appendChild(card);
     });
-}
-
-// Автоматическое сохранение API-ключей провайдера в базу при добавлении/удалении/изменении
-async function autoSaveProviderKeys() {
-    if (!currentDetailProviderId) return;
-    try {
-        const payload = {
-            api_keys: currentDetailKeys
-        };
-        const res = await fetch(`/api/providers/${encodeURIComponent(currentDetailProviderId)}`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(payload)
-        });
-        if (res.ok) {
-            await refreshCurrentDetailProviderStatus();
-        }
-    } catch (err) {
-        console.error("Auto-save provider keys error:", err);
-    }
 }
 
 // Сохранение настроек провайдера из модалки
@@ -1848,7 +1934,7 @@ async function saveProviderDetailSettings() {
         const payload = {
             active_model: modelSelect ? modelSelect.value : undefined,
             temperature: tempSlider ? parseFloat(tempSlider.value) : 0.2,
-            base_url: baseUrlInput ? baseUrlInput.value.trim() : undefined,
+            base_url: (currentDetailIsCustom && baseUrlInput) ? baseUrlInput.value.trim() : undefined,
             is_enabled: enabledToggle ? enabledToggle.checked : true,
             is_primary: primaryToggle ? primaryToggle.checked : false,
             api_keys: currentDetailKeys
@@ -2134,6 +2220,15 @@ function renderCatalogCards() {
         return true;
     });
 
+    // Сверху — активные модели, затем модели подключённых провайдеров, затем остальные
+    const catalogRank = m => {
+        const prov = unifiedProvidersMap[m.provider];
+        const connected = !!prov && prov.is_enabled !== false && (prov.keys_count || 0) > 0;
+        if (!connected) return 2;
+        return prov.active_model === m.model_id ? 0 : 1;
+    };
+    filtered.sort((a, b) => catalogRank(a) - catalogRank(b));
+
     if (statsInfo) {
         statsInfo.textContent = `Показано: ${filtered.length} из ${cachedCatalogModels.length} моделей`;
     }
@@ -2150,8 +2245,13 @@ function renderCatalogCards() {
     grid.innerHTML = "";
     filtered.forEach(m => {
         const providerInfo = unifiedProvidersMap[m.provider] || { name: m.provider, badge: "⚡" };
-        const isActive = !!unifiedProvidersMap[m.provider] && unifiedProvidersMap[m.provider].active_model === m.model_id;
-        
+        const prov = unifiedProvidersMap[m.provider];
+        const isSelected = !!prov && prov.active_model === m.model_id;
+        // «Активна» — только если провайдер реально используется: включён и у него есть ключи
+        const isConnected = !!prov && prov.is_enabled !== false && (prov.keys_count || 0) > 0;
+        const isActive = isSelected && isConnected;
+        const selectedLabel = isActive ? '✓ Активна' : (prov && prov.is_enabled === false ? 'Выбрана · провайдер отключён' : 'Выбрана · нет ключей');
+
         const card = document.createElement("div");
         card.className = `model-catalog-card ${isActive ? 'active' : ''}`;
         card.innerHTML = `
@@ -2174,14 +2274,14 @@ function renderCatalogCards() {
                 <div style="font-size: 10px; color: var(--text-secondary);">
                     ${m.last_synced ? `Синхр: ${escapeHtml(m.last_synced.split('T')[0] || '')}` : ''}
                 </div>
-                <button type="button" class="btn ${isActive ? 'btn-secondary' : 'btn-primary'} btn-xs" style="padding: 4px 12px; font-size: 11px;">
-                    ${isActive ? '✓ Активна' : 'Выбрать'}
+                <button type="button" class="btn ${isSelected ? 'btn-secondary' : 'btn-primary'} btn-xs" style="padding: 4px 12px; font-size: 11px;${isSelected && !isActive ? ' opacity: 0.6;' : ''}"${isSelected && !isActive ? ' title="Модель выбрана для провайдера, но он не используется: добавьте ключи в настройках провайдера"' : ''}>
+                    ${isSelected ? selectedLabel : 'Выбрать'}
                 </button>
             </div>
         `;
 
         const actionBtn = card.querySelector("button");
-        if (!isActive && actionBtn) {
+        if (!isSelected && actionBtn) {
             actionBtn.addEventListener("click", async () => {
                 await selectModelFromCatalog(m.provider, m.model_id);
             });
@@ -3676,16 +3776,12 @@ async function saveSystemSettings(closeModal = true) {
         const promptEditor = document.getElementById("sys-prompt-editor");
         const fallbackToggle = document.getElementById("sys-fallback-toggle");
         const postfixInput = document.getElementById("sys-cover-letter-postfix");
-        const mainPrimarySelect = document.getElementById("sys-main-primary-select");
 
         const payload = {
             system_prompt: promptEditor ? promptEditor.value : "",
             cover_letter_postfix: postfixInput ? postfixInput.value : "",
             fallback_enabled: fallbackToggle ? fallbackToggle.checked : true
         };
-        if (mainPrimarySelect && mainPrimarySelect.value) {
-            payload.primary_provider = mainPrimarySelect.value;
-        }
 
         const response = await fetch("/api/system-settings", {
             method: "POST",

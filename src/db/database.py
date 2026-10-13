@@ -73,18 +73,30 @@ DEFAULT_SYSTEM_PROMPT = """Вы — профессиональный IT-рекр
   "cover_letter": "string"
 }}"""
 
-DEAD_OPENROUTER_MODELS = {
-    "meta-llama/llama-3.3-70b-instruct:free",
-    "google/gemini-2.0-flash-exp:free",
-    "google/gemini-2.0-pro-exp-02-05:free",
-    "qwen/qwen-2.5-72b-instruct:free",
-    "deepseek/deepseek-r1:free",
-    "mistralai/mistral-7b-instruct:free",
-    "z-ai/glm-5.2:free",
-    "meta-llama/llama-3.2-1b-instruct:free",
-    "meta-llama/llama-3.2-3b-instruct:free",
+# Модели, которые провайдеры убрали: выбранная мёртвая модель заменяется моделью по умолчанию,
+# а сама она удаляется из каталога. Пополнять при очередном «model_not_found».
+DEAD_MODELS = {
+    "openrouter": {
+        "meta-llama/llama-3.3-70b-instruct:free",
+        "google/gemini-2.0-flash-exp:free",
+        "google/gemini-2.0-pro-exp-02-05:free",
+        "qwen/qwen-2.5-72b-instruct:free",
+        "deepseek/deepseek-r1:free",
+        "mistralai/mistral-7b-instruct:free",
+        "z-ai/glm-5.2:free",
+        "meta-llama/llama-3.2-1b-instruct:free",
+        "meta-llama/llama-3.2-3b-instruct:free",
+    },
+    "groq": {"llama-3.3-70b-versatile", "deepseek-r1-distill-llama-70b", "llama-3.1-8b-instant", "gemma2-9b-it"},
+    "cerebras": {"llama-3.3-70b", "llama3.1-8b"},
 }
 
+
+def is_dead_model(provider_id: str, model_id: Optional[str]) -> bool:
+    return bool(model_id) and model_id in DEAD_MODELS.get(provider_id, ())
+
+
+# Порядок в списке — порядок провайдеров по умолчанию (основной, затем резервные)
 DEFAULT_PROVIDERS = [
     {
         "id": "gemini",
@@ -99,13 +111,25 @@ DEFAULT_PROVIDERS = [
         "legacy_model_name": "gemini_model",
     },
     {
+        "id": "mistral",
+        "name": "Mistral AI",
+        "protocol": "mistral",
+        "base_url": "https://api.mistral.ai/v1",
+        "get_key_url": "https://console.mistral.ai/api-keys/",
+        "description": "Европейский провайдер моделей Mistral для анализа стека и генерации писем.",
+        "active_model": "ministral-8b-latest",
+        "temperature": 0.2,
+        "legacy_key_names": ["mistral_api_keys", "mistral_api_key"],
+        "legacy_model_name": "mistral_model",
+    },
+    {
         "id": "groq",
         "name": "Groq LPU",
         "protocol": "openai",
         "base_url": "https://api.groq.com/openai/v1",
         "get_key_url": "https://console.groq.com/keys",
-        "description": "Сверхбыстрый LPU-инференс моделей семейства Llama 3 с мгновенным откликом.",
-        "active_model": "llama-3.3-70b-versatile",
+        "description": "Сверхбыстрый LPU-инференс открытых моделей (Qwen, GPT-OSS) с мгновенным откликом.",
+        "active_model": "qwen/qwen3.8-27b",
         "temperature": 0.2,
         "legacy_key_names": ["groq_api_keys", "groq_api_key"],
         "legacy_model_name": "groq_model",
@@ -123,37 +147,13 @@ DEFAULT_PROVIDERS = [
         "legacy_model_name": "openrouter_model",
     },
     {
-        "id": "mistral",
-        "name": "Mistral AI",
-        "protocol": "mistral",
-        "base_url": "https://api.mistral.ai/v1",
-        "get_key_url": "https://console.mistral.ai/api-keys/",
-        "description": "Европейский провайдер моделей Mistral для анализа стека и генерации писем.",
-        "active_model": "ministral-8b-latest",
-        "temperature": 0.2,
-        "legacy_key_names": ["mistral_api_keys", "mistral_api_key"],
-        "legacy_model_name": "mistral_model",
-    },
-    {
-        "id": "github",
-        "name": "GitHub Models",
-        "protocol": "openai",
-        "base_url": "https://models.inference.ai.azure.com",
-        "get_key_url": "https://github.com/settings/tokens",
-        "description": "Инференс моделей Azure AI по персональному токену GitHub (PAT classic).",
-        "active_model": "gpt-4o-mini",
-        "temperature": 0.2,
-        "legacy_key_names": ["github_api_keys", "github_token"],
-        "legacy_model_name": "github_model",
-    },
-    {
         "id": "cerebras",
         "name": "Cerebras Cloud",
         "protocol": "openai",
         "base_url": "https://api.cerebras.ai/v1",
         "get_key_url": "https://cloud.cerebras.ai/",
-        "description": "Аппаратный инференс моделей Llama на специализированных чипах Wafer-Scale Engine.",
-        "active_model": "llama-3.3-70b",
+        "description": "Аппаратный инференс открытых моделей (Qwen, GPT-OSS) на чипах Wafer-Scale Engine.",
+        "active_model": "qwen-3.8-27b",
         "temperature": 0.2,
         "legacy_key_names": ["cerebras_api_keys", "cerebras_api_key"],
         "legacy_model_name": "cerebras_model",
@@ -215,8 +215,16 @@ def _env_provider_keys(prov: Dict[str, Any]) -> List[str]:
         return list(Config.OPENAI_API_KEYS)
     return []
 
+# Встроенные провайдеры, которые больше не работают: их строки и модели удаляются из БД при запуске
+REMOVED_PROVIDERS = ("github",)  # GitHub Models закрыт 30.07.2026
+
+
 def _init_default_providers(cursor):
     """Инициализирует дефолтные провайдеры; ключи новой строки берутся из старых записей app_config, иначе из .env."""
+    placeholders = ",".join("?" * len(REMOVED_PROVIDERS))
+    cursor.execute(f"DELETE FROM providers_config WHERE is_custom = 0 AND id IN ({placeholders})", REMOVED_PROVIDERS)
+    cursor.execute(f"DELETE FROM provider_models WHERE provider IN ({placeholders})", REMOVED_PROVIDERS)
+
     global_temp = 0.2
     try:
         cursor.execute("SELECT value FROM system_settings WHERE key = 'temperature'")
@@ -228,7 +236,7 @@ def _init_default_providers(cursor):
 
     for prov in DEFAULT_PROVIDERS:
         p_id = prov["id"]
-        cursor.execute("SELECT id, api_keys, active_model, get_key_url, description FROM providers_config WHERE id = ?", (p_id,))
+        cursor.execute("SELECT id, api_keys, active_model, get_key_url, description, base_url FROM providers_config WHERE id = ?", (p_id,))
         row = cursor.fetchone()
         if not row:
             keys_list = []
@@ -254,7 +262,7 @@ def _init_default_providers(cursor):
                 prov["description"], prov["get_key_url"]
             ))
         else:
-            cur_keys, cur_model, cur_url, cur_desc = row[1], row[2], row[3], row[4]
+            cur_keys, cur_model, cur_url, cur_desc, cur_base = row[1], row[2], row[3], row[4], row[5]
             existing_keys = _parse_keys_field(cur_keys)
             updates = []
             params = []
@@ -271,19 +279,24 @@ def _init_default_providers(cursor):
             if prov["description"] and (not cur_desc or cur_desc != prov["description"]):
                 updates.append("description = ?")
                 params.append(prov["description"])
-            if p_id == "openrouter" and (not cur_model or cur_model in DEAD_OPENROUTER_MODELS):
+            # Адрес API встроенного провайдера задаётся в коде и в интерфейсе не меняется
+            if (cur_base or "") != prov["base_url"]:
+                updates.append("base_url = ?")
+                params.append(prov["base_url"])
+            if not cur_model or is_dead_model(p_id, cur_model):
                 updates.append("active_model = ?")
-                params.append("openrouter/free")
-                cur_model = "openrouter/free"
+                params.append(prov["active_model"])
+            dead = sorted(DEAD_MODELS.get(p_id, ()))
+            if dead:
                 cursor.execute(
-                    f"DELETE FROM provider_models WHERE provider = 'openrouter' AND model_id IN ({','.join(['?']*len(DEAD_OPENROUTER_MODELS))})",
-                    tuple(DEAD_OPENROUTER_MODELS)
+                    f"DELETE FROM provider_models WHERE provider = ? AND model_id IN ({','.join('?' * len(dead))})",
+                    (p_id, *dead)
                 )
             if updates:
                 params.append(p_id)
                 cursor.execute(f"UPDATE providers_config SET {', '.join(updates)} WHERE id = ?", tuple(params))
 
-def _normalize_primary_provider(cursor, value: str) -> str:
+def _normalize_primary_provider(cursor, value: str) -> Optional[str]:
     pid = (value or "").strip().lower()
     if pid == "google":
         pid = "gemini"
@@ -292,7 +305,7 @@ def _normalize_primary_provider(cursor, value: str) -> str:
         r = cursor.fetchone()
         pid = (r[0] if r and r[0] else "") or Config.OPENAI_PROVIDER_PRESET or "groq"
     cursor.execute("SELECT 1 FROM providers_config WHERE id = ?", (pid,))
-    return pid if cursor.fetchone() else "gemini"
+    return pid if cursor.fetchone() else None
 
 def init_db():
     """Инициализирует базу данных SQLite и создает таблицы, если они не существуют."""
@@ -395,7 +408,6 @@ def init_db():
     # Инициализация дефолтных системных настроек, если они еще не созданы
     default_settings = {
         "system_prompt": DEFAULT_SYSTEM_PROMPT,
-        "primary_provider": "gemini",
         "fallback_enabled": "true",
         "temperature": "0.2"
     }
@@ -432,16 +444,16 @@ def init_db():
     # Инициализация провайдеров
     _init_default_providers(cursor)
 
-    # Основной провайдер хранится как id строки providers_config (раньше бывали "google" и "openai" + пресет)
+    # Раньше основной провайдер хранился отдельно (бывали "google" и "openai" + пресет) — переносим его в начало порядка
     cursor.execute("SELECT value FROM system_settings WHERE key = 'primary_provider'")
     row = cursor.fetchone()
-    stored = (row[0] if row else "") or ""
-    normalized = _normalize_primary_provider(cursor, stored)
-    if normalized != stored:
-        cursor.execute("UPDATE system_settings SET value = ? WHERE key = 'primary_provider'", (normalized,))
-            
+    legacy_primary = _normalize_primary_provider(cursor, row[0]) if row else None
+    cursor.execute("DELETE FROM system_settings WHERE key = 'primary_provider'")
+
     conn.commit()
     conn.close()
+    if legacy_primary:
+        set_primary_provider(legacy_primary)
 
 def merge_from_db(source_db_path: str, target_db_path: str = None) -> int:
     """
@@ -791,9 +803,37 @@ def set_system_setting(key: str, value: str):
     conn.commit()
     conn.close()
 
+def get_provider_order() -> List[str]:
+    """ID всех провайдеров в порядке использования: первый — основной, дальше резервные.
+    Провайдеры, которых нет в сохранённом порядке (новые, свои), идут в конце."""
+    conn = _connect()
+    ids = [r[0] for r in conn.execute("SELECT id FROM providers_config ORDER BY is_custom ASC, id ASC").fetchall()]
+    conn.close()
+    try:
+        stored = json.loads(get_system_setting("provider_order", "[]") or "[]")
+    except (TypeError, ValueError):
+        stored = []
+    default_rank = {p["id"]: i for i, p in enumerate(DEFAULT_PROVIDERS)}
+    ordered = [pid for pid in dict.fromkeys(stored) if pid in ids]
+    rest = sorted((pid for pid in ids if pid not in ordered), key=lambda pid: (default_rank.get(pid, len(default_rank)), pid))
+    return ordered + rest
+
+def set_provider_order(order: List[str]) -> List[str]:
+    """Сохраняет порядок провайдеров; неизвестные id отбрасываются, пропущенные добавляются в конец."""
+    set_system_setting("provider_order", json.dumps([str(pid).strip().lower() for pid in order or []]))
+    normalized = get_provider_order()
+    set_system_setting("provider_order", json.dumps(normalized))
+    return normalized
+
 def get_primary_provider() -> str:
-    """ID основного LLM-провайдера (строка providers_config)."""
-    return (get_system_setting("primary_provider", "gemini") or "gemini").strip().lower()
+    """ID основного LLM-провайдера — первого в порядке использования."""
+    order = get_provider_order()
+    return order[0] if order else "gemini"
+
+def set_primary_provider(provider_id: str) -> List[str]:
+    """Делает провайдера основным, перемещая его в начало порядка."""
+    pid = (provider_id or "").strip().lower()
+    return set_provider_order([pid] + [p for p in get_provider_order() if p != pid])
 
 def get_system_setting(key: str, default: Optional[str] = None) -> Optional[str]:
     """Возвращает системную настройку по ключу или дефолтное значение."""
@@ -816,8 +856,6 @@ def get_all_system_settings() -> dict:
     settings = {r[0]: r[1] for r in rows}
     if "system_prompt" not in settings or not settings["system_prompt"]:
         settings["system_prompt"] = DEFAULT_SYSTEM_PROMPT
-    if "primary_provider" not in settings:
-        settings["primary_provider"] = "gemini"
     if "fallback_enabled" not in settings:
         settings["fallback_enabled"] = "true"
     if "temperature" not in settings:
@@ -828,6 +866,21 @@ def reset_system_prompt_to_default() -> str:
     """Сбрасывает системный промпт к эталонному значению."""
     set_system_setting("system_prompt", DEFAULT_SYSTEM_PROMPT)
     return DEFAULT_SYSTEM_PROMPT
+
+def prune_provider_models(provider: str, keep_ids: List[str]) -> int:
+    """Удаляет из каталога модели провайдера, которых нет в актуальном списке API."""
+    keep = [k for k in keep_ids if k]
+    if not keep:
+        return 0
+    conn = _connect()
+    cur = conn.execute(
+        f"DELETE FROM provider_models WHERE provider = ? AND model_id NOT IN ({','.join('?' * len(keep))})",
+        (provider, *keep)
+    )
+    conn.commit()
+    removed = cur.rowcount
+    conn.close()
+    return removed
 
 def save_provider_models(provider: str, models: List[Dict[str, Any]]) -> int:
     """Сохраняет или обновляет список моделей для указанного провайдера в БД."""
@@ -1048,8 +1101,9 @@ def save_provider_config(provider_id: str, data: Dict[str, Any]) -> Dict[str, An
     if not existing:
         raise ValueError(f"Provider '{provider_id}' not found")
 
-    name = str(data.get("name", existing["name"])).strip()
-    base_url = str(data.get("base_url", existing["base_url"])).strip()
+    # Имя и адрес API встроенных провайдеров заданы в коде, меняются только у своих провайдеров
+    name = str(data.get("name", existing["name"]) if existing.get("is_custom") else existing["name"]).strip()
+    base_url = str(data.get("base_url", existing["base_url"]) if existing.get("is_custom") else existing["base_url"]).strip()
     
     raw_keys = data.get("api_keys")
     if raw_keys is not None:
