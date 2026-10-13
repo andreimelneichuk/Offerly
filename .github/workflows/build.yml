@@ -11,8 +11,25 @@ permissions:
   contents: write
 
 jobs:
+  # Релиз создаётся заранее, сборки загружают в него свои архивы напрямую —
+  # без промежуточных артефактов, которые упираются в квоту хранилища Actions
+  create-release:
+    name: Create GitHub Release
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Create release for tag
+        run: |
+          gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 \
+            || gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --generate-notes --verify-tag
+
   build:
     name: Build on ${{ matrix.os }}
+    needs: [create-release]
+    # На push в main create-release пропускается — сборка всё равно идёт (проверка, что приложение собирается)
+    if: ${{ !failure() && !cancelled() }}
     runs-on: ${{ matrix.os }}
     env:
       PYTHONUTF8: '1'
@@ -54,8 +71,7 @@ jobs:
         run: |
           pyinstaller hh_applier.spec --clean --noconfirm
 
-      # Артефакты нужны только для релиза по тегу: сборки на каждый push в main
-      # раньше выбивали квоту хранилища артефактов
+      # Архивы собираются и загружаются только для релиза по тегу
       - name: Zip Artifact (Windows)
         if: runner.os == 'Windows' && startsWith(github.ref, 'refs/tags/')
         run: |
@@ -66,37 +82,13 @@ jobs:
         run: |
           cd dist && zip -r ../HH_AI_Applier_macOS.zip HH_AI_Applier.app
 
-      - name: Upload Build Artifacts
+      - name: Upload to GitHub Release
         if: startsWith(github.ref, 'refs/tags/')
-        uses: actions/upload-artifact@v6
-        with:
-          name: ${{ matrix.artifact_name }}
-          path: '*.zip'
-          retention-days: 3
-
-  release:
-    name: Publish GitHub Release
-    needs: [build]
-    if: startsWith(github.ref, 'refs/tags/')
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v5
-
-      - name: Download all build artifacts
-        uses: actions/download-artifact@v7
-        with:
-          path: release_assets
-          merge-multiple: true
-
-      - name: Generate Checksums
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          cd release_assets
-          sha256sum *.zip > SHA256SUMS.txt
-          cat SHA256SUMS.txt
-
-      - name: Create GitHub Release
-        uses: softprops/action-gh-release@v3
-        with:
-          files: release_assets/*
-          generate_release_notes: true
+          zip_name="${{ matrix.artifact_name }}.zip"
+          if command -v sha256sum >/dev/null; then sha256sum "$zip_name" > "$zip_name.sha256"; else shasum -a 256 "$zip_name" > "$zip_name.sha256"; fi
+          cat "$zip_name.sha256"
+          gh release upload "$GITHUB_REF_NAME" "$zip_name" "$zip_name.sha256" --repo "$GITHUB_REPOSITORY" --clobber
