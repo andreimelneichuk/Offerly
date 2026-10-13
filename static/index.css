@@ -1431,6 +1431,7 @@ button:disabled:hover {
 #vacancy-modal .modal-left,
 #vacancy-modal .modal-right {
     min-height: 0;
+    min-width: 0;
     overflow-y: auto;
     padding-right: 6px;
 }
@@ -1768,7 +1769,7 @@ button:disabled:hover {
         grid-template-columns: repeat(3, 1fr);
     }
     .modal-grid {
-        grid-template-columns: 1fr;
+        grid-template-columns: minmax(0, 1fr);
     }
     #vacancy-modal .modal-grid {
         overflow-y: auto;
@@ -2841,16 +2842,28 @@ button:disabled:hover {
     border-color: rgba(168, 85, 247, 0.4); background: rgba(168, 85, 247, 0.15); color: #d8b4fe;
     display: inline-flex; align-items: center; gap: 5px; flex-shrink: 0;
 }
-.acc-body { padding: 0 14px 14px; display: flex; flex-direction: column; gap: 8px; }
-.acc-body .subtext { margin: 0; }
+/* Высота анимируется через grid-template-rows: 1fr ↔ 0fr — одна панель сжимается, другая растёт */
+.acc-body {
+    display: grid; grid-template-rows: 1fr;
+    transition: grid-template-rows 0.34s cubic-bezier(0.4, 0, 0.2, 1), opacity 0.26s ease;
+}
+.acc-inner { overflow: hidden; min-height: 0; }
+.acc-pad { padding: 0 14px 14px; display: flex; flex-direction: column; gap: 8px; }
+.acc-pad .subtext { margin: 0; }
+.acc-preview { transition: opacity 0.26s ease; }
+.acc-panel { transition: background var(--transition-fast), border-color var(--transition-fast); }
+.modal-right.acc-instant .acc-body,
+.modal-right.acc-instant .acc-preview,
+.modal-right.acc-instant .acc-chevron { transition: none; }
 .acc-reasoning-text { margin: 0; font-size: 13.5px; line-height: 1.6; color: var(--text-primary); }
 
 /* Свёрнутый блок: одна строка с превью текста, вся строка кликабельна */
 .modal-right[data-view="letter"] #modal-reasoning-panel .acc-body,
 .modal-right[data-view="analysis"] #modal-letter-panel .acc-body,
-.modal-right[data-view="none"] #modal-letter-panel .acc-body { display: none; }
+.modal-right[data-view="none"] #modal-letter-panel .acc-body { grid-template-rows: 0fr; opacity: 0; }
+.acc-preview { display: block; opacity: 0; pointer-events: none; }
 .modal-right[data-view="letter"] #modal-reasoning-panel .acc-preview,
-.modal-right[data-view="analysis"] #modal-letter-panel .acc-preview { display: block; }
+.modal-right[data-view="analysis"] #modal-letter-panel .acc-preview { opacity: 1; }
 .modal-right[data-view="letter"] #modal-reasoning-panel,
 .modal-right[data-view="analysis"] #modal-letter-panel { background: rgba(255, 255, 255, 0.015); }
 .modal-right[data-view="letter"] #modal-reasoning-panel:hover,
@@ -2860,3 +2873,29 @@ button:disabled:hover {
 /* Письма нет: сворачивать нечего — без стрелок, заголовок письма служит строкой с кнопкой генерации */
 .modal-right[data-view="none"] .acc-chevron { display: none; }
 .modal-right[data-view="none"] .acc-toggle { cursor: default; }
+
+/* Шапка карточки вакансии: логотип, заголовок, «Резюме / Анализ» чипами, ссылка и закрытие */
+.vm-header { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
+.vm-logo .company-logo-placeholder { width: 52px; height: 52px; font-size: 21px; border-radius: 14px; }
+.vm-heading { flex: 1 1 260px; min-width: 0; }
+.vm-heading h2 { margin: 0; line-height: 1.25; }
+.vm-company { margin: 3px 0 0; font-size: 14px; color: var(--text-secondary); }
+.vm-meta {
+    display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 7px 12px; align-items: center;
+    width: 340px; max-width: 100%; padding-left: 16px; border-left: 1px solid rgba(255, 255, 255, 0.08);
+}
+.vm-meta.hide { display: none; }
+.vm-meta-key { display: inline-flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--text-secondary); white-space: nowrap; }
+.vm-chip {
+    justify-self: start; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    font-size: 12px; padding: 3px 10px; border-radius: var(--radius-pill);
+    background: rgba(255, 255, 255, 0.06); border: 1px solid rgba(255, 255, 255, 0.1); color: var(--text-primary);
+}
+.vm-actions { display: flex; gap: 8px; align-self: flex-start; }
+.vm-link { text-decoration: none; }
+.vm-link:hover { color: #a5b4fc; background: rgba(99, 102, 241, 0.22); border-color: rgba(99, 102, 241, 0.45); box-shadow: 0 4px 14px rgba(99, 102, 241, 0.3); }
+@media (max-width: 900px) {
+    .vm-header { gap: 12px; }
+    .vm-logo .company-logo-placeholder { width: 42px; height: 42px; font-size: 17px; }
+    .vm-meta { order: 5; width: 100%; padding: 10px 0 0; border-left: none; border-top: 1px solid rgba(255, 255, 255, 0.08); }
+}

@@ -3265,15 +3265,22 @@ function openModal(job) {
     const modal = document.getElementById("vacancy-modal");
     
     document.getElementById("modal-vacancy-title").textContent = job.title;
-    const metaLines = [`<span>${escapeHtml(job.company || "")}</span>`];
-    if (job.applied_resume_title) metaLines.push(`<span>📄 Резюме: ${escapeHtml(job.applied_resume_title)}</span>`);
+    document.getElementById("modal-vacancy-company").textContent = job.company || "";
+    document.getElementById("modal-vacancy-logo").innerHTML = getCompanyLogoHtml(job.company);
+    // Резюме и модель — чипами в блоке «ключ — значение»; полное значение в подсказке
+    const metaRows = [];
+    const metaRow = (icon, label, value) =>
+        `<span class="vm-meta-key">${icon}${label}</span><span class="vm-chip" title="${escapeHtml(value)}">${escapeHtml(value)}</span>`;
+    if (job.applied_resume_title) metaRows.push(metaRow("📄", "Резюме", job.applied_resume_title));
     if (job.analyzed_by_provider || job.analyzed_by_model) {
         const provStr = job.analyzed_by_provider
-            ? job.analyzed_by_provider + (job.analyzed_by_model ? ` (${job.analyzed_by_model})` : "")
+            ? job.analyzed_by_provider + (job.analyzed_by_model ? ` · ${job.analyzed_by_model}` : "")
             : job.analyzed_by_model;
-        metaLines.push(`<span>🤖 Анализ: ${escapeHtml(provStr)}</span>`);
+        metaRows.push(metaRow("🤖", "Анализ", provStr));
     }
-    document.getElementById("modal-vacancy-meta").innerHTML = metaLines.join("");
+    const metaEl = document.getElementById("modal-vacancy-meta");
+    metaEl.innerHTML = metaRows.join("");
+    metaEl.classList.toggle("hide", metaRows.length === 0);
     document.getElementById("modal-vacancy-link").setAttribute("href", `https://hh.ru/vacancy/${job.id}`);
     document.getElementById("modal-reasoning-text").innerHTML = escapeHtml(job.reasoning || "Обоснование отсутствует.")
         .replace(/\*\*(.+?)\*\*/g, "<b>$1</b>")
@@ -3425,7 +3432,9 @@ function openModal(job) {
     };
     if (letterToggle) letterToggle.onclick = switchRightView;
     if (reasoningToggle) reasoningToggle.onclick = switchRightView;
+    if (rightCol) rightCol.classList.add("acc-instant");
     setRightView(textarea.value.trim() ? "letter" : "none");
+    requestAnimationFrame(() => requestAnimationFrame(() => rightCol && rightCol.classList.remove("acc-instant")));
 
     const updateLetterBtnState = () => {
         if (!genLetterBtn) return;
