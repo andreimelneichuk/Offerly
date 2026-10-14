@@ -3,7 +3,9 @@ import sys
 import re
 import json
 import time
+import uuid
 import logging
+import threading
 from typing import Dict, Any, List, Tuple, Optional, NamedTuple, Callable
 from pydantic import BaseModel, Field, field_validator
 import requests
@@ -47,6 +49,7 @@ except ImportError:
     types = _DummyTypes
 
 from src.core.config import Config
+from src.core.paths import get_bundle_dir
 from src.db import database
 
 logger = logging.getLogger("LLMAnalyzer")
@@ -242,6 +245,25 @@ UNIFIED_PROVIDERS = {
         "description": "Аппаратный инференс моделей Llama на специализированных чипах Wafer-Scale Engine.",
         "badge": "Cerebras WSE"
     },
+    "gigachat": {
+        "id": "gigachat",
+        "name": "🟢 GigaChat (Сбер)",
+        "icon": "🟢",
+        "protocol": "gigachat",
+        "base_url": "https://api.giga.chat/v1",
+        "default_model": "GigaChat-2-Pro",
+        "is_free": True,
+        "models": [
+            {"id": "GigaChat-2-Pro", "name": "GigaChat-2-Pro (Рекомендуемая)", "is_free": True, "is_default": True, "context_window": 131072},
+            {"id": "GigaChat-2-Max", "name": "GigaChat-2-Max (Макс. качество)", "is_free": True, "context_window": 131072},
+            {"id": "GigaChat-2", "name": "GigaChat-2 Lite (быстрая, самая большая квота)", "is_free": True, "context_window": 131072},
+            {"id": "GigaChat-3-Ultra", "name": "GigaChat-3-Ultra", "is_free": True, "context_window": 131072}
+        ],
+        "get_key_url": "https://developers.sber.ru/studio/workspaces",
+        "key_prefix_hint": "Authorization key (Base64)",
+        "description": "Российские модели Сбера с родным русским языком. Freemium для физлиц, работает без VPN.",
+        "badge": "GigaChat"
+    },
     "custom": {
         "id": "custom",
         "name": "🛠️ Пользовательский OpenAI / Ollama",
@@ -262,7 +284,15 @@ UNIFIED_PROVIDERS = {
     }
 }
 
-PROTOCOL_DEFAULT_MODELS = {"gemini": "gemini-2.5-flash", "mistral": "open-mistral-nemo", "openai": "llama-3.3-70b-versatile"}
+PROTOCOL_DEFAULT_MODELS = {"gemini": "gemini-2.5-flash", "mistral": "open-mistral-nemo", "openai": "llama-3.3-70b-versatile",
+                           "gigachat": "GigaChat-2-Pro"}
+
+# GigaChat авторизуется в два шага: Authorization key обменивается на Access token, который живёт 30 минут
+GIGACHAT_OAUTH_URL = "https://ngw.devices.sberbank.ru:9443/api/v2/oauth"
+GIGACHAT_SCOPE = "GIGACHAT_API_PERS"
+# Серверы GigaChat подписаны НУЦ Минцифры, которого нет в стандартном наборе сертификатов.
+# Ему доверяют только запросы к GigaChat, остальные провайдеры проверяются как обычно.
+GIGACHAT_CA_BUNDLE = os.path.join(get_bundle_dir(), "assets", "certs", "russian_trusted_root_ca.pem")
 OPENROUTER_HEADERS = {"HTTP-Referer": "https://github.com/andreimelneichuk/hh_job_applier", "X-Title": "HH Job Applier"}
 
 
@@ -365,6 +395,12 @@ class LLMAnalyzer:
     OVERLOAD_RETRIES = 3        # повторы на том же ключе при 5xx/503 «high demand»
     OVERLOAD_BACKOFF_SEC = 3.0
     REQUEST_TIMEOUT_SEC = 45
+
+    # Access token GigaChat по Authorization key: key -> (token, истекает в unix-секундах)
+    _gigachat_tokens: Dict[str, Tuple[str, float]] = {}
+    GIGACHAT_TOKEN_MARGIN_SEC = 60
+    # Freemium GigaChat обслуживает запросы в один поток — параллельные получили бы 429
+    _gigachat_lock = threading.Lock()
 
     @classmethod
     def get_key_statuses(cls) -> Dict[str, dict]:
@@ -580,7 +616,7 @@ class LLMAnalyzer:
     def sync_provider_models(self, provider: str = "all") -> List[Dict[str, Any]]:
         """
         Запрашивает актуальный список моделей из API провайдера и сохраняет в SQLite БД.
-        Поддерживает 'all', 'gemini', 'mistral', 'groq', 'openrouter', 'cerebras', 'custom'.
+        Поддерживает 'all', 'gemini', 'mistral', 'groq', 'openrouter', 'cerebras', 'gigachat', 'custom'.
         """
         target_providers = list(UNIFIED_PROVIDERS.keys()) if provider in ("all", "*", None) else [provider]
         all_synced = []
@@ -713,6 +749,29 @@ class LLMAnalyzer:
                                 })
                     except Exception as e:
                         logger.warning(f"Ошибка запроса моделей OpenRouter: {e}")
+
+                elif info.get("protocol") == "gigachat":
+                    if key:
+                        try:
+                            token = self._gigachat_token(key)
+                            resp = requests.get(f"{info['base_url']}/models", headers={"Authorization": f"Bearer {token}"},
+                                                timeout=10, verify=GIGACHAT_CA_BUNDLE)
+                            if resp.status_code == 200:
+                                for m in resp.json().get("data", []):
+                                    m_id = m.get("id", "")
+                                    if not m_id or "embed" in m_id.lower():
+                                        continue
+                                    is_def = (m_id == info.get("default_model"))
+                                    fetched_models.append({
+                                        "id": m_id,
+                                        "name": m_id + (" (Рекомендуемая)" if is_def else ""),
+                                        "description": "Модель GigaChat (Сбер)",
+                                        "context_window": 131072,
+                                        "is_free": True,
+                                        "is_default": is_def
+                                    })
+                        except Exception as e:
+                            logger.warning(f"Ошибка запроса моделей GigaChat: {e}")
 
                 elif p in ("cerebras", "custom") or info.get("protocol") == "openai":
                     base = (db_cfg or {}).get("base_url") or info.get("base_url", "")
@@ -964,9 +1023,52 @@ class LLMAnalyzer:
             raise self._key_error(str(e), code if isinstance(code, int) else None)
         return response.text or ""
 
+    @classmethod
+    def _gigachat_token(cls, auth_key: str, force: bool = False) -> str:
+        """Access token GigaChat: кешируется и запрашивается заново за минуту до истечения."""
+        cached = cls._gigachat_tokens.get(auth_key)
+        if cached and not force and cached[1] - time.time() > cls.GIGACHAT_TOKEN_MARGIN_SEC:
+            return cached[0]
+        headers = {"Authorization": f"Basic {auth_key.removeprefix('Basic ').strip()}", "RqUID": str(uuid.uuid4()),
+                   "Accept": "application/json", "Content-Type": "application/x-www-form-urlencoded"}
+        try:
+            resp = requests.post(GIGACHAT_OAUTH_URL, headers=headers, data={"scope": GIGACHAT_SCOPE}, timeout=15,
+                                 verify=GIGACHAT_CA_BUNDLE)
+        except requests.RequestException as e:
+            raise KeyCallError("network", f"GigaChat OAuth: {e}")
+        if resp.status_code in (400, 401, 403):
+            # OAuth отвечает 400 и на ключ, который не удалось декодировать (например, вставлен Access token)
+            raise KeyCallError("auth", f"GigaChat OAuth отклонил Authorization key (нужен именно он, не Access token): "
+                                       f"{resp.text or ''}")
+        if resp.status_code != 200:
+            raise cls._key_error(f"GigaChat OAuth: {resp.text or ''}", resp.status_code)
+        try:
+            data = resp.json()
+            token = data["access_token"]
+            expires_at = float(data.get("expires_at") or 0) / 1000 or time.time() + 1800
+        except (ValueError, KeyError, TypeError):
+            raise KeyCallError("error", f"Некорректный ответ GigaChat OAuth: {str(resp.text or '')[:200]}")
+        cls._gigachat_tokens[auth_key] = (token, expires_at)
+        return token
+
+    def _gigachat_request(self, base_url: str, key: str, model: str, messages: List[Dict[str, str]],
+                          temperature: Optional[float] = None, max_tokens: Optional[int] = None) -> str:
+        """Запрос к GigaChat по Authorization key. response_format GigaChat не поддерживает: JSON задаёт промпт."""
+        with self._gigachat_lock:
+            try:
+                return self._chat_request(base_url, self._gigachat_token(key), model, messages, temperature, max_tokens,
+                                          json_mode=False, verify=GIGACHAT_CA_BUNDLE)
+            except KeyCallError as e:
+                if e.kind != "auth":
+                    raise
+                # Токен мог стать недействительным раньше срока — получаем новый и повторяем один раз
+                return self._chat_request(base_url, self._gigachat_token(key, force=True), model, messages, temperature,
+                                          max_tokens, json_mode=False, verify=GIGACHAT_CA_BUNDLE)
+
     def _chat_request(self, base_url: str, key: str, model: str, messages: List[Dict[str, str]],
-                      temperature: Optional[float] = None, max_tokens: Optional[int] = None, json_mode: bool = True) -> str:
-        """Запрос к /chat/completions (Mistral и OpenAI-совместимые API)."""
+                      temperature: Optional[float] = None, max_tokens: Optional[int] = None, json_mode: bool = True,
+                      verify: Any = True) -> str:
+        """Запрос к /chat/completions (Mistral, OpenAI-совместимые API и GigaChat)."""
         url = f"{base_url.rstrip('/')}/chat/completions"
         headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
         if "openrouter.ai" in url:
@@ -979,7 +1081,7 @@ class LLMAnalyzer:
         if max_tokens:
             payload["max_tokens"] = max_tokens
         try:
-            resp = requests.post(url, headers=headers, json=payload, timeout=self.REQUEST_TIMEOUT_SEC)
+            resp = requests.post(url, headers=headers, json=payload, timeout=self.REQUEST_TIMEOUT_SEC, verify=verify)
         except requests.RequestException as e:
             raise KeyCallError("network", str(e))
         if resp.status_code != 200:
@@ -1007,6 +1109,8 @@ class LLMAnalyzer:
             messages = ([{"role": "system", "content": task.system_prompt}] if task else []) + [{"role": "user", "content": prompt}]
 
             def call():
+                if cfg.get("protocol") == "gigachat":
+                    return self._gigachat_request(base_url, key, model, messages, temperature, max_tokens)
                 return self._chat_request(base_url, key, model, messages, temperature, max_tokens, json_mode=task is not None)
 
         attempts = self.OVERLOAD_RETRIES + 1 if retry else 1

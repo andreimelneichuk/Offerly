@@ -157,6 +157,18 @@ DEFAULT_PROVIDERS = [
         "temperature": 0.2,
         "legacy_key_names": ["cerebras_api_keys", "cerebras_api_key"],
         "legacy_model_name": "cerebras_model",
+    },
+    {
+        "id": "gigachat",
+        "name": "GigaChat (Сбер)",
+        "protocol": "gigachat",
+        "base_url": "https://api.giga.chat/v1",
+        "get_key_url": "https://developers.sber.ru/studio/workspaces",
+        "description": "Российские модели Сбера с родным русским языком. Freemium для физлиц, работает без VPN.",
+        "active_model": "GigaChat-2-Pro",
+        "temperature": 0.2,
+        "legacy_key_names": ["gigachat_api_keys"],
+        "legacy_model_name": "gigachat_model",
     }
 ]
 

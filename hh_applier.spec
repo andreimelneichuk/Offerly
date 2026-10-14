@@ -11,6 +11,8 @@ project_dir = os.path.abspath(os.getcwd())
 
 datas = [
     (os.path.join(project_dir, 'static'), 'static'),
+    # Корневой сертификат НУЦ Минцифры для запросов к GigaChat
+    (os.path.join(project_dir, 'assets', 'certs'), os.path.join('assets', 'certs')),
 ]
 binaries = []
 
