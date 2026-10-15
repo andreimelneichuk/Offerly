@@ -1,5 +1,6 @@
 import os
 import re
+import base64
 import json
 import socket
 import subprocess
@@ -33,6 +34,8 @@ DEFAULT_USER_AGENT = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKi
 # Страница резюме готова к разбору, когда появился заголовок (или заглушка «доступ запрещён»)
 RESUME_ACCESS_DENIED_SELECTOR = '[data-qa="resume-access-denied"]'
 RESUME_READY_SELECTOR = f'[data-qa="resume-block-title-position"], [data-qa="resume-title"], h1, {RESUME_ACCESS_DENIED_SELECTOR}'
+
+READ_INITIAL_STATE_JS = "() => { const t = document.querySelector('template#HH-Lux-InitialState'); return t ? t.content.textContent : null; }"
 
 
 class BrowserBusyError(RuntimeError):
@@ -248,7 +251,9 @@ class HHBrowserClient:
                     if not open_pages:
                         closed[0] = True
                         break
-                    time.sleep(0.5)
+                    # wait_for_timeout прокачивает события Playwright (sync API); time.sleep их не обрабатывает,
+                    # из-за чего закрытие окна не замечалось и флаг «браузер входа открыт» зависал.
+                    page.wait_for_timeout(500)
                 except Exception:
                     closed[0] = True
                     break
@@ -343,6 +348,7 @@ class HHBrowserClient:
                 name = name_elem.text_content().strip() if name_elem else "Пользователь HH"
                 if not name or "Резюме" in name:
                     name = email.split("@")[0] if "@" in email else "Пользователь HH"
+                avatar = self._read_user_avatar(page)
 
                 page.close()
                 user_data = {
@@ -350,6 +356,7 @@ class HHBrowserClient:
                     "last_name": "",
                     "middle_name": "",
                     "email": email,
+                    "avatar": avatar,
                     "is_applicant": True
                 }
                 logger.info(f"Сессия hh.ru активна. Пользователь: {name} ({email})")
@@ -818,9 +825,7 @@ class HHBrowserClient:
 
     def _read_serp_state(self, page) -> Optional[List[Dict[str, Any]]]:
         try:
-            raw = page.evaluate(
-                "() => { const t = document.querySelector('template#HH-Lux-InitialState'); return t ? t.content.textContent : null; }"
-            )
+            raw = page.evaluate(READ_INITIAL_STATE_JS)
             if not raw:
                 return None
             return self.parse_serp_state(json.loads(raw))
@@ -986,6 +991,23 @@ class HHBrowserClient:
             if 'page' in locals() and not page.is_closed():
                 page.close()
             return {}
+
+    def _read_user_avatar(self, page) -> Optional[str]:
+        """Аватар соискателя из шапки hh.ru в виде data-URI (ссылка hh подписана и быстро протухает)."""
+        try:
+            raw = page.evaluate(READ_INITIAL_STATE_JS)
+            avatar = ((json.loads(raw).get("applicantProfileHeaderMenu") or {}).get("avatarUrl")) if raw else None
+            if not avatar:
+                return None
+            url = avatar if avatar.startswith("http") else f"{self.HH_BASE_URL}{avatar}"
+            resp = self.context.request.get(url, timeout=10000)
+            content_type = (resp.headers.get("content-type") or "").split(";")[0].strip()
+            if not resp.ok or not content_type.startswith("image/"):
+                return None
+            return f"data:{content_type};base64,{base64.b64encode(resp.body()).decode()}"
+        except Exception as e:
+            logger.debug(f"Не удалось получить аватар пользователя: {e}")
+            return None
 
     def get_vacancy_questions(self, vacancy_id: str) -> List[Dict[str, Any]]:
         """Извлекает вопросы и тесты работодателя для вакансии, если они есть."""

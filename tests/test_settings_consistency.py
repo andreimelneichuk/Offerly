@@ -164,7 +164,8 @@ class TestErrorsAreJson(unittest.TestCase):
     def test_unhandled_error_returns_json_detail(self):
         client = TestClient(app, base_url="http://127.0.0.1", headers={TOKEN_HEADER: API_TOKEN},
                             raise_server_exceptions=False)
-        with patch("src.api.routes.vacancies.database.get_processed_paginated", side_effect=RuntimeError("db is broken")):
+        with patch("src.api.routes.vacancies.get_platform", return_value="hh"), \
+             patch("src.api.routes.vacancies.database.get_processed_paginated", side_effect=RuntimeError("db is broken")):
             res = client.get("/api/jobs")
         self.assertEqual(res.status_code, 500)
         self.assertEqual(res.json()["detail"], "db is broken")

@@ -285,7 +285,7 @@ class TestQuestionsAndAnswersSupport(unittest.TestCase):
             cover_letter="Добрый день! Готов присоединиться к команде."
         )
 
-        with patch("src.api.routes.vacancies.HHBrowserClient", return_value=mock_hh), \
+        with patch("src.api.routes.vacancies.create_client", return_value=mock_hh), \
              patch("src.pipeline.runner.load_resume_text", return_value="Senior Python Developer, 6 лет"), \
              patch.object(LLMAnalyzer, "analyze_vacancy", return_value=mock_analysis), \
              patch.object(LLMAnalyzer, "answer_questions", return_value=mock_q_res):
@@ -338,7 +338,7 @@ class TestQuestionsAndAnswersSupport(unittest.TestCase):
         mock_hh.get_resume.return_value = None
         mock_hh.get_vacancy_questions.return_value = mock_questions
 
-        with patch("src.api.routes.vacancies.HHBrowserClient", return_value=mock_hh), \
+        with patch("src.api.routes.vacancies.create_client", return_value=mock_hh), \
              patch("src.pipeline.runner.load_resume_text", return_value="Python Developer"), \
              patch.object(LLMAnalyzer, "analyze_vacancy", return_value=mock_analysis), \
              patch.object(LLMAnalyzer, "answer_questions", return_value=mock_q_res):
@@ -368,7 +368,7 @@ class TestQuestionsAndAnswersSupport(unittest.TestCase):
         database.set_config_value("dry_run", "false")
         database.set_config_value("match_threshold", "70")
         mock_hh, analysis = self._quick_apply_mocks(40)
-        with patch("src.api.routes.vacancies.HHBrowserClient", return_value=mock_hh), \
+        with patch("src.api.routes.vacancies.create_client", return_value=mock_hh), \
              patch("src.pipeline.runner.load_resume_text", return_value="Resume"), \
              patch.object(LLMAnalyzer, "analyze_vacancy", return_value=analysis):
             res = self.client.post("/api/quick-apply", json={"url_or_id": "55500011"})
@@ -393,7 +393,7 @@ class TestQuestionsAndAnswersSupport(unittest.TestCase):
         database.set_config_value("match_threshold", "70")
         mock_hh, analysis = self._quick_apply_mocks(90)
         mock_hh.apply_to_vacancy.return_value = (True, "ALREADY_APPLIED")
-        with patch("src.api.routes.vacancies.HHBrowserClient", return_value=mock_hh), \
+        with patch("src.api.routes.vacancies.create_client", return_value=mock_hh), \
              patch("src.pipeline.runner.load_resume_text", return_value="Resume"), \
              patch.object(LLMAnalyzer, "analyze_vacancy", return_value=analysis):
             res = self.client.post("/api/quick-apply", json={"url_or_id": "55500022"})
@@ -404,7 +404,7 @@ class TestQuestionsAndAnswersSupport(unittest.TestCase):
         import src.api.state as state
         state.pipeline_status["is_running"] = True
         try:
-            with patch("src.api.routes.vacancies.HHBrowserClient") as browser_cls:
+            with patch("src.api.routes.vacancies.create_client") as browser_cls:
                 res = self.client.post("/api/quick-apply", json={"url_or_id": "55500033"})
                 self.assertEqual(res.status_code, 409)
                 browser_cls.assert_not_called()
@@ -419,7 +419,7 @@ class TestQuestionsAndAnswersSupport(unittest.TestCase):
         # Нет ни одного резюме — 400
         mock_hh, analysis = self._quick_apply_mocks(90)
         mock_hh.get_my_resumes.return_value = []
-        with patch("src.api.routes.vacancies.HHBrowserClient", return_value=mock_hh), \
+        with patch("src.api.routes.vacancies.create_client", return_value=mock_hh), \
              patch("src.pipeline.runner.load_resume_text", return_value=""):
             res = self.client.post("/api/quick-apply", json={"url_or_id": "55500044"})
             self.assertEqual(res.status_code, 400)
@@ -427,7 +427,7 @@ class TestQuestionsAndAnswersSupport(unittest.TestCase):
 
         # Вакансия недоступна на hh.ru — 404
         mock_hh.get_vacancy_details.return_value = None
-        with patch("src.api.routes.vacancies.HHBrowserClient", return_value=mock_hh), \
+        with patch("src.api.routes.vacancies.create_client", return_value=mock_hh), \
              patch("src.pipeline.runner.load_resume_text", return_value="Resume"):
             res = self.client.post("/api/quick-apply", json={"url_or_id": "55500044"})
             self.assertEqual(res.status_code, 404)
@@ -435,7 +435,7 @@ class TestQuestionsAndAnswersSupport(unittest.TestCase):
         # hh.ru отклонил отклик — 502, статус failed сохранён
         mock_hh, analysis = self._quick_apply_mocks(90)
         mock_hh.apply_to_vacancy.return_value = (False, "Кнопка отклика не найдена")
-        with patch("src.api.routes.vacancies.HHBrowserClient", return_value=mock_hh), \
+        with patch("src.api.routes.vacancies.create_client", return_value=mock_hh), \
              patch("src.pipeline.runner.load_resume_text", return_value="Resume"), \
              patch.object(LLMAnalyzer, "analyze_vacancy", return_value=analysis):
             res = self.client.post("/api/quick-apply", json={"url_or_id": "55500055"})
@@ -450,7 +450,7 @@ class TestQuestionsAndAnswersSupport(unittest.TestCase):
                               match_score=0, analysis_reason="err", cover_letter="")
         mock_hh, _ = self._quick_apply_mocks(90)
         mock_hh.get_vacancy_details.return_value = None
-        with patch("src.api.routes.vacancies.HHBrowserClient", return_value=mock_hh), \
+        with patch("src.api.routes.vacancies.create_client", return_value=mock_hh), \
              patch("src.pipeline.runner.load_resume_text", return_value="Resume"):
             res = self.client.post("/api/reanalyze/55500066")
             self.assertEqual(res.status_code, 404)
@@ -478,7 +478,7 @@ class TestQuestionsAndAnswersSupport(unittest.TestCase):
                                   match_score=0, analysis_reason="err", cover_letter="")
         mock_hh, _ = self._quick_apply_mocks(90)
         mock_hh.get_vacancy_details.return_value = None
-        with patch("src.api.routes.vacancies.HHBrowserClient", return_value=mock_hh), \
+        with patch("src.api.routes.vacancies.create_client", return_value=mock_hh), \
              patch("src.pipeline.runner.load_resume_text", return_value="Resume"):
             res = self.client.post("/api/reanalyze-all-failed")
             self.assertEqual(res.json()["status"], "started")

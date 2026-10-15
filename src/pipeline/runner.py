@@ -6,7 +6,7 @@ from typing import List, Dict, Any, Optional
 from src.core.config import Config
 from src.core.paths import get_app_data_dir, get_bundle_dir
 from src.db import database
-from src.clients.browser import HHBrowserClient
+from src.clients.factory import create_client
 from src.clients.llm import LLMAnalyzer, QuotaExceededError
 from src.pipeline.processing import decide_and_apply
 
@@ -211,7 +211,7 @@ def _resume_entry(resume_id: str, resume_data: Dict[str, Any], listed: Dict[str,
     }
 
 
-def load_candidate_resumes(hh_client: HHBrowserClient, target_resume_id: str = None) -> List[Dict[str, Any]]:
+def load_candidate_resumes(hh_client, target_resume_id: str = None) -> List[Dict[str, Any]]:
     """Загружает резюме кандидата для анализа: все резюме профиля или одно выбранное, иначе локальный файл."""
     candidate_resumes: List[Dict[str, Any]] = []
     load_all = not target_resume_id or target_resume_id.lower() in ("all", "__all__")
@@ -377,7 +377,7 @@ def run_pipeline(queries: List[str] = None, area_id: str = None,
     database.init_db()
     
     # Создаем клиенты
-    hh_client = HHBrowserClient()
+    hh_client = create_client()
     analyzer = LLMAnalyzer()
     
     try:

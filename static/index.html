@@ -3,11 +3,23 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>HH.ru AI Job Applier Dashboard</title>
+    <title>Offerly</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&family=Plus+Jakarta+Sans:wght@300;400;500;600;700&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="/static/index.css?v=44">
+    <link rel="stylesheet" href="/static/index.css?v=48">
+    <link rel="stylesheet" href="/static/theme.css?v=17">
+    <script>
+        // Тема и площадка выставляются до отрисовки, чтобы не мигали цвета
+        (function () {
+            var d = document.documentElement, mode = 'system', pf = 'hh';
+            try { mode = localStorage.getItem('appearance') || 'system'; pf = localStorage.getItem('platform') || 'hh'; } catch (e) {}
+            if (mode === 'system') mode = matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+            d.dataset.theme = mode;
+            d.dataset.platform = pf === 'habr' ? 'habr' : 'hh';
+            d.classList.add('boot');
+        })();
+    </script>
 </head>
 <body>
     <div class="glass-bg"></div>
@@ -20,9 +32,15 @@
         <header class="topbar glass-panel">
             <div class="brand">
                 <span class="pulse-dot" id="bot-status-dot"></span>
-                <h1>HH AI Applier</h1>
+                <h1>Offerly</h1>
             </div>
-            <span id="dryrun-badge" class="topbar-dryrun hide" title="Отклики не отправляются на hh.ru">🧪 Без отправки</span>
+
+            <div class="seg platform-switch no-anim" id="platform-switch" role="tablist" aria-label="Площадка">
+                <span class="seg-thumb" aria-hidden="true"></span>
+                <button type="button" data-p="hh" role="tab"><span class="pf-mark">hh</span>hh.ru</button>
+                <button type="button" data-p="habr" role="tab"><span class="pf-mark">Х</span>Хабр Карьера</button>
+            </div>
+            <span id="dryrun-badge" class="topbar-dryrun hide" title="Отклики не отправляются работодателям"><svg class="ic" aria-hidden="true"><use href="#i-flask"/></svg> Без отправки</span>
 
             <div class="topbar-right">
                 <div class="tb-account" id="auth-status-container">
@@ -48,8 +66,21 @@
                     </div>
                 </div>
 
-                <button type="button" class="tb-chip" id="open-profile-answers-btn" title="База ответов на вопросы работодателей">📋 FAQ</button>
-                <button type="button" class="tb-chip tb-icon" id="open-system-settings-btn" title="Системные настройки (LLM и промпт)" aria-label="Системные настройки">⚙️</button>
+                <div class="seg theme-seg no-anim" id="theme-switch" role="radiogroup" aria-label="Оформление">
+                    <span class="seg-thumb" aria-hidden="true"></span>
+                    <button type="button" data-v="light" role="radio" title="Светлая" aria-label="Светлая тема">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
+                    </button>
+                    <button type="button" data-v="dark" role="radio" title="Тёмная" aria-label="Тёмная тема">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
+                    </button>
+                    <button type="button" data-v="system" role="radio" title="Как в системе" aria-label="Тема как в системе">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>
+                    </button>
+                </div>
+
+                <button type="button" class="tb-chip" id="open-profile-answers-btn" title="База ответов на вопросы работодателей"><svg class="ic" aria-hidden="true"><use href="#i-clipboard"/></svg> FAQ</button>
+                <button type="button" class="tb-chip tb-icon" id="open-system-settings-btn" title="Системные настройки (LLM и промпт)" aria-label="Системные настройки"><svg class="ic" aria-hidden="true"><use href="#i-settings"/></svg></button>
             </div>
         </header>
 
@@ -60,10 +91,11 @@
                 <h3>Подбор вакансий</h3>
                 <form id="settings-form">
                     <div class="form-group" id="resume-group">
-                        <label for="resume-select">Резюме</label>
-                        <select id="resume-select" title="На основе резюме hh.ru подбирает персональные вакансии">
+                        <label for="resume-select" id="resume-label">Резюме</label>
+                        <select id="resume-select" title="На основе резюме подбираются персональные вакансии">
                             <option value="">Загрузка резюме...</option>
                         </select>
+                        <p class="platform-note only-habr">На Хабр Карьере одно резюме — профиль аккаунта.</p>
                     </div>
 
                     <div class="form-group">
@@ -71,7 +103,7 @@
                         <textarea id="queries-input" rows="1" placeholder="Пусто — все рекомендации hh.ru"></textarea>
                     </div>
 
-                    <div class="form-group">
+                    <div class="form-group only-hh">
                         <label for="area-select">Регион</label>
                         <select id="area-select">
                             <option value="113">Россия (вся)</option>
@@ -88,6 +120,14 @@
                             <option value="68">Самара</option>
                             <option value="99">Воронеж</option>
                         </select>
+                    </div>
+
+                    <div class="form-group toggle-group only-habr">
+                        <label for="remote-toggle" class="toggle-label">
+                            <span class="toggle-text">Только удалёнка</span>
+                            <span class="toggle-sub">Фильтр remote на Хабре</span>
+                        </label>
+                        <input type="checkbox" id="remote-toggle" class="ios-toggle">
                     </div>
 
                     <div class="form-group">
@@ -116,7 +156,7 @@
                     <span class="loader hide"></span>
                 </button>
                 <button id="stop-scan-btn" class="btn btn-large hide" style="background: linear-gradient(135deg, #ef4444, #dc2626); border: 1px solid rgba(239, 68, 68, 0.4); box-shadow: 0 4px 15px rgba(239, 68, 68, 0.3); color: white; margin-top: 8px;">
-                    <span class="btn-text">⏹ Остановить анализ</span>
+                    <span class="btn-text"><svg class="ic" aria-hidden="true"><use href="#i-stop"/></svg> Остановить анализ</span>
                     <span class="loader hide"></span>
                 </button>
             </div>
@@ -134,12 +174,12 @@
                             <span>Анализ в реальном времени</span>
                         </div>
                         <h4 id="processing-job-title" class="processing-title">Python Developer</h4>
-                        <p id="processing-job-company" class="processing-company">🏢 Яндекс</p>
+                        <p id="processing-job-company" class="processing-company"><svg class="ic" aria-hidden="true"><use href="#i-building"/></svg> Яндекс</p>
                     </div>
                 </div>
                 <div class="processing-right">
                     <button id="quick-stop-btn" class="btn-quick-stop" title="Остановить текущий анализ">
-                        <span style="font-size: 10px;">⏹</span>
+                        <span style="font-size: 10px;"><svg class="ic" aria-hidden="true"><use href="#i-stop"/></svg></span>
                         <span>Остановить</span>
                     </button>
                 </div>
@@ -149,40 +189,44 @@
             <header class="dashboard-header">
                 <div class="stats-grid">
                     <div class="stat-card glass-panel stat-filter-btn active" data-filter="all">
-                        <p class="stat-label">Всего найдено</p>
+                        <p class="stat-label"><svg class="ic" aria-hidden="true"><use href="#i-list"/></svg>Всего</p>
                         <h3 class="stat-value" id="stat-total">0</h3>
+                        <div class="stat-bar" aria-hidden="true"><i data-bar="all"></i></div>
                     </div>
-                    <div class="stat-card glass-panel accent-green stat-filter-btn" data-filter="matched">
-                        <p class="stat-label">Подошли</p>
-                        <h3 class="stat-value text-green" id="stat-matched">0</h3>
+                    <div class="stat-card glass-panel stat-filter-btn" data-filter="matched">
+                        <p class="stat-label"><svg class="ic" aria-hidden="true"><use href="#i-check-circle"/></svg>Подошли</p>
+                        <h3 class="stat-value" id="stat-matched">0</h3>
+                        <div class="stat-bar" aria-hidden="true"><i data-bar="matched"></i></div>
                     </div>
-                    <div class="stat-card glass-panel accent-yellow stat-filter-btn" data-filter="needs_answers">
-                        <p class="stat-label">Вопросы ❓</p>
-                        <h3 class="stat-value" style="color: #fbbf24;" id="stat-needs-answers">0</h3>
+                    <div class="stat-card glass-panel stat-filter-btn only-hh" data-filter="needs_answers">
+                        <p class="stat-label"><svg class="ic" aria-hidden="true"><use href="#i-help"/></svg>Вопросы</p>
+                        <h3 class="stat-value" id="stat-needs-answers">0</h3>
+                        <div class="stat-bar" aria-hidden="true"><i data-bar="needs_answers"></i></div>
                     </div>
-                    <div class="stat-card glass-panel accent-blue stat-filter-btn" data-filter="applied">
-                        <p class="stat-label">Отправлено</p>
-                        <h3 class="stat-value text-blue" id="stat-applied">0</h3>
+                    <div class="stat-card glass-panel stat-filter-btn" data-filter="applied">
+                        <p class="stat-label"><svg class="ic" aria-hidden="true"><use href="#i-send"/></svg>Отправлено</p>
+                        <h3 class="stat-value" id="stat-applied">0</h3>
+                        <div class="stat-bar" aria-hidden="true"><i data-bar="applied"></i></div>
                     </div>
-                    <div class="stat-card glass-panel accent-gray stat-filter-btn" data-filter="ignored">
-                        <p class="stat-label">Не подошли</p>
-                        <h3 class="stat-value text-muted" id="stat-ignored">0</h3>
+                    <div class="stat-card glass-panel stat-filter-btn" data-filter="ignored">
+                        <p class="stat-label"><svg class="ic" aria-hidden="true"><use href="#i-x-circle"/></svg>Не подошли</p>
+                        <h3 class="stat-value" id="stat-ignored">0</h3>
+                        <div class="stat-bar" aria-hidden="true"><i data-bar="ignored"></i></div>
                     </div>
-                    <div class="stat-card glass-panel accent-red stat-filter-btn" data-filter="failed">
-                        <p class="stat-label">Ошибки ↺</p>
-                        <h3 class="stat-value text-red" id="stat-failed">0</h3>
+                    <div class="stat-card glass-panel stat-filter-btn" data-filter="failed">
+                        <p class="stat-label"><svg class="ic" aria-hidden="true"><use href="#i-refresh"/></svg>Ошибки</p>
+                        <h3 class="stat-value" id="stat-failed">0</h3>
+                        <div class="stat-bar" aria-hidden="true"><i data-bar="failed"></i></div>
                     </div>
                 </div>
 
                 <!-- Быстрый ИИ-отклик по ссылке на вакансию -->
-                <div class="glass-panel quick-apply-bar" style="padding: 8px 12px; display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; background: rgba(99, 102, 241, 0.08); border: 1px solid rgba(99, 102, 241, 0.25); border-radius: 12px;">
-                    <div style="display: flex; align-items: center; gap: 10px; flex: 1; min-width: 260px;">
-                        <span style="font-size: 18px;">⚡</span>
-                        <input type="text" id="quick-apply-url-input" placeholder="Вставьте ссылку на вакансию hh.ru (или ID) для быстрого ИИ-отклика..." style="flex: 1; background: rgba(0,0,0,0.35); border: 1px solid rgba(255,255,255,0.15); border-radius: 8px; padding: 8px 12px; font-size: 13px; color: white; outline: none;">
-                    </div>
-                    <button type="button" id="quick-apply-btn" class="btn btn-primary btn-glow" style="padding: 8px 18px; font-size: 13px; display: flex; align-items: center; gap: 6px; white-space: nowrap;">
+                <div class="quick-apply-bar">
+                    <svg class="ic qa-ic" aria-hidden="true"><use href="#i-clipboard"/></svg>
+                    <input type="text" id="quick-apply-url-input" aria-label="Ссылка на вакансию для быстрого отклика" placeholder="Вставьте ссылку на вакансию — ИИ разберёт её и напишет письмо">
+                    <button type="button" id="quick-apply-btn" class="btn btn-primary">
                         <span id="quick-apply-btn-text">Откликнуться с ИИ</span>
-                        <span class="loader hide" id="quick-apply-loader" style="width: 14px; height: 14px;"></span>
+                        <span class="loader hide" id="quick-apply-loader"></span>
                     </button>
                 </div>
             </header>
@@ -192,12 +236,12 @@
                 <div class="section-header">
                     <h3 id="current-filter-title">Обработанные вакансии: Все</h3>
                     <div style="display: flex; align-items: center; gap: 12px;">
-                        <button id="reanalyze-all-failed-btn" class="btn btn-secondary hide" style="background: rgba(251, 146, 60, 0.1); border-color: rgba(251, 146, 60, 0.3); color: #fb923c; padding: 6px 14px; font-size: 13px;">↺ Переоценить все ошибки</button>
+                        <button id="reanalyze-all-failed-btn" class="btn btn-secondary hide" style="background: rgba(251, 146, 60, 0.1); border-color: rgba(251, 146, 60, 0.3); color: #fb923c; padding: 6px 14px; font-size: 13px;"><svg class="ic" aria-hidden="true"><use href="#i-refresh"/></svg> Переоценить все ошибки</button>
                     </div>
                 </div>
 
                 <div class="vacancies-list" id="vacancies-container">
-                    <div class="vacancy-card" data-id="placeholder" data-status="new"><div style="display: flex; align-items: center; gap: 14px; flex: 1; min-width: 0;"><div class="company-logo-placeholder">🏢</div><div class="v-info" style="flex: 1;"><h4 class="v-title" style="margin-bottom: 3px; font-weight: 600; line-height: 1.3; color: white;">Загрузка...</h4><p class="v-company-salary" style="font-size: 13px; color: var(--text-secondary);">Идет получение данных</p></div></div><div class="v-actions"><span class="score-badge score-mid">--% Match</span></div></div>
+                    <div class="vacancy-card" data-id="placeholder" data-status="new"><div style="display: flex; align-items: center; gap: 14px; flex: 1; min-width: 0;"><div class="company-logo-placeholder"><svg class="ic" aria-hidden="true"><use href="#i-building"/></svg></div><div class="v-info" style="flex: 1;"><h4 class="v-title" style="margin-bottom: 3px; font-weight: 600; line-height: 1.3; color: white;">Загрузка...</h4><p class="v-company-salary" style="font-size: 13px; color: var(--text-secondary);">Идет получение данных</p></div></div><div class="v-actions"><span class="score-badge score-mid">--% Match</span></div></div>
                 </div>
 
                 <div class="load-more-container hide" id="load-more-wrapper" style="display: flex; justify-content: center; flex-shrink: 0; margin: 8px 0 4px;">
@@ -219,7 +263,7 @@
                 </div>
                 <div id="modal-vacancy-meta" class="vm-meta"></div>
                 <div class="vm-actions">
-                    <a id="modal-vacancy-link" href="#" target="_blank" rel="noopener noreferrer" class="close-btn vm-link" title="Открыть вакансию на hh.ru" aria-label="Открыть вакансию на hh.ru">
+                    <a id="modal-vacancy-link" href="#" target="_blank" rel="noopener noreferrer" class="close-btn vm-link" title="Открыть вакансию на сайте" aria-label="Открыть вакансию на сайте">
                         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 4h6v6"></path><line x1="20" y1="4" x2="11" y2="13"></line><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"></path></svg>
                     </a>
                     <button type="button" class="close-btn" id="modal-close-btn" aria-label="Закрыть">
@@ -255,7 +299,7 @@
 
                             <div class="score-scale-item">
                                 <div class="score-scale-header">
-                                    <span class="score-scale-name">🛠️ Стек технологий</span>
+                                    <span class="score-scale-name"><svg class="ic" aria-hidden="true"><use href="#i-layers"/></svg> Стек технологий</span>
                                     <span class="score-scale-value" id="scale-stack-val">--/30</span>
                                 </div>
                                 <div class="score-scale-track">
@@ -265,7 +309,7 @@
 
                             <div class="score-scale-item">
                                 <div class="score-scale-header">
-                                    <span class="score-scale-name">⏳ Релевантный опыт</span>
+                                    <span class="score-scale-name"><svg class="ic" aria-hidden="true"><use href="#i-clock"/></svg> Релевантный опыт</span>
                                     <span class="score-scale-value" id="scale-exp-val">--/25</span>
                                 </div>
                                 <div class="score-scale-track">
@@ -275,7 +319,7 @@
 
                             <div class="score-scale-item">
                                 <div class="score-scale-header">
-                                    <span class="score-scale-name">🎯 Грейд и уровень</span>
+                                    <span class="score-scale-name"><svg class="ic" aria-hidden="true"><use href="#i-target"/></svg> Грейд и уровень</span>
                                     <span class="score-scale-value" id="scale-grade-val">--/20</span>
                                 </div>
                                 <div class="score-scale-track">
@@ -285,7 +329,7 @@
 
                             <div class="score-scale-item">
                                 <div class="score-scale-header">
-                                    <span class="score-scale-name">🏢 Специфика домена</span>
+                                    <span class="score-scale-name"><svg class="ic" aria-hidden="true"><use href="#i-building"/></svg> Специфика домена</span>
                                     <span class="score-scale-value" id="scale-domain-val">--/15</span>
                                 </div>
                                 <div class="score-scale-track">
@@ -295,7 +339,7 @@
 
                             <div class="score-scale-item">
                                 <div class="score-scale-header">
-                                    <span class="score-scale-name">📍 Формат и локация</span>
+                                    <span class="score-scale-name"><svg class="ic" aria-hidden="true"><use href="#i-pin"/></svg> Формат и локация</span>
                                     <span class="score-scale-value" id="scale-format-val">--/10</span>
                                 </div>
                                 <div class="score-scale-track">
@@ -304,7 +348,7 @@
                             </div>
 
                             <div id="modal-blocker-alert" class="blocker-alert-box hide" style="margin-top: 10px; padding: 8px 12px; border-radius: 8px; background: rgba(239, 68, 68, 0.15); border: 1px solid rgba(239, 68, 68, 0.35); font-size: 11.5px; color: #fca5a5; display: flex; align-items: flex-start; gap: 6px;">
-                                <span>⛔</span>
+                                <span><svg class="ic" aria-hidden="true"><use href="#i-ban"/></svg></span>
                                 <span id="modal-blocker-text">Блокирующий фактор</span>
                             </div>
                         </div>
@@ -317,7 +361,7 @@
                         <div id="modal-questions-container" class="acc-panel acc-questions hide">
                             <div class="acc-head">
                                 <button type="button" class="acc-toggle" id="modal-questions-toggle">
-                                    <span class="acc-title">❓ Вопросы работодателя</span>
+                                    <span class="acc-title"><svg class="ic" aria-hidden="true"><use href="#i-help"/></svg> Вопросы работодателя</span>
                                     <span id="modal-questions-count-badge" class="badge acc-count">0 вопросов</span>
                                     <span class="acc-preview" id="modal-questions-preview"></span>
                                     <span class="acc-chevron" aria-hidden="true">▾</span>
@@ -334,12 +378,12 @@
                         <div id="modal-letter-panel" class="acc-panel">
                             <div class="acc-head">
                                 <button type="button" class="acc-toggle" id="modal-letter-toggle">
-                                    <span class="acc-title">✉️ Сопроводительное письмо</span>
+                                    <span class="acc-title"><svg class="ic" aria-hidden="true"><use href="#i-mail"/></svg> Сопроводительное письмо</span>
                                     <span class="acc-preview" id="modal-letter-preview"></span>
                                     <span class="acc-chevron" aria-hidden="true">▾</span>
                                 </button>
                                 <button id="modal-generate-letter-btn" type="button" class="btn btn-secondary acc-action" title="Сгенерировать сопроводительное письмо с помощью ИИ">
-                                    <span id="modal-generate-letter-icon">✨</span>
+                                    <span id="modal-generate-letter-icon"><svg class="ic" aria-hidden="true"><use href="#i-sparkles"/></svg></span>
                                     <span id="modal-generate-letter-text">Сгенерировать письмо с ИИ</span>
                                 </button>
                             </div>
@@ -354,7 +398,7 @@
                         <div id="modal-reasoning-panel" class="acc-panel">
                             <div class="acc-head">
                                 <button type="button" class="acc-toggle" id="modal-reasoning-toggle">
-                                    <span class="acc-title">🧠 Анализ релевантности</span>
+                                    <span class="acc-title"><svg class="ic" aria-hidden="true"><use href="#i-chart"/></svg> Анализ релевантности</span>
                                     <span class="acc-preview" id="modal-reasoning-preview"></span>
                                     <span class="acc-chevron" aria-hidden="true">▾</span>
                                 </button>
@@ -370,683 +414,340 @@
             </div>
 
             <div class="modal-actions">
-                <button id="modal-reanalyze-btn" class="btn btn-secondary hide">↺ Переоценить</button>
+                <button id="modal-reanalyze-btn" class="btn btn-secondary hide"><svg class="ic" aria-hidden="true"><use href="#i-refresh"/></svg> Переоценить</button>
                 <button id="modal-ignore-btn" class="btn btn-secondary">Закрыть</button>
                 <button id="modal-apply-btn" class="btn btn-primary btn-glow">Откликнуться сейчас</button>
             </div>
         </div>
     </div>
 
-    <!-- Модальное окно: Системные настройки LLM и Промпта -->
+    <!-- Модальное окно: Настройки ИИ (провайдеры, промпт, подпись письма, лимиты) -->
     <div id="system-settings-modal" class="modal hide" style="z-index: 1600;">
-        <div class="modal-content glass-panel" style="max-width: 820px; max-height: 90vh; padding: 24px 28px; display: flex; flex-direction: column;">
-            <header class="modal-header" style="padding-bottom: 16px; border-bottom: 1px solid rgba(255,255,255,0.08); display: flex; justify-content: space-between; align-items: center;">
-                <div>
-                    <h2 style="font-size: 18px; margin: 0; color: white; display: flex; align-items: center; gap: 8px;">
-                        <span>⚙️</span>
-                        <span>Системные настройки LLM</span>
-                    </h2>
-                    <p style="margin: 4px 0 0 0; font-size: 12px; color: var(--text-secondary);">
-                        Кастомизация моделей по умолчанию, API ключей, системного промпта и стратегии провайдеров
-                    </p>
+        <div class="modal-content glass-panel settings-modal">
+            <header class="settings-head">
+                <h2 class="settings-title">Настройки ИИ</h2>
+                <div class="seg settings-tabs no-anim" id="settings-tabs" role="tablist" aria-label="Разделы настроек">
+                    <span class="seg-thumb" aria-hidden="true"></span>
+                    <button type="button" class="active" data-tab="providers" role="tab" aria-selected="true"><svg class="ic" aria-hidden="true"><use href="#i-cpu"/></svg>Провайдеры</button>
+                    <button type="button" data-tab="prompt" role="tab" aria-selected="false"><svg class="ic" aria-hidden="true"><use href="#i-file"/></svg>Промпт</button>
+                    <button type="button" data-tab="letter" role="tab" aria-selected="false"><svg class="ic" aria-hidden="true"><use href="#i-mail"/></svg>Письмо</button>
+                    <button type="button" data-tab="limits" role="tab" aria-selected="false"><svg class="ic" aria-hidden="true"><use href="#i-gauge"/></svg>Лимиты</button>
                 </div>
                 <button type="button" class="close-btn" id="system-settings-close-btn" aria-label="Закрыть">
                     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
                 </button>
             </header>
 
-            <!-- Вкладки настроек LLM -->
-            <div style="display: flex; gap: 8px; padding-top: 14px; border-bottom: 1px solid rgba(255,255,255,0.08);">
-                <button type="button" class="btn btn-primary" id="llm-tab-btn-models" style="font-size: 12px; padding: 7px 16px; border-radius: 8px 8px 0 0; display: flex; align-items: center; gap: 6px;">
-                    <span>⚡ Модели и параметры</span>
-                </button>
-                <button type="button" class="btn btn-secondary" id="llm-tab-btn-prompt" style="font-size: 12px; padding: 7px 16px; border-radius: 8px 8px 0 0; display: flex; align-items: center; gap: 6px;">
-                    <span>🎯 Промпт классификации</span>
-                </button>
+            <div class="settings-body">
+                <!-- Провайдеры: очередь подключённых и свёрнутый список остальных -->
+                <section class="settings-pane" data-pane="providers">
+                    <div class="settings-toolbar">
+                        <p class="settings-hint">Порядок — это очередь: первый анализирует вакансии, следующие подхватывают при лимите или ошибке. Перетаскивайте строки.</p>
+                        <div class="settings-toolbar-btns">
+                            <button type="button" id="probe-all-providers-btn" class="btn btn-secondary btn-sm" title="Проверить статус и лимиты всех подключённых провайдеров"><span id="probe-all-icon"><svg class="ic" aria-hidden="true"><use href="#i-zap"/></svg></span>Проверить все</button>
+                            <button type="button" id="open-catalog-modal-btn" class="btn btn-secondary btn-sm"><svg class="ic" aria-hidden="true"><use href="#i-layers"/></svg>Каталог моделей</button>
+                            <button type="button" id="open-add-custom-provider-btn" class="btn btn-secondary btn-sm" title="Подключить любой OpenAI-совместимый API: DeepSeek, Together, Ollama, LM Studio"><svg class="ic" aria-hidden="true"><use href="#i-plus"/></svg>Свой провайдер</button>
+                        </div>
+                    </div>
+                    <div id="providers-list" class="pv-list"></div>
+                </section>
+
+                <!-- Промпт оценки вакансий -->
+                <section class="settings-pane" data-pane="prompt" hidden>
+                    <div class="settings-toolbar">
+                        <p class="settings-hint">Как ИИ оценивает вакансию и пишет отклик: правила отбора, грейды, стаж, локация. Кликните переменную, чтобы вставить её.</p>
+                        <div class="settings-toolbar-btns">
+                            <button type="button" id="sys-reset-prompt-btn" class="btn btn-secondary btn-sm"><svg class="ic" aria-hidden="true"><use href="#i-refresh"/></svg>По умолчанию</button>
+                            <button type="button" id="sys-quick-save-prompt-btn" class="btn btn-primary btn-sm" title="Сохранить, не закрывая окно (Ctrl+S / Cmd+S)"><svg class="ic" aria-hidden="true"><use href="#i-save"/></svg><span>Сохранить</span></button>
+                        </div>
+                    </div>
+                    <div class="prompt-vars" id="prompt-var-tags-container">
+                        <span class="prompt-var-tag" data-var="{resume_text}" title="Текст резюме кандидата">{resume_text}</span>
+                        <span class="prompt-var-tag" data-var="{vacancy_title}" title="Название должности">{vacancy_title}</span>
+                        <span class="prompt-var-tag" data-var="{company}" title="Название компании">{company}</span>
+                        <span class="prompt-var-tag" data-var="{salary}" title="Зарплатная вилка">{salary}</span>
+                        <span class="prompt-var-tag" data-var="{experience}" title="Требуемый опыт работы">{experience}</span>
+                        <span class="prompt-var-tag" data-var="{employment}" title="Тип занятости">{employment}</span>
+                        <span class="prompt-var-tag" data-var="{schedule}" title="График работы">{schedule}</span>
+                        <span class="prompt-var-tag" data-var="{location}" title="Локация / Город">{location}</span>
+                        <span class="prompt-var-tag" data-var="{skills}" title="Ключевые навыки">{skills}</span>
+                        <span class="prompt-var-tag" data-var="{description}" title="Описание вакансии">{description}</span>
+                        <span class="prompt-var-tag" data-var="{threshold}" title="Порог соответствия (0-100)">{threshold}</span>
+                    </div>
+                    <textarea id="sys-prompt-editor" class="settings-code" aria-label="Промпт оценки вакансий" spellcheck="false"></textarea>
+                </section>
+
+                <!-- Подпись в конце сопроводительного письма -->
+                <section class="settings-pane" data-pane="letter" hidden>
+                    <p class="settings-hint">Добавляется в конец каждого сопроводительного письма: контакты, Telegram, GitHub, портфолио. Пусто — письмо заканчивается как обычно.</p>
+                    <textarea id="sys-cover-letter-postfix" class="settings-code settings-code-sm" aria-label="Подпись письма" placeholder="С уважением,&#10;Telegram: @username&#10;Телефон: +7 (999) 000-00-00&#10;GitHub: https://github.com/..."></textarea>
+                    <div class="settings-label">Так будет выглядеть конец письма</div>
+                    <div class="letter-preview" id="sys-postfix-preview"></div>
+                </section>
+
+                <!-- Лимиты и автоостановка запуска -->
+                <section class="settings-pane" data-pane="limits" hidden>
+                    <div class="settings-label">Когда останавливать запуск</div>
+                    <div class="limit-mode-selector-scroll" role="radiogroup" aria-label="Когда останавливать запуск">
+                        <div class="limit-mode-card active" data-mode="both" role="radio" tabindex="0" aria-checked="true" id="limit-mode-card-both">
+                            <div class="limit-mode-icon"><svg class="ic" aria-hidden="true"><use href="#i-zap"/></svg></div>
+                            <div class="limit-mode-info">
+                                <div class="limit-mode-title">Что раньше</div>
+                                <div class="limit-mode-desc">N откликов или N оценок</div>
+                            </div>
+                        </div>
+                        <div class="limit-mode-card" data-mode="applications" role="radio" tabindex="0" aria-checked="false" id="limit-mode-card-apps">
+                            <div class="limit-mode-icon"><svg class="ic" aria-hidden="true"><use href="#i-send"/></svg></div>
+                            <div class="limit-mode-info">
+                                <div class="limit-mode-title">По откликам</div>
+                                <div class="limit-mode-desc">После N успешных откликов</div>
+                            </div>
+                        </div>
+                        <div class="limit-mode-card" data-mode="processed" role="radio" tabindex="0" aria-checked="false" id="limit-mode-card-proc">
+                            <div class="limit-mode-icon"><svg class="ic" aria-hidden="true"><use href="#i-search"/></svg></div>
+                            <div class="limit-mode-info">
+                                <div class="limit-mode-title">По оценкам</div>
+                                <div class="limit-mode-desc">После анализа N вакансий</div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="limit-fields-container">
+                        <div id="limit-applications-wrapper" class="animated-limit-field">
+                            <div class="limit-field-box">
+                                <div class="limit-field-head">
+                                    <label for="modal-limit-apps-input">Максимум откликов</label>
+                                    <div class="limit-presets">
+                                        <button type="button" class="preset-pill" data-target="modal-limit-apps-input" data-val="5">5</button>
+                                        <button type="button" class="preset-pill active" data-target="modal-limit-apps-input" data-val="10">10</button>
+                                        <button type="button" class="preset-pill" data-target="modal-limit-apps-input" data-val="25">25</button>
+                                        <button type="button" class="preset-pill" data-target="modal-limit-apps-input" data-val="50">50</button>
+                                    </div>
+                                </div>
+                                <input type="number" id="modal-limit-apps-input" min="1" max="500" value="10" class="limit-number-input">
+                            </div>
+                        </div>
+                        <div id="limit-processed-wrapper" class="animated-limit-field">
+                            <div class="limit-field-box">
+                                <div class="limit-field-head">
+                                    <label for="modal-limit-proc-input">Максимум оценённых вакансий</label>
+                                    <div class="limit-presets">
+                                        <button type="button" class="preset-pill" data-target="modal-limit-proc-input" data-val="10">10</button>
+                                        <button type="button" class="preset-pill active" data-target="modal-limit-proc-input" data-val="20">20</button>
+                                        <button type="button" class="preset-pill" data-target="modal-limit-proc-input" data-val="50">50</button>
+                                        <button type="button" class="preset-pill" data-target="modal-limit-proc-input" data-val="100">100</button>
+                                    </div>
+                                </div>
+                                <input type="number" id="modal-limit-proc-input" min="1" max="1000" value="20" class="limit-number-input">
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="limit-field-box">
+                        <div class="form-group toggle-group" style="margin: 0;">
+                            <label for="modal-freshness-toggle" class="toggle-label">
+                                <span class="toggle-text"><svg class="ic" aria-hidden="true"><use href="#i-clock"/></svg> Сначала свежие вакансии</span>
+                                <span class="toggle-sub">Сначала созданные за 24 ч, затем окно расширяется, пока не исчерпан лимит</span>
+                            </label>
+                            <input type="checkbox" id="modal-freshness-toggle" class="ios-toggle">
+                        </div>
+                        <div id="freshness-days-wrapper" class="animated-limit-field collapsed" style="margin-top: 12px;">
+                            <div class="limit-field-head">
+                                <span>Расширять не дальше</span>
+                                <div class="limit-presets">
+                                    <button type="button" class="preset-pill" data-target="modal-freshness-days-input" data-val="1">24 ч</button>
+                                    <button type="button" class="preset-pill" data-target="modal-freshness-days-input" data-val="3">3 дня</button>
+                                    <button type="button" class="preset-pill active" data-target="modal-freshness-days-input" data-val="7">7 дней</button>
+                                    <button type="button" class="preset-pill" data-target="modal-freshness-days-input" data-val="30">30 дней</button>
+                                </div>
+                            </div>
+                            <input type="hidden" id="modal-freshness-days-input" value="7">
+                        </div>
+                    </div>
+
+                    <div class="limit-summary-card" id="modal-limit-summary-box">
+                        <svg class="ic" aria-hidden="true"><use href="#i-info"/></svg>
+                        <div id="modal-limit-summary-text">Запуск остановится после 10 откликов или 20 оценок — что наступит раньше.</div>
+                    </div>
+                </section>
             </div>
 
-            <div class="modal-body" style="padding: 16px 0; overflow-y: auto; display: flex; flex-direction: column; gap: 16px;">
-                <!-- Вкладка 1: Модели, стратегия и ключи LLM -->
-                <div id="llm-tab-content-models">
-                    <div class="glass-panel" style="background: rgba(255,255,255,0.02); border: 1px solid rgba(255,255,255,0.08); padding: 18px; border-radius: 12px; display: flex; flex-direction: column; gap: 16px;">
-                        
-                        <!-- Верхняя панель: Основной провайдер, Fallback, Кнопка добавления OpenAI -->
-                        <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; padding-bottom: 14px; border-bottom: 1px solid rgba(255,255,255,0.08);">
-                            <div>
-                                <h4 style="margin: 0; font-size: 15px; color: white; display: flex; align-items: center; gap: 7px;">
-                                    <span>⚡</span>
-                                    <span>Провайдеры нейросетей (LLM)</span>
-                                </h4>
-                                <p style="margin: 3px 0 0 0; font-size: 11.5px; color: var(--text-secondary);">
-                                    Нажмите на карточку провайдера для настройки ключей, модели и температуры
-                                </p>
-                            </div>
-                            <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
-                                <button type="button" id="open-add-custom-provider-btn" class="btn btn-primary" style="font-size: 11.5px; padding: 6px 14px; display: flex; align-items: center; gap: 6px;">
-                                    <span>➕</span>
-                                    <span>Добавить OpenAI провайдер</span>
-                                </button>
-                                <button type="button" id="open-catalog-modal-btn" class="btn btn-secondary" style="font-size: 11.5px; padding: 6px 12px; display: flex; align-items: center; gap: 5px; color: #a5b4fc; border-color: rgba(99, 102, 241, 0.35); background: rgba(99, 102, 241, 0.12);">
-                                    <span>📋</span>
-                                    <span>Каталог моделей</span>
-                                </button>
-                            </div>
-                        </div>
-
-                        <!-- Порядок использования провайдеров и Fallback -->
-                        <div class="provider-order-panel">
-                            <div class="provider-order-head">
-                                <div>
-                                    <div class="provider-order-title">🎯 Порядок использования</div>
-                                    <div class="provider-order-hint">Перетащите или используйте ↑/↓. №1 — основной, дальше — резерв по очереди. Сохраняется сразу.</div>
-                                </div>
-                                <label class="provider-order-fallback" for="sys-fallback-toggle">
-                                    <span>
-                                        <span class="provider-order-fallback-title">Автоматический Fallback</span>
-                                        <span class="provider-order-hint">Переход к следующему при 429 / ошибках</span>
-                                    </span>
-                                    <input type="checkbox" id="sys-fallback-toggle" class="ios-toggle" checked>
-                                </label>
-                            </div>
-                            <ol id="provider-order-list" class="provider-order-list"></ol>
-                        </div>
-
-                        <!-- Сетка карточек провайдеров -->
-                        <div>
-                            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
-                                <span style="font-size: 12px; font-weight: 600; color: var(--text-secondary); text-transform: uppercase; letter-spacing: 0.05em;">
-                                    Доступные провайдеры
-                                </span>
-                                <div style="display: flex; align-items: center; gap: 8px;">
-                                    <button type="button" id="probe-all-providers-btn" class="btn btn-secondary" style="font-size: 11px; padding: 3px 9px; display: inline-flex; align-items: center; gap: 5px; color: #a5b4fc; border-color: rgba(99, 102, 241, 0.35); background: rgba(99, 102, 241, 0.12);" title="Проверить сетевой статус и лимиты всех настроенных провайдеров">
-                                        <span id="probe-all-icon">⚡</span>
-                                        <span>Проверить все</span>
-                                    </button>
-                                    <span id="providers-count-badge" style="font-size: 11px; color: var(--text-secondary);">
-                                        6 провайдеров
-                                    </span>
-                                </div>
-                            </div>
-
-                            <!-- Фильтры по статусам провайдеров -->
-                            <div class="provider-filter-bar">
-                                <div class="provider-filter-pills" id="provider-status-filters">
-                                    <button type="button" class="provider-filter-pill active" data-status-filter="all">
-                                        <span>Все</span>
-                                        <span class="pill-count" id="filter-count-all">0</span>
-                                    </button>
-                                    <button type="button" class="provider-filter-pill" data-status-filter="active" title="Провайдеры с настроенными и готовыми к работе ключами">
-                                        <span class="status-dot green"></span>
-                                        <span>Активные</span>
-                                        <span class="pill-count" id="filter-count-active">0</span>
-                                    </button>
-                                    <button type="button" class="provider-filter-pill" data-status-filter="rate_limited" title="Провайдеры, у которых ключи превысили лимиты (HTTP 429)">
-                                        <span class="status-dot amber"></span>
-                                        <span>Лимит исчерпан</span>
-                                        <span class="pill-count" id="filter-count-rate-limited">0</span>
-                                    </button>
-                                    <button type="button" class="provider-filter-pill" data-status-filter="error" title="Провайдеры с ошибками проверки ключа или модели">
-                                        <span class="status-dot red"></span>
-                                        <span>Ошибки</span>
-                                        <span class="pill-count" id="filter-count-error">0</span>
-                                    </button>
-                                    <button type="button" class="provider-filter-pill" data-status-filter="unconfigured" title="Провайдеры без добавленных API ключей">
-                                        <span class="status-dot gray"></span>
-                                        <span>Не настроены</span>
-                                        <span class="pill-count" id="filter-count-unconfigured">0</span>
-                                    </button>
-                                </div>
-                            </div>
-
-                            <div class="provider-cards-grid" id="providers-cards-grid">
-                                <!-- Карточки провайдеров генерируются динамически через JS -->
-                            </div>
-                        </div>
-
-                        <!-- Нижняя панель действий -->
-                        <div style="padding-top: 10px; border-top: 1px solid rgba(255,255,255,0.06); display: flex; gap: 10px;">
-                            <button type="button" class="btn btn-secondary" id="sys-open-limits-modal-btn" style="flex: 1; display: flex; align-items: center; justify-content: center; gap: 8px; border-color: rgba(239, 68, 68, 0.35); background: rgba(239, 68, 68, 0.1); color: #f87171;">
-                                <span>🛑 Лимит и условия автоостановки</span>
-                                <span id="sys-limits-badge" class="badge" style="background: rgba(239, 68, 68, 0.25); color: #fca5a5; font-size: 11px; padding: 2px 8px;">Оба: 10/20</span>
-                            </button>
-                        </div>
-                    </div>
-                </div>
-
-                <!-- Вкладка 2: Редактор Промпта Классификации -->
-                <div id="llm-tab-content-prompt" style="display: none;">
-                    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
-                        <div>
-                            <h4 style="margin: 0; font-size: 14px; color: white; display: flex; align-items: center; gap: 6px;">
-                                <span>🎯</span>
-                                <span>Промпт классификации вакансий и отклика (Prompt Template)</span>
-                            </h4>
-                            <p style="margin: 2px 0 0 0; font-size: 11px; color: var(--text-secondary);">
-                                Правила отбора вакансий, границы грейдов (Junior/Senior), учет стажа в годах, локация/часы и текст отклика
-                            </p>
-                        </div>
-                        <div style="display: flex; gap: 8px;">
-                            <button type="button" id="sys-reset-prompt-btn" class="btn btn-secondary" style="font-size: 11px; padding: 5px 10px; display: flex; align-items: center; gap: 4px;">
-                                <span>↺</span>
-                                <span>Сбросить к заводскому</span>
-                            </button>
-                            <button type="button" id="sys-quick-save-prompt-btn" class="btn btn-primary btn-glow" style="font-size: 11px; padding: 5px 14px; display: flex; align-items: center; gap: 5px;" title="Сохранить промпт и постфикс (Ctrl+S / Cmd+S)">
-                                <span>💾</span>
-                                <span>Сохранить</span>
-                            </button>
-                        </div>
-                    </div>
-
-                    <!-- Чипы переменных для быстрой вставки -->
-                    <div style="margin-bottom: 10px;">
-                        <span style="font-size: 11px; color: var(--text-secondary); margin-right: 6px;">Кликните для вставки переменной:</span>
-                        <div style="display: inline-flex; flex-wrap: wrap; gap: 6px; margin-top: 4px;" id="prompt-var-tags-container">
-                            <span class="prompt-var-tag" data-var="{resume_text}" title="Текст резюме кандидата">{resume_text}</span>
-                            <span class="prompt-var-tag" data-var="{vacancy_title}" title="Название должности">{vacancy_title}</span>
-                            <span class="prompt-var-tag" data-var="{company}" title="Название компании">{company}</span>
-                            <span class="prompt-var-tag" data-var="{salary}" title="Зарплатная вилка">{salary}</span>
-                            <span class="prompt-var-tag" data-var="{experience}" title="Требуемый опыт работы">{experience}</span>
-                            <span class="prompt-var-tag" data-var="{employment}" title="Тип занятости">{employment}</span>
-                            <span class="prompt-var-tag" data-var="{schedule}" title="График работы">{schedule}</span>
-                            <span class="prompt-var-tag" data-var="{location}" title="Локация / Город">{location}</span>
-                            <span class="prompt-var-tag" data-var="{skills}" title="Ключевые навыки">{skills}</span>
-                            <span class="prompt-var-tag" data-var="{description}" title="Описание вакансии">{description}</span>
-                            <span class="prompt-var-tag" data-var="{threshold}" title="Порог соответствия (0-100)">{threshold}</span>
-                        </div>
-                    </div>
-
-                    <textarea id="sys-prompt-editor" rows="15" style="width: 100%; box-sizing: border-box; padding: 12px; font-size: 12px; font-family: 'JetBrains Mono', 'Consolas', monospace; line-height: 1.45; background: rgba(0,0,0,0.4); border: 1px solid rgba(255,255,255,0.15); border-radius: 8px; color: #f3f4f6; resize: vertical;"></textarea>
-
-                    <!-- Постфикс сопроводительного письма (подпись / контакты) -->
-                    <div style="margin-top: 14px; padding-top: 14px; border-top: 1px solid rgba(255,255,255,0.08);">
-                        <label for="sys-cover-letter-postfix" style="font-size: 13px; font-weight: 600; color: white; display: flex; align-items: center; gap: 6px; margin-bottom: 4px;">
-                            <span>✍️</span>
-                            <span>Постфикс сопроводительного письма (подпись и контакты)</span>
-                        </label>
-                        <p style="margin: 0 0 8px 0; font-size: 11px; color: var(--text-secondary);">
-                            Текст, который автоматически добавляется в самый конец каждого сформированного сопроводительного письма (например: контакты в Telegram, телефон, портфолио или GitHub). Если пусто — письмо завершается стандартно.
-                        </p>
-                        <textarea id="sys-cover-letter-postfix" rows="3" placeholder="С уважением,&#10;Telegram: @username&#10;Телефон: +7 (999) 000-00-00&#10;GitHub: https://github.com/..." style="width: 100%; box-sizing: border-box; padding: 10px 12px; font-size: 12px; font-family: inherit; line-height: 1.4; background: rgba(0,0,0,0.4); border: 1px solid rgba(255,255,255,0.15); border-radius: 8px; color: #f3f4f6; resize: vertical;"></textarea>
-                    </div>
-                </div>
-            </div>
-
-            <footer style="padding-top: 16px; border-top: 1px solid rgba(255,255,255,0.08); display: flex; justify-content: flex-end; gap: 10px; margin-top: 6px;">
-                <button type="button" id="system-settings-cancel-btn" class="btn btn-secondary" style="font-size: 13px; padding: 8px 18px;">Отмена</button>
-                <button type="button" id="system-settings-save-btn" class="btn btn-primary btn-glow" style="font-size: 13px; padding: 8px 22px;">Сохранить настройки</button>
+            <footer class="settings-foot">
+                <label class="settings-fallback" for="sys-fallback-toggle" title="Если основной провайдер упёрся в лимит или вернул ошибку, анализ продолжит следующий в очереди">
+                    <input type="checkbox" id="sys-fallback-toggle" class="ios-toggle" checked>
+                    <span>При ошибке — следующий в очереди</span>
+                </label>
+                <button type="button" id="system-settings-cancel-btn" class="btn btn-secondary">Отмена</button>
+                <button type="button" id="system-settings-save-btn" class="btn btn-primary">Сохранить</button>
             </footer>
         </div>
     </div>
 
-    <!-- Модальное окно: Детальная настройка провайдера -->
-    <div id="provider-detail-modal" class="modal hide" style="z-index: 1850;">
-        <div class="modal-content glass-panel" style="max-width: 680px; width: 92%; max-height: 88vh; padding: 24px 28px; display: flex; flex-direction: column;">
-            <header class="modal-header" style="padding-bottom: 14px; border-bottom: 1px solid rgba(255,255,255,0.08); display: flex; justify-content: space-between; align-items: center;">
-                <div style="display: flex; align-items: center; gap: 10px;">
-                    <span id="pdm-icon" style="font-size: 24px;">⚡</span>
-                    <div>
-                        <h2 id="pdm-title" style="font-size: 18px; margin: 0; color: white; display: flex; align-items: center; gap: 8px;">
-                            Настройка провайдера
-                        </h2>
-                        <div style="display: flex; align-items: center; gap: 6px; margin-top: 3px;">
-                            <span id="pdm-protocol-badge" class="glass-badge badge-def" style="font-size: 10px;">openai_compatible</span>
-                            <span id="pdm-custom-badge" class="glass-badge badge-free" style="font-size: 10px; display: none;">Кастомный</span>
-                        </div>
-                    </div>
-                </div>
-                <div style="display: flex; align-items: center; gap: 8px;">
-                    <button type="button" id="pdm-delete-btn" class="btn btn-secondary" style="display: none; font-size: 11px; padding: 4px 10px; color: #f87171; border-color: rgba(239, 68, 68, 0.35); background: rgba(239, 68, 68, 0.1);">
-                        <span>🗑 Удалить</span>
-                    </button>
-                    <button type="button" class="close-btn" id="pdm-close-btn" aria-label="Закрыть">
-                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
-                    </button>
-                </div>
-            </header>
-
-            <div class="modal-body" style="padding: 16px 0; overflow-y: auto; display: flex; flex-direction: column; gap: 16px; flex: 1;">
-                <!-- Индикатор рабочего статуса провайдера -->
-                <div id="pdm-status-banner" class="pdm-status-banner unconfigured">
-                    <span class="status-dot gray" id="pdm-status-dot"></span>
-                    <div style="flex: 1;">
-                        <div id="pdm-status-title" style="font-weight: 600; font-size: 12.5px;">Статус провайдера</div>
-                        <div id="pdm-status-desc" style="font-size: 11px; opacity: 0.9;">Описание статуса</div>
-                    </div>
-                </div>
-
-                <!-- Информационный баннер вендора -->
-                <div id="pdm-banner" style="padding: 10px 14px; background: rgba(59, 130, 246, 0.08); border: 1px dashed rgba(59, 130, 246, 0.25); border-radius: 8px; font-size: 11.5px; display: flex; justify-content: space-between; align-items: center; gap: 10px;">
-                    <div id="pdm-banner-desc" style="color: #93c5fd; font-size: 12px; line-height: 1.4;">Описание провайдера</div>
-                    <a id="pdm-get-key-link" href="#" target="_blank" class="btn btn-secondary" style="text-decoration: none; font-size: 11px; padding: 5px 12px; color: #60a5fa; border-color: rgba(59, 130, 246, 0.4); background: rgba(59, 130, 246, 0.12); display: flex; align-items: center; gap: 4px; white-space: nowrap;">
-                        <span>🔗 Получить ключ</span>
-                        <span>↗</span>
-                    </a>
-                </div>
-
-                <!-- Статус: Включен / Выключен + Сделать основным -->
-                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px; background: rgba(255,255,255,0.02); padding: 12px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.06);">
-                    <div style="display: flex; align-items: center; justify-content: space-between;">
-                        <div>
-                            <div style="font-size: 12px; font-weight: 600; color: white;">Использовать в работе</div>
-                            <div style="font-size: 10.5px; color: var(--text-secondary);">Включает провайдер в пул</div>
-                        </div>
-                        <input type="checkbox" id="pdm-enabled-toggle" class="ios-toggle" checked>
-                    </div>
-                    <div style="display: flex; align-items: center; justify-content: space-between; padding-left: 10px; border-left: 1px solid rgba(255,255,255,0.06);">
-                        <div>
-                            <div style="font-size: 12px; font-weight: 600; color: white;">Сделать основным</div>
-                            <div style="font-size: 10.5px; color: var(--text-secondary);">Первый в очереди анализа</div>
-                        </div>
-                        <input type="checkbox" id="pdm-primary-toggle" class="ios-toggle">
-                    </div>
-                </div>
-
-                <!-- Выбор модели и синхронизация -->
-                <div>
-                    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
-                        <label for="pdm-model-select" style="margin: 0; font-size: 12px; font-weight: 600; color: var(--text-secondary);">
-                            Активная модель
-                        </label>
-                        <button type="button" id="pdm-sync-models-btn" style="background: transparent; border: none; color: var(--primary-color); font-size: 11px; cursor: pointer; display: flex; align-items: center; gap: 4px;">
-                            <span class="spin-icon" id="pdm-sync-icon">🔄</span>
-                            <span id="pdm-sync-btn-text">Синхронизировать с API</span>
+    <!-- Панель настройки провайдера: раскрывается внутри его строки в окне настроек -->
+    <div id="pdm-home" hidden>
+        <div id="pdm-panel" class="pdm-panel">
+            <div class="pdm-settings">
+                <div class="pdm-model">
+                    <div class="pdm-label-row">
+                        <label for="pdm-model-select" class="settings-label">Модель</label>
+                        <button type="button" id="pdm-sync-models-btn" class="pdm-icon-btn" title="Обновить список моделей у провайдера" aria-label="Обновить список моделей">
+                            <span class="spin-icon" id="pdm-sync-icon"><svg class="ic" aria-hidden="true"><use href="#i-sync"/></svg></span>
                         </button>
                     </div>
-                    <div style="display: flex; gap: 8px;">
-                        <select id="pdm-model-select" style="flex: 1; box-sizing: border-box; padding: 8px 12px; font-size: 12.5px; font-family: monospace; background: rgba(0,0,0,0.3); border: 1px solid rgba(255,255,255,0.15); border-radius: 8px; color: white;">
-                            <!-- Заполняется JS -->
-                        </select>
-                    </div>
+                    <select id="pdm-model-select" class="pdm-field"></select>
                 </div>
-
-                <!-- Температура для этого конкретного провайдера -->
-                <div>
-                    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
-                        <label for="pdm-temperature" style="font-size: 12px; font-weight: 600; color: var(--text-secondary); margin: 0;">
-                            Температура генерации
-                        </label>
-                        <span id="pdm-temp-value" style="font-size: 12px; font-weight: 700; color: #60a5fa;">0.20</span>
+                <div class="pdm-temp">
+                    <div class="pdm-label-row">
+                        <label for="pdm-temperature" class="settings-label" title="Ниже — точнее и стабильнее, выше — креативнее">Температура</label>
+                        <span id="pdm-temp-value" class="pdm-temp-value">0.20</span>
                     </div>
-                    <div style="display: flex; align-items: center; gap: 10px;">
-                        <input type="range" id="pdm-temperature" min="0" max="1" step="0.05" value="0.2" style="flex: 1; accent-color: #3b82f6;">
-                    </div>
-                    <div style="display: flex; justify-content: space-between; font-size: 10px; color: var(--text-secondary); margin-top: 4px;">
-                        <span>0.0 (Точный / код)</span>
-                        <span>0.5 (Сбалансированный)</span>
-                        <span>1.0 (Креативный)</span>
-                    </div>
+                    <input type="range" id="pdm-temperature" class="pdm-range" min="0" max="1" step="0.05" value="0.2">
                 </div>
-
-                <!-- Base URL (для OpenAI / Ollama / Custom) -->
-                <div id="pdm-base-url-container">
-                    <label for="pdm-base-url-input" style="font-size: 12px; font-weight: 600; color: var(--text-secondary); margin-bottom: 4px; display: block;">
-                        Базовый URL эндпоинта (Base URL)
-                    </label>
-                    <input type="text" id="pdm-base-url-input" placeholder="https://api.openai.com/v1" style="width: 100%; box-sizing: border-box; padding: 8px 12px; font-size: 12px; font-family: monospace; background: rgba(0,0,0,0.3); border: 1px solid rgba(255,255,255,0.15); border-radius: 8px; color: white;">
-                </div>
-
-                <!-- Пул API ключей для этого конкретного провайдера -->
-                <div style="background: rgba(255,255,255,0.02); border: 1px solid rgba(255,255,255,0.06); border-radius: 10px; padding: 14px;">
-                    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; flex-wrap: wrap; gap: 8px;">
-                        <h4 style="margin: 0; font-size: 12.5px; color: white; display: flex; align-items: center; gap: 6px;">
-                            <span>🔑</span>
-                            <span>API Ключи (<span id="pdm-keys-count">0</span>)</span>
-                        </h4>
-                        <div style="display: flex; align-items: center; gap: 8px;">
-                            <button type="button" id="pdm-probe-all-keys-btn" class="btn btn-secondary" style="font-size: 10.5px; padding: 3px 8px; color: #34d399; border-color: rgba(52, 211, 153, 0.35); background: rgba(52, 211, 153, 0.1);" title="Проверить все ключи этого провайдера через API">
-                                <span>⚡ Проверить ключи</span>
-                            </button>
-                            <span style="font-size: 11px; color: var(--text-secondary);">Ротация и fallback при 429</span>
-                        </div>
-                    </div>
-
-                    <!-- Добавление нового ключа -->
-                    <div style="display: flex; gap: 8px; margin-bottom: 12px;">
-                        <input type="text" id="pdm-new-key-input" placeholder="Вставьте API-ключ..." style="flex: 1; padding: 7px 12px; font-size: 12px; font-family: monospace; background: rgba(0,0,0,0.3); border: 1px solid rgba(255,255,255,0.15); border-radius: 8px; color: white;">
-                        <button type="button" id="pdm-add-key-btn" class="btn btn-primary" style="font-size: 12px; padding: 7px 14px; white-space: nowrap;">+ Добавить</button>
-                    </div>
-
-                    <!-- Список ключей -->
-                    <div id="pdm-keys-list" style="display: flex; flex-direction: column; gap: 8px;">
-                        <!-- Карточки ключей генерируются через JS -->
-                    </div>
+                <div id="pdm-base-url-container" class="pdm-base-url">
+                    <label for="pdm-base-url-input" class="settings-label">Base URL</label>
+                    <input type="text" id="pdm-base-url-input" class="pdm-field pdm-mono" placeholder="https://api.openai.com/v1">
                 </div>
             </div>
 
-            <footer style="padding-top: 14px; border-top: 1px solid rgba(255,255,255,0.08); display: flex; justify-content: flex-end; align-items: center; gap: 10px; flex-wrap: wrap;">
-                <span style="margin-right: auto; font-size: 10.5px; color: var(--text-secondary);">Тест идёт с выбранной моделью без сохранения. «Отмена» откатывает все изменения.</span>
-                <button type="button" id="pdm-cancel-btn" class="btn btn-secondary" style="font-size: 12.5px; padding: 8px 16px;">Отмена</button>
-                <button type="button" id="pdm-save-btn" class="btn btn-primary btn-glow" style="font-size: 12.5px; padding: 8px 22px;">Сохранить настройки</button>
-            </footer>
+            <div class="pdm-keys-block">
+                <div class="pdm-label-row">
+                    <span class="settings-label">API-ключи · <span id="pdm-keys-count">0</span></span>
+                    <span class="pdm-label-actions">
+                        <a id="pdm-get-key-link" href="#" target="_blank" rel="noopener" class="pdm-link-btn"></a>
+                        <button type="button" id="pdm-probe-all-keys-btn" class="pdm-link-btn" title="Проверить все ключи выбранной моделью, без сохранения"><svg class="ic" aria-hidden="true"><use href="#i-zap"/></svg> Проверить все</button>
+                    </span>
+                </div>
+                <div id="pdm-keys-list" class="pdm-keys"></div>
+                <div class="pdm-add-key">
+                    <svg class="ic" aria-hidden="true"><use href="#i-plus"/></svg>
+                    <input type="text" id="pdm-new-key-input" placeholder="Вставьте ключ и нажмите Enter" aria-label="Новый API-ключ">
+                    <button type="button" id="pdm-add-key-btn" class="pdm-link-btn">Добавить</button>
+                </div>
+            </div>
+
+            <div class="pdm-actions">
+                <label class="pdm-switch" for="pdm-enabled-toggle" title="Выключенный провайдер пропускается в очереди"><input type="checkbox" id="pdm-enabled-toggle" class="ios-toggle" checked><span>Включён</span></label>
+                <button type="button" id="pdm-delete-btn" class="pdm-link-btn pdm-danger" style="display: none;"><svg class="ic" aria-hidden="true"><use href="#i-trash"/></svg> Удалить</button>
+                <span class="pdm-actions-spacer"></span>
+                <button type="button" id="pdm-cancel-btn" class="btn btn-secondary btn-sm">Свернуть</button>
+                <button type="button" id="pdm-save-btn" class="btn btn-primary btn-sm">Сохранить</button>
+            </div>
         </div>
     </div>
 
     <!-- Модальное окно: Добавление нового кастомного OpenAI провайдера -->
     <div id="add-custom-provider-modal" class="modal hide" style="z-index: 1900;">
-        <div class="modal-content glass-panel" style="max-width: 560px; width: 92%; max-height: 85vh; padding: 24px 28px; display: flex; flex-direction: column;">
-            <header class="modal-header" style="padding-bottom: 14px; border-bottom: 1px solid rgba(255,255,255,0.08); display: flex; justify-content: space-between; align-items: center;">
-                <div>
-                    <h2 style="font-size: 18px; margin: 0; color: white; display: flex; align-items: center; gap: 8px;">
-                        <span>➕</span>
-                        <span>Новый OpenAI-совместимый провайдер</span>
-                    </h2>
-                    <p style="margin: 3px 0 0 0; font-size: 11.5px; color: var(--text-secondary);">
-                        Подключите DeepSeek, Together, Ollama, LM Studio или любой vLLM эндпоинт
-                    </p>
+        <div class="modal-content glass-panel settings-modal acp-modal" role="dialog" aria-labelledby="acp-title">
+            <header class="settings-head">
+                <div class="faq-title-wrap">
+                    <h2 class="settings-title" id="acp-title">Свой провайдер</h2>
+                    <span class="faq-subtitle">Любой OpenAI-совместимый API: DeepSeek, Together, Ollama, LM Studio, vLLM</span>
                 </div>
                 <button type="button" class="close-btn" id="acp-close-btn" aria-label="Закрыть">
                     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
                 </button>
             </header>
-
-            <div class="modal-body" style="padding: 16px 0; overflow-y: auto; display: flex; flex-direction: column; gap: 14px; flex: 1;">
-                <div>
-                    <label for="acp-name-input" style="font-size: 12px; font-weight: 600; color: white; margin-bottom: 4px; display: block;">
-                        Название провайдера <span style="color: #ef4444;">*</span>
+            <div class="settings-body acp-form">
+                <label class="acp-field">
+                    <span class="settings-label">Название</span>
+                    <input type="text" id="acp-name-input" class="pdm-field" placeholder="DeepSeek">
+                </label>
+                <label class="acp-field">
+                    <span class="settings-label">Base URL</span>
+                    <input type="text" id="acp-url-input" class="pdm-field pdm-mono" placeholder="https://api.deepseek.com/v1 или http://localhost:11434/v1">
+                </label>
+                <label class="acp-field">
+                    <span class="settings-label">Модель по умолчанию</span>
+                    <input type="text" id="acp-model-input" class="pdm-field pdm-mono" placeholder="deepseek-chat">
+                </label>
+                <label class="acp-field">
+                    <span class="settings-label">API-ключ <span class="acp-optional">необязательно для локальных моделей</span></span>
+                    <input type="text" id="acp-key-input" class="pdm-field pdm-mono" placeholder="sk-…" autocomplete="off">
+                </label>
+                <div class="acp-row">
+                    <label class="acp-field">
+                        <span class="settings-label">Температура</span>
+                        <input type="number" id="acp-temp-input" class="pdm-field" min="0" max="1" step="0.05" value="0.2">
                     </label>
-                    <input type="text" id="acp-name-input" placeholder="Например: DeepSeek, Together AI, Ollama" style="width: 100%; box-sizing: border-box; padding: 8px 12px; font-size: 12.5px; background: rgba(0,0,0,0.3); border: 1px solid rgba(255,255,255,0.15); border-radius: 8px; color: white;">
-                </div>
-
-                <div>
-                    <label for="acp-url-input" style="font-size: 12px; font-weight: 600; color: white; margin-bottom: 4px; display: block;">
-                        Base URL (OpenAI-совместимый) <span style="color: #ef4444;">*</span>
+                    <label class="acp-field">
+                        <span class="settings-label">Где взять ключ <span class="acp-optional">ссылка</span></span>
+                        <input type="text" id="acp-link-input" class="pdm-field" placeholder="https://…">
                     </label>
-                    <input type="text" id="acp-url-input" placeholder="https://api.deepseek.com/v1 или http://localhost:11434/v1" style="width: 100%; box-sizing: border-box; padding: 8px 12px; font-size: 12px; font-family: monospace; background: rgba(0,0,0,0.3); border: 1px solid rgba(255,255,255,0.15); border-radius: 8px; color: white;">
-                </div>
-
-                <div>
-                    <label for="acp-model-input" style="font-size: 12px; font-weight: 600; color: white; margin-bottom: 4px; display: block;">
-                        Имя модели по умолчанию <span style="color: #ef4444;">*</span>
-                    </label>
-                    <input type="text" id="acp-model-input" placeholder="deepseek-chat, llama3:latest, ..." style="width: 100%; box-sizing: border-box; padding: 8px 12px; font-size: 12px; font-family: monospace; background: rgba(0,0,0,0.3); border: 1px solid rgba(255,255,255,0.15); border-radius: 8px; color: white;">
-                </div>
-
-                <div>
-                    <label for="acp-key-input" style="font-size: 12px; font-weight: 600; color: white; margin-bottom: 4px; display: block;">
-                        Начальный API-ключ (необязательно для локальных моделей)
-                    </label>
-                    <input type="text" id="acp-key-input" placeholder="sk-..." style="width: 100%; box-sizing: border-box; padding: 8px 12px; font-size: 12px; font-family: monospace; background: rgba(0,0,0,0.3); border: 1px solid rgba(255,255,255,0.15); border-radius: 8px; color: white;">
-                </div>
-
-                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
-                    <div>
-                        <label for="acp-temp-input" style="font-size: 12px; font-weight: 600; color: var(--text-secondary); margin-bottom: 4px; display: block;">
-                            Температура (0.0 - 1.0)
-                        </label>
-                        <input type="number" id="acp-temp-input" min="0" max="1" step="0.05" value="0.2" style="width: 100%; box-sizing: border-box; padding: 8px 12px; font-size: 12px; background: rgba(0,0,0,0.3); border: 1px solid rgba(255,255,255,0.15); border-radius: 8px; color: white;">
-                    </div>
-                    <div>
-                        <label for="acp-link-input" style="font-size: 12px; font-weight: 600; color: var(--text-secondary); margin-bottom: 4px; display: block;">
-                            Ссылка на получение ключа
-                        </label>
-                        <input type="text" id="acp-link-input" placeholder="https://..." style="width: 100%; box-sizing: border-box; padding: 8px 12px; font-size: 12px; background: rgba(0,0,0,0.3); border: 1px solid rgba(255,255,255,0.15); border-radius: 8px; color: white;">
-                    </div>
                 </div>
             </div>
-
-            <footer style="padding-top: 14px; border-top: 1px solid rgba(255,255,255,0.08); display: flex; justify-content: flex-end; gap: 10px;">
-                <button type="button" id="acp-cancel-btn" class="btn btn-secondary" style="font-size: 12.5px; padding: 8px 16px;">Отмена</button>
-                <button type="button" id="acp-save-btn" class="btn btn-primary btn-glow" style="font-size: 12.5px; padding: 8px 22px;">Создать провайдер</button>
+            <footer class="settings-foot">
+                <span class="settings-foot-spacer"></span>
+                <button type="button" id="acp-cancel-btn" class="btn btn-secondary">Отмена</button>
+                <button type="button" id="acp-save-btn" class="btn btn-primary">Создать провайдер</button>
             </footer>
         </div>
     </div>
 
     <!-- Модальное окно: База ответов на вопросы (FAQ / Профиль кандидата) -->
     <div id="profile-answers-modal" class="modal hide" style="z-index: 1700;">
-        <div class="modal-content glass-panel" style="max-width: 720px; max-height: 85vh; padding: 24px 28px; display: flex; flex-direction: column;">
-            <header class="modal-header" style="padding-bottom: 16px; border-bottom: 1px solid rgba(255,255,255,0.08); display: flex; justify-content: space-between; align-items: center;">
-                <div>
-                    <h2 style="font-size: 18px; margin: 0; color: white; display: flex; align-items: center; gap: 8px;">
-                        <span>📋</span>
-                        <span>База ответов кандидата (FAQ)</span>
-                    </h2>
-                    <p style="margin: 4px 0 0 0; font-size: 12px; color: var(--text-secondary);">
-                        Ответы на частые вопросы работодателей (город, зарплата, IT-аккредитация, тестовые). ИИ использует их при откликах.
-                    </p>
+        <div class="modal-content glass-panel settings-modal faq-modal" role="dialog" aria-labelledby="faq-title">
+            <header class="settings-head">
+                <div class="faq-title-wrap">
+                    <h2 class="settings-title" id="faq-title">База ответов</h2>
+                    <span class="faq-subtitle">ИИ подставляет их, когда работодатель задаёт вопросы при отклике</span>
                 </div>
                 <button type="button" class="close-btn" id="profile-answers-close-btn" aria-label="Закрыть">
                     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
                 </button>
             </header>
-
-            <div class="modal-body" style="padding: 16px 0; overflow-y: auto; display: flex; flex-direction: column; gap: 16px;">
-                <!-- Добавление нового ответа -->
-                <div class="glass-panel" style="background: rgba(255,255,255,0.03); padding: 14px 16px; border-radius: 10px; border: 1px solid rgba(255,255,255,0.06); display: flex; flex-direction: column; gap: 10px;">
-                    <h4 style="margin: 0; font-size: 13px; color: #fbbf24;">+ Добавить / Настроить ответ</h4>
-                    <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
-                        <div>
-                            <label style="font-size: 11px; color: var(--text-secondary); margin-bottom: 4px; display: block;">Тема / Ключ</label>
-                            <input type="text" id="new-answer-key" placeholder="например: location_city или relocate" style="width: 100%; box-sizing: border-box; padding: 7px 10px; font-size: 12px; background: rgba(0,0,0,0.3); border: 1px solid rgba(255,255,255,0.15); border-radius: 6px; color: white;">
-                        </div>
-                        <div>
-                            <label style="font-size: 11px; color: var(--text-secondary); margin-bottom: 4px; display: block;">Название вопроса / Подсказка</label>
-                            <input type="text" id="new-answer-hint" placeholder="например: Готовность к переезду" style="width: 100%; box-sizing: border-box; padding: 7px 10px; font-size: 12px; background: rgba(0,0,0,0.3); border: 1px solid rgba(255,255,255,0.15); border-radius: 6px; color: white;">
-                        </div>
-                    </div>
-                    <div>
-                        <label style="font-size: 11px; color: var(--text-secondary); margin-bottom: 4px; display: block;">Ваш ответ (как отвечать работодателю)</label>
-                        <textarea id="new-answer-text" rows="2" placeholder="например: Готов рассмотреть релокацию в Москву / СПб при компенсации" style="width: 100%; box-sizing: border-box; padding: 7px 10px; font-size: 12px; background: rgba(0,0,0,0.3); border: 1px solid rgba(255,255,255,0.15); border-radius: 6px; color: white;"></textarea>
-                    </div>
-                    <div style="display: flex; justify-content: flex-end;">
-                        <button type="button" id="save-new-answer-btn" class="btn btn-primary" style="font-size: 12px; padding: 6px 16px;">Сохранить ответ</button>
-                    </div>
-                </div>
-
-                <!-- Список сохраненных ответов -->
-                <div>
-                    <h4 style="margin: 0 0 10px 0; font-size: 13px; color: white; text-transform: uppercase; letter-spacing: 0.05em;">Сохраненные ответы профиля</h4>
-                    <div id="profile-answers-list" style="display: flex; flex-direction: column; gap: 10px;">
-                        <!-- Карточки ответов генерируются в index.js -->
-                    </div>
-                </div>
+            <div class="faq-templates" id="faq-templates"></div>
+            <div class="settings-body">
+                <div id="profile-answers-list" class="faq-list"></div>
             </div>
-
-            <footer style="padding-top: 16px; border-top: 1px solid rgba(255,255,255,0.08); display: flex; justify-content: flex-end;">
-                <button type="button" id="profile-answers-cancel-btn" class="btn btn-secondary" style="font-size: 13px; padding: 8px 16px;">Закрыть</button>
+            <footer class="settings-foot">
+                <span class="faq-status" id="faq-status"><svg class="ic" aria-hidden="true"><use href="#i-check-circle"/></svg><span>Сохраняется автоматически</span></span>
+                <button type="button" id="profile-answers-cancel-btn" class="btn btn-primary">Готово</button>
             </footer>
         </div>
     </div>
 
-    <!-- Модальное окно Лимитов и Автоостановки -->
-    <div id="limits-settings-modal" class="modal hide" style="z-index: 1750;">
-        <div class="modal-content glass-panel" style="max-width: 580px; width: 92%; max-height: 90vh; display: flex; flex-direction: column;">
-            <header style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px;">
-                <div>
-                    <h3 style="margin: 0; font-size: 18px; color: white; display: flex; align-items: center; gap: 8px;">
-                        <span>🛑</span>
-                        <span>Лимит и условия автоостановки</span>
-                    </h3>
-                    <p style="margin: 4px 0 0 0; font-size: 12px; color: var(--text-secondary);">
-                        Автоматическое завершение цикла пайплайна при достижении заданных лимитов
-                    </p>
-                </div>
-                <button type="button" class="btn-close" id="limits-settings-close-btn" style="background: none; border: none; font-size: 20px; cursor: pointer; color: var(--text-secondary);">&times;</button>
-            </header>
-
-            <div style="overflow-y: auto; flex: 1; padding-right: 4px; display: flex; flex-direction: column; gap: 20px;">
-                <!-- Горизонтальный выбор режима (Scroll / Card Selector) -->
-                <div>
-                    <label style="font-size: 12px; font-weight: 600; color: var(--text-secondary); margin-bottom: 8px; display: block; text-transform: uppercase; letter-spacing: 0.05em;">
-                        Критерий остановки пайплайна
-                    </label>
-                    <div class="limit-mode-selector-scroll">
-                        <div class="limit-mode-card active" data-mode="both" id="limit-mode-card-both">
-                            <div class="limit-mode-icon">⚡</div>
-                            <div class="limit-mode-info">
-                                <div class="limit-mode-title">Оба условия</div>
-                                <div class="limit-mode-desc">Что наступит раньше: N откликов или N проверок</div>
-                            </div>
-                            <div class="limit-mode-check">✓</div>
-                        </div>
-
-                        <div class="limit-mode-card" data-mode="applications" id="limit-mode-card-apps">
-                            <div class="limit-mode-icon">📨</div>
-                            <div class="limit-mode-info">
-                                <div class="limit-mode-title">Только число откликов</div>
-                                <div class="limit-mode-desc">Остановиться строго после N успешных откликов</div>
-                            </div>
-                            <div class="limit-mode-check">✓</div>
-                        </div>
-
-                        <div class="limit-mode-card" data-mode="processed" id="limit-mode-card-proc">
-                            <div class="limit-mode-icon">🔍</div>
-                            <div class="limit-mode-info">
-                                <div class="limit-mode-title">Только число оценок</div>
-                                <div class="limit-mode-desc">Остановиться после анализа N вакансий ИИ</div>
-                            </div>
-                            <div class="limit-mode-check">✓</div>
-                        </div>
-                    </div>
-                </div>
-
-                <!-- Блоки полей с анимацией появления / сворачивания -->
-                <div class="limit-fields-container">
-                    <!-- Поле: Число откликов -->
-                    <div id="limit-applications-wrapper" class="animated-limit-field">
-                        <div class="limit-field-box">
-                            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
-                                <label for="modal-limit-apps-input" style="font-size: 13px; font-weight: 600; color: white; display: flex; align-items: center; gap: 6px;">
-                                    <span>📨</span> Лимит отправленных откликов (N)
-                                </label>
-                                <div style="display: flex; gap: 6px;">
-                                    <button type="button" class="preset-pill" data-target="modal-limit-apps-input" data-val="5">5</button>
-                                    <button type="button" class="preset-pill active" data-target="modal-limit-apps-input" data-val="10">10</button>
-                                    <button type="button" class="preset-pill" data-target="modal-limit-apps-input" data-val="25">25</button>
-                                    <button type="button" class="preset-pill" data-target="modal-limit-apps-input" data-val="50">50</button>
-                                </div>
-                            </div>
-                            <div style="display: flex; align-items: center; gap: 12px;">
-                                <input type="number" id="modal-limit-apps-input" min="1" max="500" value="10" class="limit-number-input">
-                                <div style="flex: 1; font-size: 12px; color: var(--text-secondary); line-height: 1.4;">
-                                    Максимальное количество откликов за один прогон сканирования.
-                                </div>
-                            </div>
-                        </div>
-                    </div>
-
-                    <!-- Поле: Число оцененных вакансий -->
-                    <div id="limit-processed-wrapper" class="animated-limit-field">
-                        <div class="limit-field-box">
-                            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
-                                <label for="modal-limit-proc-input" style="font-size: 13px; font-weight: 600; color: white; display: flex; align-items: center; gap: 6px;">
-                                    <span>🔍</span> Лимит оцененных вакансий (N)
-                                </label>
-                                <div style="display: flex; gap: 6px;">
-                                    <button type="button" class="preset-pill" data-target="modal-limit-proc-input" data-val="10">10</button>
-                                    <button type="button" class="preset-pill active" data-target="modal-limit-proc-input" data-val="20">20</button>
-                                    <button type="button" class="preset-pill" data-target="modal-limit-proc-input" data-val="50">50</button>
-                                    <button type="button" class="preset-pill" data-target="modal-limit-proc-input" data-val="100">100</button>
-                                </div>
-                            </div>
-                            <div style="display: flex; align-items: center; gap: 12px;">
-                                <input type="number" id="modal-limit-proc-input" min="1" max="1000" value="20" class="limit-number-input">
-                                <div style="flex: 1; font-size: 12px; color: var(--text-secondary); line-height: 1.4;">
-                                    Общее число вакансий из выдачи HH, которые будут проанализированы ИИ.
-                                </div>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-
-                <!-- Порядок обхода: сначала свежие вакансии -->
-                <div class="limit-field-box">
-                    <div class="form-group toggle-group" style="margin: 0;">
-                        <label for="modal-freshness-toggle" class="toggle-label">
-                            <span class="toggle-text">🕐 Сначала свежие вакансии</span>
-                            <span class="toggle-sub">Сначала созданные за 24 ч, затем окно расширяется, пока не исчерпан лимит</span>
-                        </label>
-                        <input type="checkbox" id="modal-freshness-toggle" class="ios-toggle">
-                    </div>
-                    <div id="freshness-days-wrapper" class="animated-limit-field collapsed" style="margin-top: 12px;">
-                        <div style="display: flex; justify-content: space-between; align-items: center;">
-                            <span style="font-size: 13px; font-weight: 600; color: white;">Расширять не дальше</span>
-                            <div style="display: flex; gap: 6px;">
-                                <button type="button" class="preset-pill" data-target="modal-freshness-days-input" data-val="1">24 ч</button>
-                                <button type="button" class="preset-pill" data-target="modal-freshness-days-input" data-val="3">3 дня</button>
-                                <button type="button" class="preset-pill active" data-target="modal-freshness-days-input" data-val="7">7 дней</button>
-                                <button type="button" class="preset-pill" data-target="modal-freshness-days-input" data-val="30">30 дней</button>
-                            </div>
-                        </div>
-                        <input type="hidden" id="modal-freshness-days-input" value="7">
-                    </div>
-                </div>
-
-                <!-- Информационная плашка живого предпросмотра -->
-                <div class="limit-summary-card" id="modal-limit-summary-box">
-                    <div style="font-size: 16px; margin-top: 1px;">💡</div>
-                    <div style="font-size: 12px; line-height: 1.5; color: #cbd5e1;" id="modal-limit-summary-text">
-                        Пайплайн остановится после 10 откликов или 20 оценок (что наступит быстрее).
-                    </div>
-                </div>
-            </div>
-
-            <footer style="margin-top: 20px; padding-top: 16px; border-top: 1px solid rgba(255,255,255,0.08); display: flex; justify-content: space-between; align-items: center;">
-                <button type="button" id="limits-settings-cancel-btn" class="btn btn-secondary" style="font-size: 13px; padding: 8px 16px;">Отмена</button>
-                <button type="button" id="limits-settings-save-btn" class="btn btn-primary" style="font-size: 13px; padding: 8px 20px; background: linear-gradient(135deg, #ef4444 0%, #dc2626 100%); border: none;">Сохранить лимиты</button>
-            </footer>
-        </div>
-    </div>
 
     <!-- Модальное окно подтверждения (кастомный confirm) -->
     <div id="confirm-modal" class="modal hide" style="z-index: 2000;">
-        <div class="modal-content glass-panel" style="max-width: 400px; padding: 24px; text-align: center;">
-            <h3 style="margin-bottom: 12px; color: white;" id="confirm-title">Подтверждение</h3>
-            <p style="margin-bottom: 24px; color: var(--text-secondary); white-space: pre-line;" id="confirm-message">Вы уверены?</p>
-            <div style="display: flex; gap: 12px; justify-content: center;">
-                <button class="btn btn-secondary" id="confirm-cancel-btn">Отмена</button>
-                <button class="btn btn-primary" id="confirm-ok-btn">ОК</button>
+        <div class="modal-content glass-panel settings-modal confirm-modal" role="alertdialog" aria-labelledby="confirm-title" aria-describedby="confirm-message">
+            <header class="settings-head">
+                <h2 class="settings-title" id="confirm-title">Подтверждение</h2>
+            </header>
+            <div class="settings-body">
+                <p class="confirm-text" id="confirm-message">Вы уверены?</p>
             </div>
+            <footer class="settings-foot">
+                <span class="settings-foot-spacer"></span>
+                <button type="button" class="btn btn-secondary" id="confirm-cancel-btn">Отмена</button>
+                <button type="button" class="btn btn-primary" id="confirm-ok-btn">ОК</button>
+            </footer>
         </div>
     </div>
 
     <!-- Модальное окно: Каталог моделей LLM -->
     <div id="models-catalog-modal" class="modal hide" style="z-index: 1800;">
-        <div class="modal-content glass-panel" style="max-width: 880px; width: 92%; max-height: 88vh; padding: 24px 28px; display: flex; flex-direction: column;">
-            <header class="modal-header" style="padding-bottom: 14px; border-bottom: 1px solid rgba(255,255,255,0.08); display: flex; justify-content: space-between; align-items: center;">
-                <div>
-                    <h2 style="font-size: 18px; margin: 0; color: white; display: flex; align-items: center; gap: 8px;">
-                        <span>📋</span>
-                        <span>Каталог моделей LLM</span>
-                    </h2>
-                    <p style="margin: 4px 0 0 0; font-size: 12px; color: var(--text-secondary);">
-                        Актуальные модели провайдеров из базы данных с поддержкой динамической синхронизации через API
-                    </p>
-                </div>
+        <div class="modal-content glass-panel settings-modal catalog-modal" role="dialog" aria-labelledby="catalog-title">
+            <header class="settings-head">
+                <h2 class="settings-title" id="catalog-title">Каталог моделей</h2>
+                <label class="catalog-search">
+                    <svg class="ic" aria-hidden="true"><use href="#i-search"/></svg>
+                    <input type="search" id="catalog-search-input" placeholder="Поиск по названию или ID" autocomplete="off">
+                </label>
+                <button type="button" id="catalog-sync-all-btn" class="btn btn-secondary btn-sm" title="Обновить списки моделей у провайдеров">
+                    <span class="spin-icon" id="catalog-sync-icon"><svg class="ic" aria-hidden="true"><use href="#i-sync"/></svg></span>
+                    <span id="catalog-sync-btn-text">Обновить</span>
+                </button>
                 <button type="button" class="close-btn" id="models-catalog-close-btn" aria-label="Закрыть">
                     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
                 </button>
             </header>
-
-            <!-- Фильтры и поиск каталога -->
-            <div style="padding: 14px 0 10px; display: flex; flex-direction: column; gap: 10px; border-bottom: 1px solid rgba(255,255,255,0.06);">
-                <div style="display: flex; gap: 10px; align-items: center;">
-                    <div style="flex: 1; position: relative;">
-                        <input type="text" id="catalog-search-input" placeholder="🔎 Поиск модели по названию, контексту или тегам..." style="width: 100%; box-sizing: border-box; padding: 8px 12px; font-size: 12.5px; background: rgba(0,0,0,0.3); border: 1px solid rgba(255,255,255,0.15); border-radius: 8px; color: white;">
-                    </div>
-                    <button type="button" id="catalog-sync-all-btn" class="btn btn-secondary" style="font-size: 12px; padding: 8px 14px; display: flex; align-items: center; gap: 6px; white-space: nowrap;">
-                        <span class="spin-icon" id="catalog-sync-icon">🔄</span>
-                        <span id="catalog-sync-btn-text">Синхронизировать всё</span>
-                    </button>
-                </div>
-
-                <!-- Табы провайдеров в каталоге -->
-                <div id="catalog-provider-tabs" style="display: flex; flex-wrap: wrap; gap: 6px;">
-                    <!-- Табы фильтрации провайдеров -->
-                </div>
+            <div class="catalog-filters" id="catalog-provider-tabs"></div>
+            <div class="settings-body catalog-body">
+                <div id="models-catalog-grid" class="catalog-list"></div>
             </div>
-
-            <!-- Сетка карточек моделей -->
-            <div class="modal-body" style="padding: 16px 0; overflow-y: auto; flex: 1;">
-                <div id="models-catalog-grid" class="models-catalog-grid">
-                    <!-- Карточки моделей -->
-                </div>
-            </div>
-
-            <footer style="padding-top: 14px; border-top: 1px solid rgba(255,255,255,0.08); display: flex; justify-content: space-between; align-items: center;">
-                <div style="font-size: 11.5px; color: var(--text-secondary);" id="catalog-stats-info">
-                    Показано: 0 моделей
-                </div>
-                <button type="button" id="models-catalog-done-btn" class="btn btn-primary" style="font-size: 13px; padding: 8px 20px;">Готово</button>
+            <footer class="settings-foot">
+                <span class="catalog-stats" id="catalog-stats-info">Показано: 0 моделей</span>
+                <button type="button" id="models-catalog-done-btn" class="btn btn-primary">Готово</button>
             </footer>
         </div>
     </div>
@@ -1054,6 +755,6 @@
     <!-- Контейнер для Toast-уведомлений -->
     <div id="toast-container" class="toast-container"></div>
 
-    <script src="/static/index.js?v=57"></script>
+    <script src="/static/index.js?v=74"></script>
 </body>
 </html>

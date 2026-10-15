@@ -2,7 +2,7 @@ from typing import Optional
 from fastapi import APIRouter, HTTPException
 from src.core.config import Config
 from src.db import database
-from src.clients.browser import HHBrowserClient
+from src.clients.factory import create_client
 from src.clients.llm import LLMAnalyzer, UNIFIED_PROVIDERS
 from src.pipeline.runner import FRESHNESS_MODES, FRESHNESS_TIERS
 from src.api.state import (
@@ -432,7 +432,7 @@ def get_available_models(provider: str = "all", free_only: bool = False):
 def get_resumes():
     """Возвращает список резюме со страницы пользователя."""
     ensure_browser_available()
-    hh_client = HHBrowserClient()
+    hh_client = create_client()
     try:
         resumes = hh_client.get_my_resumes()
     finally:

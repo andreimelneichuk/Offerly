@@ -12,7 +12,8 @@ from src.api.routes import (
     auth_router,
     settings_router,
     vacancies_router,
-    pipeline_router
+    pipeline_router,
+    platform_router
 )
 
 logger = logging.getLogger("HHWebServer")
@@ -49,6 +50,7 @@ def create_app() -> FastAPI:
     app.include_router(settings_router)
     app.include_router(vacancies_router)
     app.include_router(pipeline_router)
+    app.include_router(platform_router)
 
     # Статические файлы фронтенда
     static_dir = os.path.join(get_bundle_dir(), "static")

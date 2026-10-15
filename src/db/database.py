@@ -605,21 +605,38 @@ def get_all_processed():
 
 get_all_vacancies = get_all_processed
 
-def get_processed_paginated(status: Optional[str] = None, limit: int = 20, offset: int = 0):
+# Вакансии Хабр Карьеры хранятся с префиксом id «habr_», остальные — с hh.ru
+HABR_ID_PATTERN = "habr\\_%"
+
+
+def _filter_clause(status: Optional[str] = None, platform: Optional[str] = None):
+    """WHERE по статусу и площадке (platform=None — все площадки)."""
+    conditions, params = [], []
+    if status == "matched":
+        conditions.append("status IN ('new', 'needs_answers', 'applied', 'already_applied')")
+    elif status == "applied":
+        conditions.append("status IN ('applied', 'already_applied')")
+    elif status and status != "all":
+        conditions.append("status = ?")
+        params.append(status)
+    if platform == "habr":
+        conditions.append("id LIKE ? ESCAPE '\\'")
+        params.append(HABR_ID_PATTERN)
+    elif platform:
+        conditions.append("id NOT LIKE ? ESCAPE '\\'")
+        params.append(HABR_ID_PATTERN)
+    return (" WHERE " + " AND ".join(conditions)) if conditions else "", params
+
+
+def get_processed_paginated(status: Optional[str] = None, limit: int = 20, offset: int = 0,
+                            platform: Optional[str] = None):
     """Возвращает отфильтрованные вакансии порциями."""
     conn = _connect()
     cursor = conn.cursor()
     
     query = "SELECT id, title, company, status, match_score, analysis_reason, cover_letter, questions_data, applied_resume_id, applied_resume_title, processed_at, scores_data, analyzed_by_provider, analyzed_by_model FROM processed_vacancies"
-    params = []
-    
-    if status == "matched":
-        query += " WHERE status IN ('new', 'needs_answers', 'applied', 'already_applied')"
-    elif status == "applied":
-        query += " WHERE status IN ('applied', 'already_applied')"
-    elif status and status != "all":
-        query += " WHERE status = ?"
-        params.append(status)
+    where, params = _filter_clause(status, platform)
+    query += where
         
     query += " ORDER BY processed_at DESC LIMIT ? OFFSET ?"
     params.extend([limit, offset])
@@ -629,31 +646,22 @@ def get_processed_paginated(status: Optional[str] = None, limit: int = 20, offse
     conn.close()
     return rows
 
-def get_processed_count(status: Optional[str] = None):
+def get_processed_count(status: Optional[str] = None, platform: Optional[str] = None):
     """Возвращает количество вакансий по фильтру."""
     conn = _connect()
     cursor = conn.cursor()
     
-    query = "SELECT COUNT(*) FROM processed_vacancies"
-    params = []
-    
-    if status == "matched":
-        query += " WHERE status IN ('new', 'needs_answers', 'applied', 'already_applied')"
-    elif status == "applied":
-        query += " WHERE status IN ('applied', 'already_applied')"
-    elif status and status != "all":
-        query += " WHERE status = ?"
-        params.append(status)
-        
-    cursor.execute(query, params)
+    where, params = _filter_clause(status, platform)
+    cursor.execute("SELECT COUNT(*) FROM processed_vacancies" + where, params)
     count = cursor.fetchone()[0]
     conn.close()
     return count
 
-def get_all_counts() -> dict:
+def get_all_counts(platform: Optional[str] = None) -> dict:
     """Возвращает все счетчики одним быстрым агрегирующим запросом."""
     conn = _connect()
     cursor = conn.cursor()
+    where, params = _filter_clause(platform=platform)
     cursor.execute("""
         SELECT 
             COUNT(*),
@@ -662,8 +670,7 @@ def get_all_counts() -> dict:
             SUM(CASE WHEN status IN ('applied', 'already_applied') THEN 1 ELSE 0 END),
             SUM(CASE WHEN status = 'ignored' THEN 1 ELSE 0 END),
             SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END)
-        FROM processed_vacancies
-    """)
+        FROM processed_vacancies""" + where, params)
     row = cursor.fetchone()
     conn.close()
     if not row:

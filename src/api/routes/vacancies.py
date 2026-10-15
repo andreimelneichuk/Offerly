@@ -3,7 +3,9 @@ from typing import List, Dict, Any
 from fastapi import APIRouter, HTTPException, BackgroundTasks
 from src.core.config import Config
 from src.db import database
-from src.clients.browser import HHBrowserClient, BrowserBusyError
+from src.clients.browser import BrowserBusyError
+from src.clients.factory import create_client, get_platform
+from src.clients.habr import HabrCareerClient
 from src.clients.llm import LLMAnalyzer, QuotaExceededError
 from src.pipeline.runner import load_candidate_resumes
 from src.pipeline.processing import decide_and_apply
@@ -33,18 +35,25 @@ def _is_dry_run() -> bool:
 
 RESUME_NOT_FOUND = "Резюме не найдено ни в профиле HH, ни локально. Выберите резюме в настройках."
 
-def _require_resumes(hh_client: HHBrowserClient, target_resume_id: str) -> List[Dict[str, Any]]:
+def _require_resumes(hh_client, target_resume_id: str) -> List[Dict[str, Any]]:
     candidate_resumes = load_candidate_resumes(hh_client, target_resume_id)
     if not candidate_resumes:
         raise HTTPException(status_code=400, detail=RESUME_NOT_FOUND)
     return candidate_resumes
 
 def extract_vacancy_id_from_url(url_or_id: str) -> str:
-    """Извлекает числовой ID вакансии из URL или сырой строки."""
+    """Извлекает ID вакансии из URL или сырой строки. Вакансии Хабр Карьеры получают префикс habr_."""
     url_or_id = url_or_id.strip()
+    import re
+    habr = re.search(r'career\.habr\.com/vacancies/(\d+)', url_or_id)
+    if habr:
+        return f"{HabrCareerClient.ID_PREFIX}{habr.group(1)}"
+    if url_or_id.startswith(HabrCareerClient.ID_PREFIX):
+        return url_or_id
+    if get_platform() == "habr" and url_or_id.isdigit():
+        return f"{HabrCareerClient.ID_PREFIX}{url_or_id}"
     if url_or_id.isdigit():
         return url_or_id
-    import re
     m = re.search(r'(?:vacancy/|vacancyId=)(\d+)', url_or_id)
     if m:
         return m.group(1)
@@ -58,7 +67,8 @@ def get_jobs(status: str = "all", limit: int = 50, offset: int = 0):
     """Возвращает список обработанных вакансий порциями и общие счётчики."""
     limit = max(1, min(limit, 1000))
     offset = max(0, offset)
-    rows = database.get_processed_paginated(status=status, limit=limit, offset=offset)
+    platform = get_platform()
+    rows = database.get_processed_paginated(status=status, limit=limit, offset=offset, platform=platform)
     jobs = []
     for r in rows:
         jobs.append({
@@ -78,7 +88,7 @@ def get_jobs(status: str = "all", limit: int = 50, offset: int = 0):
             "analyzed_by_model": r[13] if len(r) > 13 else None
         })
         
-    stats = database.get_all_counts()
+    stats = database.get_all_counts(platform)
     
     return {"jobs": jobs, "stats": stats}
 
@@ -87,7 +97,7 @@ async def get_vacancy_questions(vacancy_id: str):
     """Извлекает вопросы работодателя со страницы вакансии и генерирует ИИ-ответы."""
     ensure_browser_available()
     def _fetch():
-        hh_client = HHBrowserClient()
+        hh_client = create_client()
         try:
             questions = hh_client.get_vacancy_questions(vacancy_id)
             if not questions:
@@ -117,7 +127,7 @@ async def get_vacancy_questions(vacancy_id: str):
 def apply_vacancy(payload: ApplyPayload):
     """Ручной отклик на вакансию в браузере с вопросами и сопроводительным письмом."""
     ensure_browser_available()
-    hh_client = HHBrowserClient()
+    hh_client = create_client()
     try:
         success, err_msg = hh_client.apply_to_vacancy(
             vacancy_id=payload.vacancy_id,
@@ -151,18 +161,22 @@ def apply_vacancy(payload: ApplyPayload):
 async def quick_apply(payload: QuickApplyPayload):
     """Быстрый ИИ-отклик по ссылке/ID вакансии."""
     vacancy_id = extract_vacancy_id_from_url(payload.url_or_id)
-    if not vacancy_id or not vacancy_id.isdigit():
+    is_habr_id = vacancy_id.startswith(HabrCareerClient.ID_PREFIX)
+    if not vacancy_id or not vacancy_id.removeprefix(HabrCareerClient.ID_PREFIX).isdigit():
         raise HTTPException(status_code=400, detail="Некорректная ссылка или ID вакансии")
+    if is_habr_id != (get_platform() == "habr"):
+        target = "Хабр Карьеру" if is_habr_id else "hh.ru"
+        raise HTTPException(status_code=400, detail=f"Это вакансия с другой площадки — переключитесь на {target}")
     ensure_browser_available()
 
     def _do_quick_apply():
-        hh_client = HHBrowserClient()
+        hh_client = create_client()
         try:
             candidate_resumes = _require_resumes(hh_client, _target_resume_id(payload.resume_id))
 
             details = hh_client.get_vacancy_details(vacancy_id)
             if not details or not details.get("title"):
-                raise HTTPException(status_code=404, detail=f"Вакансия {vacancy_id} не найдена на hh.ru или недоступна")
+                raise HTTPException(status_code=404, detail=f"Вакансия {vacancy_id} не найдена или недоступна")
 
             title = details.get("title", "Без названия")
             company = details.get("company", "")
@@ -252,7 +266,7 @@ async def reanalyze_vacancy(vacancy_id: str):
         raise HTTPException(status_code=409, detail="Сканирование или переоценка уже запущены, подождите")
     
     def run_reanalyze():
-        hh_client = HHBrowserClient()
+        hh_client = create_client()
         try:
             state.update_pipeline(currently_processing={
                 "id": vacancy_id,
@@ -300,7 +314,7 @@ async def generate_cover_letter_endpoint(vacancy_id: str):
     row = database.get_vacancy(vacancy_id)
 
     def _do_generate():
-        hh_client = HHBrowserClient()
+        hh_client = create_client()
         try:
             # По имени колонки: в БД, мигрированных со старых версий, порядок колонок другой
             applied_resume_id = row["applied_resume_id"] if row else None
@@ -361,15 +375,17 @@ def reanalyze_all_failed(background_tasks: BackgroundTasks):
     ensure_browser_available()
         
     # Берём снимок всех вакансий с ошибкой: повторно упавшие не попадут в этот же прогон второй раз
-    failed_count = database.get_processed_count("failed")
-    failed_rows = database.get_processed_paginated(status="failed", limit=max(failed_count, 1), offset=0)
+    # Только текущая площадка: вакансию другой площадки нечем переоценить
+    platform = get_platform()
+    failed_count = database.get_processed_count("failed", platform)
+    failed_rows = database.get_processed_paginated(status="failed", limit=max(failed_count, 1), offset=0, platform=platform)
     if not failed_rows:
         return {"status": "ok", "processed": 0, "message": "Нет вакансий со статусом Ошибка"}
     if not state.try_claim_pipeline():
         raise HTTPException(status_code=409, detail="Сканирование или переоценка уже запущены, подождите")
         
     def process_all_task(failed_rows):
-        hh_client = HHBrowserClient()
+        hh_client = create_client()
         
         stats = {
             "processed": 0,

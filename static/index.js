@@ -13,6 +13,75 @@
     };
 })();
 
+// Иконки интерфейса: один набор контурных SVG, цвет берут от текста (currentColor).
+// Спрайт вставляется в начало <body>, разметка ссылается на него через <use href="#i-имя">.
+const ICON_PATHS = {
+    list: '<path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>',
+    "check-circle": '<circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/>',
+    "x-circle": '<circle cx="12" cy="12" r="10"/><path d="m15 9-6 6M9 9l6 6"/>',
+    help: '<circle cx="12" cy="12" r="10"/><path d="M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3M12 17h.01"/>',
+    info: '<circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/>',
+    alert: '<path d="m21.7 18-8-14a2 2 0 0 0-3.4 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.7-3"/><path d="M12 9v4M12 17h.01"/>',
+    ban: '<circle cx="12" cy="12" r="10"/><path d="m4.9 4.9 14.2 14.2"/>',
+    send: '<path d="m22 2-7 20-4-9-9-4z"/><path d="M22 2 11 13"/>',
+    refresh: '<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/>',
+    sync: '<path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/>',
+    zap: '<path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/>',
+    sparkles: '<path d="m12 3 1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/><path d="M19 3v4M17 5h4M5 17v4M3 19h4"/>',
+    flask: '<path d="M9 3h6M10 3v6L4.6 18.5A1.7 1.7 0 0 0 6 21h12a1.7 1.7 0 0 0 1.4-2.5L14 9V3M7.5 15h9"/>',
+    clipboard: '<rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2M12 11h4M12 16h4M8 11h.01M8 16h.01"/>',
+    settings: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>',
+    stop: '<rect x="6" y="6" width="12" height="12" rx="2"/>',
+    building: '<rect x="4" y="2" width="16" height="20" rx="2"/><path d="M9 22v-4h6v4M8 6h.01M12 6h.01M16 6h.01M8 10h.01M12 10h.01M16 10h.01M8 14h.01M12 14h.01M16 14h.01"/>',
+    layers: '<path d="m12 2 10 5-10 5L2 7z"/><path d="m2 17 10 5 10-5M2 12l10 5 10-5"/>',
+    clock: '<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>',
+    target: '<circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/>',
+    pin: '<path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/>',
+    mail: '<rect x="2" y="4" width="20" height="16" rx="2"/><path d="m22 7-10 5L2 7"/>',
+    chart: '<path d="M3 3v18h18M7 16v-4M12 16V8M17 16v-7"/>',
+    plus: '<path d="M12 5v14M5 12h14"/>',
+    gauge: '<path d="m12 14 4-4M3.34 19a10 10 0 1 1 17.32 0"/>',
+    save: '<path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><path d="M17 21v-8H7v8M7 3v5h8"/>',
+    pen: '<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/>',
+    trash: '<path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>',
+    link: '<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>',
+    key: '<circle cx="7.5" cy="15.5" r="5.5"/><path d="m21 2-9.6 9.6M15.5 7.5l3 3L22 7l-3-3"/>',
+    search: '<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>',
+    bulb: '<path d="M9 18h6M10 22h4M15.1 14c.2-1 .7-1.7 1.4-2.5A4.7 4.7 0 0 0 18 8 6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.8 1.2 1.5 1.4 2.5"/>',
+    eye: '<path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/>',
+    lock: '<rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>',
+    copy: '<rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>',
+    file: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M16 13H8M16 17H8M10 9H8"/>',
+    cpu: '<rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M15 2v2M15 20v2M2 15h2M2 9h2M20 15h2M20 9h2M9 2v2M9 20v2"/>',
+    calendar: '<rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/>',
+    archive: '<rect x="2" y="3" width="20" height="5" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8M10 12h4"/>',
+    grip: '<path d="M9 5h.01M9 12h.01M9 19h.01M15 5h.01M15 12h.01M15 19h.01"/>',
+    chevron: '<path d="m6 9 6 6 6-6"/>',
+    external: '<path d="M15 3h6v6M10 14 21 3M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>',
+};
+
+function ic(name, cls = "") {
+    return `<svg class="ic${cls ? " " + cls : ""}" aria-hidden="true"><use href="#i-${name}"/></svg>`;
+}
+
+(function installIconSprite() {
+    const symbols = Object.entries(ICON_PATHS)
+        .map(([name, body]) => `<symbol id="i-${name}" viewBox="0 0 24 24">${body}</symbol>`)
+        .join("");
+    document.body.insertAdjacentHTML("afterbegin",
+        `<svg xmlns="http://www.w3.org/2000/svg" style="position:absolute;width:0;height:0;overflow:hidden" aria-hidden="true">${symbols}</svg>`);
+})();
+
+// Метка провайдера ИИ: первая буква названия в кружке вместо эмодзи
+function providerMark(p, cls = "") {
+    const name = providerCleanName(p);
+    return `<span class="pv-mark${cls ? " " + cls : ""}">${escapeHtml((name[0] || "?").toUpperCase())}</span>`;
+}
+
+function providerCleanName(p) {
+    return (p && (p.name || "").replace(/^[\p{Extended_Pictographic}☀-➿️\s]+/u, "").trim()) || (p && (p.name || p.id)) || "";
+}
+
 // Глобальное состояние
 let currentJobs = [];
 let userSettings = {};
@@ -32,7 +101,8 @@ let currentCatalogProviderFilter = "all";
 let currentDetailProviderId = null;
 let currentDetailKeys = [];
 let currentDetailKeysData = []; // [{ key, masked, status, reason, detail, latency_ms }]
-let currentProviderStatusFilter = "all"; // "all" | "active" | "rate_limited" | "unconfigured"
+let expandedProviderId = null; // провайдер, чья строка раскрыта в окне настроек
+const motionOk = () => !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 let currentDetailIsCustom = false;
 
@@ -111,33 +181,228 @@ document.addEventListener("DOMContentLoaded", () => {
     initLiquidGlassInteractivity();
 });
 
+// ===== Площадка (hh.ru / Хабр Карьера) и оформление =====
+const PLATFORM_UI = {
+    hh: {
+        name: "hh.ru",
+        login: "Войти в hh.ru",
+        user: "Пользователь hh.ru",
+        resumeLabel: "Резюме",
+        queries: "Пусто — все рекомендации hh.ru",
+        quick: "Вставьте ссылку на вакансию hh.ru — ИИ разберёт её и напишет письмо",
+        vacancyUrl: id => `https://hh.ru/vacancy/${id}`,
+    },
+    habr: {
+        name: "Хабр Карьера",
+        login: "Войти через Хабр",
+        user: "Пользователь Хабра",
+        resumeLabel: "Профиль",
+        queries: "Пусто — по навыкам профиля",
+        quick: "Вставьте ссылку на вакансию career.habr.com — ИИ разберёт её и напишет письмо",
+        vacancyUrl: id => `https://career.habr.com/vacancies/${String(id).replace(/^habr_/, "")}`,
+    },
+};
+let currentPlatform = document.documentElement.dataset.platform === "habr" ? "habr" : "hh";
+let platformSwitching = false;
+
+function pfUi(platform = currentPlatform) {
+    return PLATFORM_UI[platform] || PLATFORM_UI.hh;
+}
+
+// Ссылка на вакансию по её id: у вакансий Хабра id с префиксом habr_
+function vacancyUrl(id) {
+    return pfUi(String(id).startsWith("habr_") ? "habr" : "hh").vacancyUrl(id);
+}
+
+// Бегунок сегментного переключателя переезжает под активную кнопку
+function moveSegThumb(seg) {
+    const btn = seg && seg.querySelector("button.active");
+    const thumb = seg && seg.querySelector(".seg-thumb");
+    if (!btn || !thumb || !btn.offsetWidth) return;
+    thumb.style.width = `${btn.offsetWidth}px`;
+    thumb.style.transform = `translateX(${btn.offsetLeft}px)`;
+}
+
+function allSegs() {
+    return document.querySelectorAll(".seg");
+}
+
+function applyPlatform(platform) {
+    currentPlatform = platform === "habr" ? "habr" : "hh";
+    document.documentElement.dataset.platform = currentPlatform;
+    try { localStorage.setItem("platform", currentPlatform); } catch (e) {}
+    const ui = pfUi();
+    document.querySelectorAll("#platform-switch button").forEach(b => {
+        const on = b.dataset.p === currentPlatform;
+        b.classList.toggle("active", on);
+        b.setAttribute("aria-selected", on);
+    });
+    moveSegThumb(document.getElementById("platform-switch"));
+    document.getElementById("queries-input").placeholder = ui.queries;
+    document.getElementById("quick-apply-url-input").placeholder = ui.quick;
+    document.getElementById("resume-label").textContent = ui.resumeLabel;
+    const loginBtn = document.getElementById("login-btn");
+    if (!loginBtn.hasAttribute("disabled")) loginBtn.textContent = ui.login;
+    // На Хабре нет вопросов работодателя — уходим со скрытой вкладки «Вопросы»
+    if (currentPlatform === "habr" && currentFilter === "needs_answers") {
+        document.querySelector('.stat-filter-btn[data-filter="all"]')?.click();
+    }
+}
+
+// Площадка хранится на сервере; локальная копия нужна только чтобы не мигали цвета при загрузке
+async function syncPlatform() {
+    try {
+        const response = await fetch("/api/platform");
+        if (!response.ok) return;
+        const data = await response.json();
+        applyPlatform(data.platform);
+        document.getElementById("remote-toggle").checked = !!(data.habr && data.habr.remote_only);
+    } catch (e) {
+        console.error("Error loading platform:", e);
+    }
+}
+
+function jobsCacheKey(name) {
+    return `${name}_${currentPlatform}`;
+}
+
+function restoreJobsCache() {
+    const cachedJobs = localStorage.getItem(jobsCacheKey("cached_jobs"));
+    const cachedStats = localStorage.getItem(jobsCacheKey("cached_stats"));
+    if (cachedJobs && cachedStats && currentFilter === "all") {
+        try {
+            currentJobs = JSON.parse(cachedJobs);
+            renderJobsList(false); // рендерим без очистки
+            renderStatsDom(JSON.parse(cachedStats));
+            return true;
+        } catch (e) {
+            console.error("Error parsing cached state", e);
+        }
+    }
+    renderSkeletons();
+    setStatsLoading(true);
+    return false;
+}
+
+async function switchPlatform(platform) {
+    if (platform === currentPlatform || platformSwitching) return;
+    platformSwitching = true;
+    const switchEl = document.getElementById("platform-switch");
+    switchEl.querySelectorAll("button").forEach(b => b.setAttribute("disabled", "true"));
+    try {
+        const response = await fetch("/api/platform", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ platform }),
+        });
+        if (!response.ok) {
+            const data = await response.json().catch(() => ({}));
+            showToast(data.detail || "Не удалось переключить площадку", "error");
+            return;
+        }
+        applyPlatform(platform);
+        // Аккаунт и вакансии у каждой площадки свои — показываем их заново
+        document.getElementById("user-info").classList.add("hide");
+        document.getElementById("login-btn").classList.add("hide");
+        const statusText = document.getElementById("auth-status-text");
+        statusText.textContent = "Проверка подключения…";
+        statusText.classList.remove("hide");
+        const resumeSelect = document.getElementById("resume-select");
+        resumeSelect.innerHTML = '<option value="">Загрузка резюме...</option>';
+        resumeSelect.disabled = true;
+        currentOffset = 0;
+        const hasCache = restoreJobsCache();
+        await Promise.all([
+            checkStatus(),
+            loadJobs(!hasCache),
+            loadResumesDropdown(userSettings.resume_id),
+        ]);
+    } catch (e) {
+        console.error("Error switching platform:", e);
+        showToast("Не удалось переключить площадку", "error");
+    } finally {
+        switchEl.querySelectorAll("button").forEach(b => b.removeAttribute("disabled"));
+        platformSwitching = false;
+    }
+}
+
+async function saveHabrOptions() {
+    const toggle = document.getElementById("remote-toggle");
+    try {
+        const response = await fetch("/api/habr/options", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ remote_only: toggle.checked }),
+        });
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    } catch (e) {
+        console.error("Error saving Habr options:", e);
+        toggle.checked = !toggle.checked;
+        showToast("Не удалось сохранить фильтр удалёнки", "error");
+    }
+}
+
+// Оформление: светлая / тёмная / как в системе. Выбор хранится в браузере.
+const systemLightQuery = matchMedia("(prefers-color-scheme: light)");
+let appearanceMode = "system";
+
+function applyAppearance(animate) {
+    const resolved = appearanceMode === "system" ? (systemLightQuery.matches ? "light" : "dark") : appearanceMode;
+    const root = document.documentElement;
+    if (animate && root.dataset.theme !== resolved) {
+        root.classList.add("theme-anim");
+        setTimeout(() => root.classList.remove("theme-anim"), 350);
+    }
+    root.dataset.theme = resolved;
+    document.querySelectorAll("#theme-switch button").forEach(b => {
+        const on = b.dataset.v === appearanceMode;
+        b.classList.toggle("active", on);
+        b.setAttribute("aria-checked", on);
+    });
+    moveSegThumb(document.getElementById("theme-switch"));
+}
+
+function initAppearance() {
+    try { appearanceMode = localStorage.getItem("appearance") || "system"; } catch (e) {}
+    if (!["light", "dark", "system"].includes(appearanceMode)) appearanceMode = "system";
+    applyAppearance(false);
+    document.querySelectorAll("#theme-switch button").forEach(b => b.addEventListener("click", () => {
+        appearanceMode = b.dataset.v;
+        try { localStorage.setItem("appearance", appearanceMode); } catch (e) {}
+        applyAppearance(true);
+    }));
+    systemLightQuery.addEventListener("change", () => {
+        if (appearanceMode === "system") applyAppearance(true);
+    });
+    document.querySelectorAll("#platform-switch button").forEach(b => {
+        b.addEventListener("click", () => switchPlatform(b.dataset.p));
+    });
+    document.getElementById("remote-toggle").addEventListener("change", saveHabrOptions);
+    window.addEventListener("resize", () => allSegs().forEach(moveSegThumb));
+    // Шрифты меняют ширину кнопок — выставляем бегунки после загрузки, затем включаем анимации
+    document.fonts.ready.then(() => {
+        allSegs().forEach(moveSegThumb);
+        requestAnimationFrame(() => {
+            allSegs().forEach(sg => sg.classList.remove("no-anim"));
+            document.documentElement.classList.remove("boot");
+        });
+    });
+}
+
 let settingsLoaded = false;
 let settingsLoading = null; // промис идущей загрузки настроек, чтобы не запускать её параллельно
 
 async function initApp() {
     setupEventListeners();
+    initAppearance();
+    applyPlatform(currentPlatform);
+    // Кэш вакансий раньше был общим, теперь он свой у каждой площадки
+    localStorage.removeItem("cached_jobs");
+    localStorage.removeItem("cached_stats");
+    await syncPlatform();
     
     // Мгновенно восстанавливаем закэшированное состояние
-    const cachedJobs = localStorage.getItem("cached_jobs");
-    const cachedStats = localStorage.getItem("cached_stats");
-    
-    let hasCache = false;
-    if (cachedJobs && cachedStats) {
-        try {
-            currentJobs = JSON.parse(cachedJobs);
-            const stats = JSON.parse(cachedStats);
-            renderJobsList(false); // рендерим без очистки
-            renderStatsDom(stats);
-            hasCache = true;
-        } catch (e) {
-            console.error("Error parsing cached state", e);
-        }
-    }
-    
-    if (!hasCache) {
-        renderSkeletons();
-        setStatsLoading(true);
-    }
+    const hasCache = restoreJobsCache();
     
     // Вакансии и статус не ждут настроек: loadSettings тянет модели у провайдеров и резюме
     // через браузер, это может занимать десятки секунд
@@ -230,7 +495,7 @@ function setupEventListeners() {
             // Обновляем заголовок секции
             const titleEl = document.getElementById("current-filter-title");
             if (titleEl) {
-                const labelText = targetCard.querySelector(".stat-label")?.textContent?.replace(" ↺", "").replace(" ❓", "").trim() || "Все";
+                const labelText = targetCard.querySelector(".stat-label")?.textContent?.trim() || "Все";
                 titleEl.textContent = `Обработанные вакансии: ${labelText}`;
             }
             
@@ -266,17 +531,17 @@ function setupEventListeners() {
                 } else if (response.ok && data.status === "ok") {
                     showToast(data.message || "Нет вакансий для переоценки", "info");
                     reanalyzeAllBtn.removeAttribute("disabled");
-                    reanalyzeAllBtn.textContent = "↺ Переоценить все ошибки";
+                    reanalyzeAllBtn.innerHTML = `${ic("refresh")} Переоценить все ошибки`;
                 } else {
                     showToast("Ошибка: " + (data.detail || data.message || "не удалось запустить переоценку."), "error");
                     reanalyzeAllBtn.removeAttribute("disabled");
-                    reanalyzeAllBtn.textContent = "↺ Переоценить все ошибки";
+                    reanalyzeAllBtn.innerHTML = `${ic("refresh")} Переоценить все ошибки`;
                 }
             } catch (e) {
                 console.error("Error reanalyzing all failed:", e);
                 showToast("Сетевая ошибка при запуске переоценки.", "error");
                 reanalyzeAllBtn.removeAttribute("disabled");
-                reanalyzeAllBtn.textContent = "↺ Переоценить все ошибки";
+                reanalyzeAllBtn.innerHTML = `${ic("refresh")} Переоценить все ошибки`;
             }
         });
     }
@@ -371,57 +636,16 @@ function setupEventListeners() {
         }
     }
 
-    // Переключение вкладок в модальном окне настроек LLM
-    const tabModelsBtn = document.getElementById("llm-tab-btn-models");
-    const tabPromptBtn = document.getElementById("llm-tab-btn-prompt");
-    const tabModelsContent = document.getElementById("llm-tab-content-models");
-    const tabPromptContent = document.getElementById("llm-tab-content-prompt");
+    // Вкладки окна настроек — сегментный переключатель, как площадка и тема
+    document.querySelectorAll("#settings-tabs button").forEach(btn => {
+        btn.addEventListener("click", () => switchSettingsTab(btn.dataset.tab));
+    });
 
-    function switchLlmTab(tab) {
-        if (tab === "prompt") {
-            if (tabPromptBtn) {
-                tabPromptBtn.classList.add("btn-primary");
-                tabPromptBtn.classList.remove("btn-secondary");
-            }
-            if (tabModelsBtn) {
-                tabModelsBtn.classList.remove("btn-primary");
-                tabModelsBtn.classList.add("btn-secondary");
-            }
-            if (tabPromptContent) tabPromptContent.style.display = "block";
-            if (tabModelsContent) tabModelsContent.style.display = "none";
-            if (promptEditor) setTimeout(() => promptEditor.focus(), 50);
-        } else {
-            if (tabModelsBtn) {
-                tabModelsBtn.classList.add("btn-primary");
-                tabModelsBtn.classList.remove("btn-secondary");
-            }
-            if (tabPromptBtn) {
-                tabPromptBtn.classList.remove("btn-primary");
-                tabPromptBtn.classList.add("btn-secondary");
-            }
-            if (tabModelsContent) tabModelsContent.style.display = "block";
-            if (tabPromptContent) tabPromptContent.style.display = "none";
-        }
-    }
+    if (closeSystemSettingsBtn) closeSystemSettingsBtn.addEventListener("click", closeSystemSettings);
+    if (cancelSystemSettingsBtn) cancelSystemSettingsBtn.addEventListener("click", closeSystemSettings);
 
-    if (tabModelsBtn) {
-        tabModelsBtn.addEventListener("click", () => switchLlmTab("models"));
-    }
-    if (tabPromptBtn) {
-        tabPromptBtn.addEventListener("click", () => switchLlmTab("prompt"));
-    }
-
-    if (closeSystemSettingsBtn && systemSettingsModal) {
-        closeSystemSettingsBtn.addEventListener("click", () => {
-            systemSettingsModal.classList.add("hide");
-        });
-    }
-
-    if (cancelSystemSettingsBtn && systemSettingsModal) {
-        cancelSystemSettingsBtn.addEventListener("click", () => {
-            systemSettingsModal.classList.add("hide");
-        });
-    }
+    const postfixPreviewInput = document.getElementById("sys-cover-letter-postfix");
+    if (postfixPreviewInput) postfixPreviewInput.addEventListener("input", updatePostfixPreview);
 
     if (resetPromptBtn) {
         resetPromptBtn.addEventListener("click", async () => {
@@ -509,10 +733,8 @@ function setupEventListeners() {
         acpSaveBtn.addEventListener("click", () => saveCustomProvider());
     }
 
-    // Детальное модальное окно провайдера
-    const pdmCloseBtn = document.getElementById("pdm-close-btn");
+    // Панель провайдера, раскрытая в его строке
     const pdmCancelBtn = document.getElementById("pdm-cancel-btn");
-    const pdmModal = document.getElementById("provider-detail-modal");
     const pdmSaveBtn = document.getElementById("pdm-save-btn");
     const pdmDeleteBtn = document.getElementById("pdm-delete-btn");
     const pdmTempSlider = document.getElementById("pdm-temperature");
@@ -521,17 +743,9 @@ function setupEventListeners() {
     const pdmNewKeyInput = document.getElementById("pdm-new-key-input");
     const pdmSyncBtn = document.getElementById("pdm-sync-models-btn");
 
-    if (pdmCloseBtn && pdmModal) {
-        pdmCloseBtn.addEventListener("click", () => {
-            pdmModal.classList.add("hide");
-            renderProvidersCards();
-            updateDashboardAiStatus();
-        });
-    }
-    if (pdmCancelBtn && pdmModal) {
+    if (pdmCancelBtn) {
         pdmCancelBtn.addEventListener("click", () => {
-            pdmModal.classList.add("hide");
-            renderProvidersCards();
+            collapseProviderPanel();
             updateDashboardAiStatus();
         });
     }
@@ -543,7 +757,7 @@ function setupEventListeners() {
     const sysFallbackToggle = document.getElementById("sys-fallback-toggle");
     if (sysFallbackToggle) {
         sysFallbackToggle.addEventListener("change", async () => {
-            renderProviderOrderList();
+            renderProvidersCards();
             try {
                 const res = await fetch("/api/system-settings", {
                     method: "POST",
@@ -607,9 +821,7 @@ function setupEventListeners() {
     if (pdmSyncBtn) {
         pdmSyncBtn.addEventListener("click", async () => {
             const syncIcon = document.getElementById("pdm-sync-icon");
-            const syncText = document.getElementById("pdm-sync-btn-text");
             if (syncIcon) syncIcon.classList.add("spinning");
-            if (syncText) syncText.textContent = "Синхронизация...";
             try {
                 const res = await fetch("/api/models/sync", {
                     method: "POST",
@@ -651,7 +863,6 @@ function setupEventListeners() {
                 showToast("Сетевая ошибка при синхронизации", "error");
             } finally {
                 if (syncIcon) syncIcon.classList.remove("spinning");
-                if (syncText) syncText.textContent = "Синхронизировать с API";
             }
         });
     }
@@ -668,15 +879,11 @@ function setupEventListeners() {
         probeAllProvidersBtn.addEventListener("click", () => probeAllProviders());
     }
 
-    // Фильтры карточек по статусам
-    setupProviderFilterPills();
-
     // База ответов профиля (FAQ)
     const openProfileAnswersBtn = document.getElementById("open-profile-answers-btn");
     const profileAnswersModal = document.getElementById("profile-answers-modal");
     const closeProfileAnswersBtn = document.getElementById("profile-answers-close-btn");
     const cancelProfileAnswersBtn = document.getElementById("profile-answers-cancel-btn");
-    const saveNewAnswerBtn = document.getElementById("save-new-answer-btn");
 
     if (openProfileAnswersBtn) {
         openProfileAnswersBtn.addEventListener("click", () => {
@@ -696,12 +903,6 @@ function setupEventListeners() {
         });
     }
 
-    if (saveNewAnswerBtn) {
-        saveNewAnswerBtn.addEventListener("click", async () => {
-            await saveNewProfileAnswer();
-        });
-    }
-
     // Обработчик вставки переменных в промпт по клику на тег
     const varTags = document.querySelectorAll(".prompt-var-tag");
     varTags.forEach(tag => {
@@ -713,21 +914,34 @@ function setupEventListeners() {
         });
     });
 
-    // Универсальное закрытие модальных окон по клику на фон (backdrop)
+    // Все окна закрываются одинаково: по фону и Escape закрывается только верхнее,
+    // через его собственную кнопку — чтобы сработала его логика закрытия
+    const topModal = () => {
+        let top = null, topZ = -Infinity;
+        document.querySelectorAll(".modal:not(.hide)").forEach(m => {
+            const z = parseInt(getComputedStyle(m).zIndex, 10) || 0;
+            if (z >= topZ) { top = m; topZ = z; }
+        });
+        return top;
+    };
+    const closeModal = (m) => {
+        if (!m || m.id === "confirm-modal") return; // у подтверждения свои обработчики
+        const btn = m.querySelector(".close-btn:not(a), [id$='-close-btn']");
+        if (btn) btn.click();
+        else m.classList.add("hide");
+    };
     document.querySelectorAll(".modal").forEach(m => {
+        let downOnBackdrop = false;
+        m.addEventListener("mousedown", (e) => { downOnBackdrop = e.target === m; });
         m.addEventListener("click", (e) => {
-            if (e.target === m) {
-                m.classList.add("hide");
-            }
+            // Выделение текста, отпущенное за краем окна, — не клик по фону
+            if (e.target === m && downOnBackdrop && topModal() === m) closeModal(m);
         });
     });
-
-    // Закрытие активного модального окна по нажатию клавиши Escape
     document.addEventListener("keydown", (e) => {
-        if (e.key === "Escape") {
-            const visibleModals = document.querySelectorAll(".modal:not(.hide)");
-            visibleModals.forEach(m => m.classList.add("hide"));
-        }
+        if (e.key !== "Escape" || e.defaultPrevented) return;
+        const m = topModal();
+        if (m) closeModal(m);
     });
 }
 
@@ -747,20 +961,22 @@ async function triggerBrowserLogin() {
         } else {
             showToast("Не удалось запустить браузер.", "error");
             loginBtn.removeAttribute("disabled");
-            loginBtn.textContent = "Войти в hh.ru";
+            loginBtn.textContent = pfUi().login;
         }
     } catch (e) {
         console.error("Error triggering browser login:", e);
         loginBtn.removeAttribute("disabled");
-        loginBtn.textContent = "Войти в hh.ru";
+        loginBtn.textContent = pfUi().login;
     }
 }
 
-// Проверка статуса подключения к hh.ru
+// Проверка статуса подключения к площадке (hh.ru или Хабр Карьера)
 async function checkStatus() {
     try {
         const response = await fetch("/api/status");
         const data = await response.json();
+        // Ответ, пришедший во время переключения, относится к прежней площадке
+        if (data.platform && data.platform !== currentPlatform) return;
         
         if (!settingsLoaded && !settingsLoading) {
             await loadSettings();
@@ -803,14 +1019,29 @@ async function checkStatus() {
             
             // Наполняем ФИО
             const u = data.user;
-            const fullName = u.first_name || "Пользователь HH";
+            const fullName = [u.first_name, u.last_name].filter(Boolean).join(" ") || pfUi().user;
             document.getElementById("user-fullname").textContent = fullName;
             document.getElementById("user-email-addr").textContent = u.email || "";
             userInfo.title = [fullName, u.email].filter(Boolean).join(" · ");
             
             // Инициалы
             const initials = fullName.split(" ").slice(0, 2).map(w => w[0] || "").join("").toUpperCase();
-            document.getElementById("user-initials").textContent = initials || "HH";
+            document.getElementById("user-initials").textContent = initials || "?";
+
+            // Аватар площадки поверх инициалов, если он есть
+            const avatarBox = document.querySelector("#user-info .user-avatar");
+            let avatarImg = avatarBox.querySelector("img");
+            if (typeof u.avatar === "string" && u.avatar.startsWith("data:image/")) {
+                if (!avatarImg) {
+                    avatarImg = document.createElement("img");
+                    avatarImg.alt = "";
+                    avatarImg.onerror = () => avatarImg.remove();
+                    avatarBox.appendChild(avatarImg);
+                }
+                if (avatarImg.src !== u.avatar) avatarImg.src = u.avatar;
+            } else if (avatarImg) {
+                avatarImg.remove();
+            }
             
             // Подгружаем настройки только при первой загрузке
             if (!settingsLoaded) {
@@ -836,15 +1067,16 @@ async function checkStatus() {
             userInfo.classList.add("hide");
             botStatusDot.classList.remove("active");
             startBtn.setAttribute("disabled", "true");
-            startBtn.title = "Для запуска необходимо войти в аккаунт HH.ru";
+            startBtn.title = `Для запуска необходимо войти в аккаунт ${pfUi().name}`;
             
+            if (data.login_error) showToast(data.login_error, "error");
             if (data.login_active) {
                 loginBtn.setAttribute("disabled", "true");
                 loginBtn.textContent = "Браузер входа открыт...";
                 loginBtn.title = "Пройдите вход в открывшемся окне браузера и закройте его";
             } else {
                 loginBtn.removeAttribute("disabled");
-                loginBtn.textContent = "Войти в hh.ru";
+                loginBtn.textContent = pfUi().login;
                 loginBtn.title = "Авторизация отсутствует. Нажмите, чтобы открыть браузер для входа";
             }
         }
@@ -1033,21 +1265,6 @@ function updateDashboardAiStatus() {
     }).join("");
 }
 
-// Настройка интерактивных фильтров по статусам провайдеров
-function setupProviderFilterPills() {
-    const container = document.getElementById("provider-status-filters");
-    if (!container) return;
-    const pills = container.querySelectorAll(".provider-filter-pill");
-    pills.forEach(pill => {
-        pill.onclick = () => {
-            pills.forEach(p => p.classList.remove("active"));
-            pill.classList.add("active");
-            currentProviderStatusFilter = pill.getAttribute("data-status-filter") || "all";
-            renderProvidersCards();
-        };
-    });
-}
-
 // Проверка всех настроенных провайдеров
 async function probeAllProviders() {
     const btn = document.getElementById("probe-all-providers-btn");
@@ -1082,220 +1299,372 @@ async function probeAllProviders() {
     }
 }
 
-// Создание элемента карточки провайдера
-function createProviderCardElement(p) {
-    const isPrimary = !!p.is_primary;
-    const opStatus = p.operational_status || "unconfigured";
-    const statusInfo = p.status_info || {};
+// Список провайдеров в окне настроек: подключённые — очередью строк, остальные — свёрнутыми чипами
+function providerKeysCount(p) {
+    return p.keys_count !== undefined ? p.keys_count : (p.api_keys ? p.api_keys.length : 0);
+}
 
-    const card = document.createElement("div");
-    card.className = `provider-card ${isPrimary ? 'primary' : ''} ${!p.is_enabled ? 'disabled' : ''} status-${opStatus}`;
-    card.setAttribute("data-provider-id", p.id);
+// Подключён — есть ключи; свой провайдер считается подключённым и без ключа (локальным моделям он не нужен)
+function providerIsConnected(p) {
+    return providerKeysCount(p) > 0 || !!p.is_custom;
+}
 
-    const keysCount = p.keys_count !== undefined ? p.keys_count : (p.api_keys ? p.api_keys.length : 0);
+function pluralKeys(n) {
+    const m10 = n % 10, m100 = n % 100;
+    if (m10 === 1 && m100 !== 11) return `${n} ключ`;
+    if (m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14)) return `${n} ключа`;
+    return `${n} ключей`;
+}
 
-    // Определяем индикаторы и бейдж статуса
-    let dotClass = "gray";
-    let statusBadgeClass = "status-unconfigured";
-    let statusText = "Не настроен";
-
-    if (!p.is_enabled) {
-        dotClass = "red";
-        statusBadgeClass = "status-disabled";
-        statusText = "Отключен";
-    } else if (opStatus === "active") {
-        dotClass = "green";
-        statusBadgeClass = "status-active";
-        const avail = statusInfo.available_keys_count !== undefined ? statusInfo.available_keys_count : keysCount;
-        statusText = `Активен (${avail} кл.)`;
-    } else if (opStatus === "rate_limited") {
-        dotClass = "amber";
-        statusBadgeClass = "status-rate_limited";
-        const until = formatRetryTime(statusInfo.retry_at);
-        statusText = until ? `Лимит до ${until}` : "Лимит исчерпан (429)";
-    } else if (opStatus === "error" || opStatus === "unavailable") {
-        dotClass = "red";
-        statusBadgeClass = "status-error";
-        statusText = "Ошибка";
-    } else {
-        dotClass = "gray";
-        statusBadgeClass = "status-unconfigured";
-        statusText = "Не настроен";
+// Роль и состояние в очереди: основной / резерв / лимит / ошибка / отключён
+function providerRowTag(p, idx, fallbackOn) {
+    const info = p.status_info || {};
+    if (p.is_enabled === false) return { text: "отключён", cls: "" };
+    if (idx > 0 && !fallbackOn) return { text: "не используется", cls: "", title: "Fallback выключен — работает только первый в очереди" };
+    switch (p.operational_status) {
+        case "active":
+            return { text: idx === 0 ? "основной" : "резерв", cls: "ok" };
+        case "rate_limited": {
+            const until = formatRetryTime(info.retry_at);
+            return { text: until ? `лимит до ${until}` : "лимит", cls: "warn" };
+        }
+        case "error":
+        case "unavailable":
+            return { text: "ошибка", cls: "err", title: info.message || "" };
+        default:
+            return { text: "не проверен", cls: "" };
     }
+}
 
-    // Заметка / подсказка внутри карточки
-    let noticeHtml = "";
-    if (!p.is_enabled) {
-        noticeHtml = `<div class="provider-card-notice muted"><span>🔴</span> <span>Провайдер отключен в настройках</span></div>`;
-    } else if (opStatus === "rate_limited") {
-        noticeHtml = `<div class="provider-card-notice warning"><span>⚠️</span> <span>Лимиты исчерпаны (429). Ротация переключит на fallback.</span></div>`;
-    } else if (opStatus === "error" || opStatus === "unavailable") {
-        noticeHtml = `<div class="provider-card-notice error" style="background: rgba(239, 68, 68, 0.1); border: 1px solid rgba(239, 68, 68, 0.25); color: #fca5a5;"><span>❌</span> <span>${escapeHtml(statusInfo.message || 'Ошибка валидации ключа или модели. Нажмите для настройки.')}</span></div>`;
-    } else if (opStatus === "unconfigured") {
-        noticeHtml = `<div class="provider-card-notice muted"><span>➕</span> <span>Ключи не добавлены. Нажмите для ввода.</span></div>`;
-    } else if (opStatus === "active") {
-        noticeHtml = `<div class="provider-card-notice success"><span>✓</span> <span>Готов к анализу вакансий (ротация активна)</span></div>`;
-    }
+function createProviderRow(p, idx, connected, fallbackOn) {
+    const open = expandedProviderId === p.id;
+    const queued = idx >= 0;
+    const tag = queued ? providerRowTag(p, idx, fallbackOn) : null;
+    const keys = providerKeysCount(p);
+    const muted = queued && (p.is_enabled === false || (idx > 0 && !fallbackOn));
 
-    const providerIcon = p.icon || (p.name && p.name.match(/^[\p{Emoji}\u2600-\u27BF]/u) ? p.name.match(/^[\p{Emoji}\u2600-\u27BF]/u)[0] : (p.id === 'openrouter' ? '🌐' : (p.id === 'groq' ? '⚡' : (p.id === 'gemini' ? '✨' : (p.id === 'mistral' ? '🌊' : (p.id === 'cerebras' ? '🧠' : '⚡'))))));
-    const cleanName = (p.name || '').replace(/^[\p{Emoji}\u2600-\u27BF\s]+/u, '').trim() || p.name || p.id;
-
-    card.innerHTML = `
-        <div class="provider-card-header">
-            <div class="provider-card-title-wrap">
-                <span class="provider-card-icon">${providerIcon}</span>
-                <div>
-                    <div class="provider-card-name">${escapeHtml(cleanName)}</div>
-                    <div style="font-size: 10px; color: var(--text-secondary); text-transform: uppercase; letter-spacing: 0.05em;">
-                        ${p.is_custom ? 'Кастомный OpenAI' : (p.protocol || 'API')}
-                    </div>
-                </div>
-            </div>
-            <div class="provider-card-badges">
-                ${isPrimary ? '<span class="glass-badge badge-def" style="background: rgba(99, 102, 241, 0.25); color: #a5b4fc;">★ Основной</span>' : ''}
-                <div class="provider-status-badge ${statusBadgeClass}">
-                    <span class="status-dot ${dotClass}"></span>
-                    <span>${escapeHtml(statusText)}</span>
-                </div>
-            </div>
+    const row = document.createElement("div");
+    row.className = "pv-row" + (open ? " open" : "") + (idx === 0 ? " primary" : "") + (muted ? " muted" : "");
+    row.dataset.id = p.id;
+    row.innerHTML = `
+        <div class="pv-row-head" role="button" tabindex="0" aria-expanded="${open}" ${queued ? 'draggable="true"' : ""}>
+            ${queued ? `<span class="pv-grip" title="Перетащите, чтобы поменять порядок">${ic("grip")}</span><span class="pv-num">${idx + 1}</span>` : ""}
+            ${providerMark(p)}
+            <span class="pv-row-main">
+                <span class="pv-row-name">${escapeHtml(providerCleanName(p))}</span>
+                <span class="pv-row-model">${escapeHtml(p.active_model || p.default_model || "")}</span>
+            </span>
+            ${tag ? `<span class="pv-tag ${tag.cls}"${tag.title ? ` title="${escapeHtml(tag.title)}"` : ""}>${escapeHtml(tag.text)}</span>` : ""}
+            ${keys > 0 ? `<span class="pv-tag">${pluralKeys(keys)}</span>` : ""}
+            <span class="pv-chevron">${ic("chevron")}</span>
         </div>
+        <div class="pv-row-body"></div>`;
 
-        <div class="provider-card-desc">
-            ${escapeHtml(p.description || 'OpenAI-совместимый эндпоинт')}
-        </div>
-
-        ${noticeHtml}
-
-        <div class="provider-card-meta">
-            <div class="provider-card-model" title="Активная модель: ${escapeHtml(p.active_model || p.default_model || 'не выбрана')}">
-                <span>🤖</span>
-                <span>${escapeHtml(p.active_model || p.default_model || 'не выбрана')}</span>
-            </div>
-            <div style="display: flex; align-items: center; gap: 8px;">
-                <span style="color: #60a5fa; font-size: 10.5px; font-weight: 600;">T: ${p.temperature !== undefined ? Number(p.temperature).toFixed(2) : '0.20'}</span>
-                <span class="provider-card-action">Настроить ⚙️</span>
-            </div>
-        </div>
-    `;
-
-    card.addEventListener("click", () => {
-        openProviderDetailModal(p.id);
+    const head = row.querySelector(".pv-row-head");
+    head.addEventListener("click", () => toggleProviderRow(p.id));
+    head.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            toggleProviderRow(p.id);
+        }
     });
+    if (!queued) return row;
 
-    return card;
-}
-
-// Отрисовка секции провайдеров со своим заголовком и подсеткой
-function renderProviderSection(title, count, badgeClass, subtitle, dotClass, providerList) {
-    const sec = document.createElement("div");
-    sec.className = "providers-section";
-
-    const header = document.createElement("div");
-    header.className = "providers-section-header";
-    header.innerHTML = `
-        <div class="providers-section-title-wrap">
-            <span class="status-dot ${dotClass}"></span>
-            <span class="providers-section-title">${escapeHtml(title)}</span>
-            <span class="providers-section-badge ${badgeClass}">${count}</span>
-        </div>
-        <div class="providers-section-subtitle">${escapeHtml(subtitle)}</div>
-    `;
-    sec.appendChild(header);
-
-    const subgrid = document.createElement("div");
-    subgrid.className = "providers-cards-subgrid";
-    providerList.forEach(p => {
-        subgrid.appendChild(createProviderCardElement(p));
+    // Перетаскивание меняет очередь; сохраняется сразу
+    const list = document.getElementById("providers-list");
+    head.addEventListener("dragstart", (e) => {
+        row.classList.add("dragging");
+        e.dataTransfer.effectAllowed = "move";
+        e.dataTransfer.setData("text/plain", p.id);
     });
-    sec.appendChild(subgrid);
-
-    return sec;
+    head.addEventListener("dragend", () => {
+        row.classList.remove("dragging");
+        list.querySelectorAll(".drop-before, .drop-after").forEach(el => el.classList.remove("drop-before", "drop-after"));
+    });
+    row.addEventListener("dragover", (e) => {
+        e.preventDefault();
+        const rect = row.getBoundingClientRect();
+        const after = e.clientY > rect.top + rect.height / 2;
+        row.classList.toggle("drop-after", after);
+        row.classList.toggle("drop-before", !after);
+    });
+    row.addEventListener("dragleave", () => row.classList.remove("drop-before", "drop-after"));
+    row.addEventListener("drop", (e) => {
+        e.preventDefault();
+        const draggedId = e.dataTransfer.getData("text/plain");
+        const after = row.classList.contains("drop-after");
+        row.classList.remove("drop-before", "drop-after");
+        if (!draggedId || draggedId === p.id) return;
+        const ids = connected.map(x => x.id).filter(id => id !== draggedId);
+        if (!ids.includes(p.id)) return;
+        ids.splice(ids.indexOf(p.id) + (after ? 1 : 0), 0, draggedId);
+        // Неподключённые остаются в хвосте очереди в прежнем порядке
+        const rest = Object.values(unifiedProvidersMap)
+            .sort((a, b) => (a.priority || 999) - (b.priority || 999))
+            .map(x => x.id)
+            .filter(id => !ids.includes(id));
+        saveProviderOrder(ids.concat(rest));
+    });
+    return row;
 }
 
-// Порядок использования провайдеров: №1 — основной, дальше — резерв по очереди
-function providerOrderSkipReason(p) {
-    if (p.is_enabled === false) return "отключён";
-    const keys = p.keys_count !== undefined ? p.keys_count : (p.api_keys ? p.api_keys.length : 0);
-    if (!(keys > 0)) return "нет ключей";
-    return null;
-}
-
-function renderProviderOrderList() {
-    const list = document.getElementById("provider-order-list");
+// flip: false — перерисовка из-за раскрытия строки, её высоту анимирует animateRowBody
+function renderProvidersCards({ flip = true } = {}) {
+    const list = document.getElementById("providers-list");
     if (!list) return;
+    const panel = document.getElementById("pdm-panel");
+    const home = document.getElementById("pdm-home");
+    // Панель уносим из списка до перерисовки, чтобы не потерять введённое
+    if (panel && home && panel.parentElement !== home) home.appendChild(panel);
+
+    // FLIP: запоминаем, где стояли строки и чипы, чтобы после перерисовки плавно довезти их на новые места
+    const before = new Map();
+    const live = !!list.offsetParent && motionOk();
+    if (flip && live) {
+        list.querySelectorAll("[data-id]:not(.pv-chip)").forEach(el => before.set(el.dataset.id + el.className.split(" ")[0], el.getBoundingClientRect()));
+    }
+    // Чипы запоминаем относительно их блока: блок может ехать вниз вместе с раскрывающейся строкой,
+    // а сами чипы — переезжать по строкам, когда один из них превратился в плашку
+    const oldChips = live && list.querySelector(".pv-chips");
+    const chipPos = new Map();
+    if (oldChips) {
+        const box = oldChips.getBoundingClientRect();
+        oldChips.querySelectorAll(".pv-chip").forEach(c => {
+            const r = c.getBoundingClientRect();
+            chipPos.set(c.dataset.id, { x: r.left - box.left, y: r.top - box.top });
+        });
+    }
+
     const fallbackToggle = document.getElementById("sys-fallback-toggle");
     const fallbackOn = !fallbackToggle || fallbackToggle.checked;
-    const providers = Object.values(unifiedProvidersMap)
-        .sort((a, b) => (a.priority || 999) - (b.priority || 999));
+    const all = Object.values(unifiedProvidersMap).sort((a, b) => (a.priority || 999) - (b.priority || 999));
+    const connected = all.filter(providerIsConnected);
+    const idle = all.filter(p => !providerIsConnected(p));
 
     list.innerHTML = "";
-    providers.forEach((p, idx) => {
-        const skip = providerOrderSkipReason(p);
-        const st = p.operational_status;
-        let tag = { text: "готов", cls: "ok" };
-        if (skip) tag = { text: `пропускается: ${skip}`, cls: "" };
-        else if (idx > 0 && !fallbackOn) tag = { text: "не используется: fallback выключен", cls: "" };
-        else if (st === "rate_limited") tag = { text: "лимит 429", cls: "warn" };
-        else if (st === "error" || st === "unavailable") tag = { text: "ошибка", cls: "err" };
+    const label = (text) => {
+        const el = document.createElement("div");
+        el.className = "pv-group-label";
+        el.textContent = text;
+        return el;
+    };
 
-        const pIcon = p.icon || "⚡";
-        const cName = (p.name || "").replace(/^[\p{Emoji}☀-➿\s]+/u, "").trim() || p.name || p.id;
-        const li = document.createElement("li");
-        li.className = "provider-order-item" + (idx === 0 ? " primary" : "") + (skip || (idx > 0 && !fallbackOn) ? " skipped" : "");
-        li.draggable = true;
-        li.dataset.id = p.id;
-        li.innerHTML = `
-            <span class="provider-order-handle" title="Перетащите">⋮⋮</span>
-            <span class="provider-order-num" title="${idx === 0 ? "Основной" : "Резерв"}">${idx + 1}</span>
-            <span>${escapeHtml(pIcon)}</span>
-            <span class="provider-order-main">
-                <span class="provider-order-name">${escapeHtml(cName)}${idx === 0 ? " · основной" : ""}</span>
-                <span class="provider-order-model">${escapeHtml(p.active_model || "")}</span>
-            </span>
-            <span class="provider-order-tag ${tag.cls}">${escapeHtml(tag.text)}</span>
-            <span class="provider-order-btns">
-                <button type="button" data-move="-1" title="Выше" ${idx === 0 ? "disabled" : ""}>↑</button>
-                <button type="button" data-move="1" title="Ниже" ${idx === providers.length - 1 ? "disabled" : ""}>↓</button>
-            </span>`;
-        li.querySelectorAll("button[data-move]").forEach(btn => {
-            btn.addEventListener("click", (e) => {
-                e.stopPropagation();
-                const ids = providers.map(x => x.id);
-                const to = idx + parseInt(btn.dataset.move, 10);
-                [ids[idx], ids[to]] = [ids[to], ids[idx]];
-                saveProviderOrder(ids);
-            });
+    list.appendChild(label(`В работе · ${connected.length}`));
+    if (connected.length === 0) {
+        const empty = document.createElement("div");
+        empty.className = "pv-empty";
+        empty.textContent = "Пока ни одного провайдера: выберите любой ниже и добавьте API-ключ.";
+        list.appendChild(empty);
+    }
+    connected.forEach((p, idx) => list.appendChild(createProviderRow(p, idx, connected, fallbackOn)));
+
+    if (idle.length > 0) {
+        list.appendChild(label(`Не подключены · ${idle.length} — нажмите, чтобы добавить ключ`));
+        const opened = idle.find(p => p.id === expandedProviderId);
+        if (opened) list.appendChild(createProviderRow(opened, -1, connected, fallbackOn));
+        const chips = document.createElement("div");
+        chips.className = "pv-chips";
+        idle.filter(p => p !== opened).forEach(p => {
+            const chip = document.createElement("button");
+            chip.type = "button";
+            chip.className = "pv-chip";
+            chip.dataset.id = p.id;
+            chip.innerHTML = `${providerMark(p)}<span>${escapeHtml(providerCleanName(p))}</span>`;
+            chip.title = p.description || "";
+            chip.addEventListener("click", () => toggleProviderRow(p.id));
+            chips.appendChild(chip);
         });
-        li.addEventListener("dragstart", (e) => {
-            li.classList.add("dragging");
-            e.dataTransfer.effectAllowed = "move";
-            e.dataTransfer.setData("text/plain", p.id);
+        list.appendChild(chips);
+    }
+
+    if (expandedProviderId && panel) {
+        const body = list.querySelector(`.pv-row[data-id="${CSS.escape(expandedProviderId)}"] .pv-row-body`);
+        if (body) body.appendChild(panel);
+    }
+
+    const newChips = oldChips && list.querySelector(".pv-chips");
+    if (newChips) {
+        const box = newChips.getBoundingClientRect();
+        newChips.querySelectorAll(".pv-chip").forEach(c => {
+            const prev = chipPos.get(c.dataset.id);
+            if (!prev) {
+                // Свернули неподключённого провайдера — его чип возвращается на место
+                c.animate([{ opacity: 0, transform: "scale(.8)" }, { opacity: 1, transform: "none" }],
+                    { duration: 260, easing: PV_EASE });
+                return;
+            }
+            const r = c.getBoundingClientRect();
+            const dx = prev.x - (r.left - box.left), dy = prev.y - (r.top - box.top);
+            if (Math.abs(dx) < 1 && Math.abs(dy) < 1) return;
+            c.animate([{ transform: `translate(${dx}px, ${dy}px)` }, { transform: "none" }],
+                { duration: 320, easing: PV_EASE });
         });
-        li.addEventListener("dragend", () => {
-            li.classList.remove("dragging");
-            list.querySelectorAll(".drop-before, .drop-after").forEach(el => el.classList.remove("drop-before", "drop-after"));
+    }
+
+    if (before.size) {
+        list.querySelectorAll("[data-id]:not(.pv-chip)").forEach(el => {
+            const prev = before.get(el.dataset.id + el.className.split(" ")[0]);
+            if (!prev) return;
+            const now = el.getBoundingClientRect();
+            const dx = prev.left - now.left, dy = prev.top - now.top;
+            if (Math.abs(dx) < 1 && Math.abs(dy) < 1) return;
+            el.animate([{ transform: `translate(${dx}px, ${dy}px)` }, { transform: "none" }],
+                { duration: 320, easing: "cubic-bezier(.2, .8, .2, 1)" });
         });
-        li.addEventListener("dragover", (e) => {
-            e.preventDefault();
-            const rect = li.getBoundingClientRect();
-            const after = e.clientY > rect.top + rect.height / 2;
-            li.classList.toggle("drop-after", after);
-            li.classList.toggle("drop-before", !after);
-        });
-        li.addEventListener("dragleave", () => li.classList.remove("drop-before", "drop-after"));
-        li.addEventListener("drop", (e) => {
-            e.preventDefault();
-            const draggedId = e.dataTransfer.getData("text/plain");
-            const after = li.classList.contains("drop-after");
-            li.classList.remove("drop-before", "drop-after");
-            if (!draggedId || draggedId === p.id) return;
-            const ids = providers.map(x => x.id).filter(id => id !== draggedId);
-            const pos = ids.indexOf(p.id) + (after ? 1 : 0);
-            ids.splice(pos, 0, draggedId);
-            saveProviderOrder(ids);
-        });
-        list.appendChild(li);
+    }
+}
+
+function toggleProviderRow(providerId) {
+    if (expandedProviderId === providerId) collapseProviderPanel();
+    else openProviderDetailModal(providerId);
+}
+
+// Плавно раскрыть/свернуть тело строки по измеренной высоте
+const PV_EASE = "cubic-bezier(.4, 0, .2, 1)";
+function animateRowBody(row, open, fromHeight = 0, { chevron = true } = {}) {
+    const body = row && row.querySelector(".pv-row-body");
+    if (!body) return Promise.resolve(null);
+    const h = open ? body.scrollHeight : fromHeight;
+    body.style.overflow = "hidden";
+    const frames = [{ height: "0px", opacity: 0 }, { height: `${h}px`, opacity: 1 }];
+    const anim = body.animate(open ? frames : frames.reverse(),
+        { duration: 320, easing: PV_EASE, fill: open ? "none" : "forwards" });
+    const chev = chevron && row.querySelector(".pv-chevron");
+    if (chev) {
+        const turn = [{ transform: "none" }, { transform: "rotate(180deg)" }];
+        chev.animate(open ? turn : turn.reverse(), { duration: 320, easing: PV_EASE });
+    }
+    return anim.finished.catch(() => null).then(() => {
+        body.style.overflow = "";
+        return anim;
     });
+}
+
+// Чип неподключённого провайдера вырастает в плашку настроек: едет на место строки
+// и раскрывается из своего размера до полной ширины
+function morphRowFromChip(row, from) {
+    const to = row.getBoundingClientRect();
+    const dx = from.left - to.left, dy = from.top - to.top;
+    row.animate([
+        {
+            transform: `translate(${dx}px, ${dy}px)`,
+            clipPath: `inset(0 calc(100% - ${from.width}px) calc(100% - ${from.height}px) 0 round ${from.height / 2}px)`,
+        },
+        { transform: "none", clipPath: "inset(0 0 0 0 round 10px)" },
+    ], { duration: 340, easing: PV_EASE });
+}
+
+// Обратное превращение: плашка настроек сжимается и уезжает на место своего чипа
+function collapseRowToChip(row, id, finish) {
+    const list = document.getElementById("providers-list");
+    const modal = document.querySelector("#system-settings-modal .settings-modal");
+    const from = row.getBoundingClientRect();
+    const ghost = row.cloneNode(true);
+    ghost.removeAttribute("data-id");
+    ghost.querySelectorAll("[id]").forEach(el => el.removeAttribute("id"));
+    ghost.inert = true;
+    ghost.classList.add("pv-ghost");
+    ghost.classList.remove("closing");
+    Object.assign(ghost.style, { left: `${row.offsetLeft}px`, top: `${row.offsetTop}px`, width: `${from.width}px` });
+    const oldBox = list.querySelector(".pv-chips");
+    const boxTopBefore = oldBox ? oldBox.getBoundingClientRect().top : null;
+    const modalHeight = modal ? modal.offsetHeight : 0;
+
+    finish();
+    const chip = list.querySelector(`.pv-chip[data-id="${CSS.escape(id)}"]`);
+    if (!chip) return;
+    list.appendChild(ghost);
+    chip.getAnimations().forEach(a => a.cancel());
+    const box = chip.parentElement;
+    const to = chip.getBoundingClientRect();
+    const opts = { duration: 340, easing: PV_EASE };
+
+    // Строка ушла из потока: блок чипов и само окно доезжают до новых мест плавно
+    const shift = boxTopBefore !== null ? boxTopBefore - box.getBoundingClientRect().top : 0;
+    if (Math.abs(shift) >= 1) box.animate([{ transform: `translateY(${shift}px)` }, { transform: "none" }], opts);
+    if (modal && Math.abs(modal.offsetHeight - modalHeight) > 1) {
+        modal.animate([{ height: `${modalHeight}px` }, { height: `${modal.offsetHeight}px` }], opts);
+    }
+    ghost.animate([
+        { transform: "none", clipPath: "inset(0 0 0 0 round 10px)", opacity: 1 },
+        { opacity: 1, offset: 0.75 },
+        {
+            transform: `translate(${to.left - from.left}px, ${to.top - from.top}px)`,
+            clipPath: `inset(0 calc(100% - ${to.width}px) calc(100% - ${to.height}px) 0 round ${to.height / 2}px)`,
+            opacity: 0,
+        },
+    ], opts).finished.catch(() => null).then(() => ghost.remove());
+    chip.animate([{ opacity: 0 }, { opacity: 0, offset: 0.6 }, { opacity: 1 }], opts);
+}
+
+// Свернуть панель провайдера: несохранённые правки отбрасываются
+function collapseProviderPanel(animated = true) {
+    const id = expandedProviderId;
+    const row = id && document.querySelector(`#providers-list .pv-row[data-id="${CSS.escape(id)}"]`);
+    const finish = () => {
+        // Пока строка сворачивалась, могли раскрыть другую — её не трогаем
+        if (expandedProviderId !== id) return;
+        expandedProviderId = null;
+        currentDetailProviderId = null;
+        renderProvidersCards({ flip: false });
+    };
+    if (!animated || !row || !row.offsetParent || !motionOk()) return finish();
+    if (row.classList.contains("closing")) return;
+    // Неподключённый провайдер сворачивается обратно в свой чип
+    const prov = unifiedProvidersMap[id];
+    if (prov && !providerIsConnected(prov)) return collapseRowToChip(row, id, finish);
+    const fromHeight = row.querySelector(".pv-row-body").offsetHeight;
+    row.classList.add("closing");
+    row.classList.remove("open");
+    row.querySelector(".pv-row-head").setAttribute("aria-expanded", "false");
+    animateRowBody(row, false, fromHeight, { chevron: false }).then(finish);
+}
+
+// Вкладки окна настроек
+function switchSettingsTab(tab) {
+    const tabs = document.getElementById("settings-tabs");
+    if (!tabs) return;
+    tabs.querySelectorAll("button").forEach(b => {
+        const on = b.dataset.tab === tab;
+        b.classList.toggle("active", on);
+        b.setAttribute("aria-selected", String(on));
+    });
+    const modal = document.querySelector("#system-settings-modal .settings-modal");
+    const animate = modal && modal.offsetParent && motionOk();
+    const fromH = animate ? modal.offsetHeight : 0;
+    let shown = null;
+    document.querySelectorAll("#system-settings-modal .settings-pane").forEach(pane => {
+        const on = pane.dataset.pane === tab;
+        if (on && pane.hidden) shown = pane;
+        pane.hidden = !on;
+    });
+    moveSegThumb(tabs);
+    // Окно подстраивается под вкладку: плавно меняем высоту, новая вкладка проявляется
+    if (animate && shown) {
+        const toH = modal.offsetHeight;
+        if (Math.abs(toH - fromH) > 1) {
+            modal.animate([{ height: `${fromH}px` }, { height: `${toH}px` }],
+                { duration: 320, easing: "cubic-bezier(.2, .8, .2, 1)" });
+        }
+        shown.animate([{ opacity: 0, transform: "translateY(6px)" }, { opacity: 1, transform: "none" }],
+            { duration: 260, easing: "ease-out" });
+    }
+    if (tab === "letter") updatePostfixPreview();
+}
+
+function closeSystemSettings() {
+    const modal = document.getElementById("system-settings-modal");
+    if (modal) modal.classList.add("hide");
+    if (expandedProviderId) collapseProviderPanel(false);
+}
+
+// Предпросмотр концовки письма с подписью
+function updatePostfixPreview() {
+    const input = document.getElementById("sys-cover-letter-postfix");
+    const preview = document.getElementById("sys-postfix-preview");
+    if (!input || !preview) return;
+    const postfix = input.value.trim();
+    preview.textContent = "…Спасибо, что рассмотрели мой отклик!" + (postfix ? `\n\n${postfix}` : "");
 }
 
 async function saveProviderOrder(order) {
@@ -1306,7 +1675,7 @@ async function saveProviderOrder(order) {
             unifiedProvidersMap[id].is_primary = i === 0;
         }
     });
-    renderProviderOrderList();
+    renderProvidersCards();
     try {
         const res = await fetch("/api/providers/order", {
             method: "POST",
@@ -1321,179 +1690,6 @@ async function saveProviderOrder(order) {
     }
     await loadUnifiedProviders();
     renderProvidersCards();
-}
-
-// Отрисовка карточек провайдеров в основном окне настроек
-function renderProvidersCards() {
-    const grid = document.getElementById("providers-cards-grid");
-    const countBadge = document.getElementById("providers-count-badge");
-
-    const providers = Object.values(unifiedProvidersMap);
-    if (countBadge) {
-        countBadge.textContent = `${providers.length} ${providers.length === 1 ? 'провайдер' : 'провайдеров'}`;
-    }
-
-    // Подсчет количества по статусам
-    const activeCount = providers.filter(p => p.operational_status === "active" && p.is_enabled !== false).length;
-    const rateLimitedCount = providers.filter(p => p.operational_status === "rate_limited" && p.is_enabled !== false).length;
-    const errorCount = providers.filter(p => (p.operational_status === "error" || p.operational_status === "unavailable") && p.is_enabled !== false).length;
-    const unconfiguredCount = providers.filter(p => 
-        p.is_enabled !== false && 
-        p.operational_status !== "active" && 
-        p.operational_status !== "rate_limited" && 
-        p.operational_status !== "error" && 
-        p.operational_status !== "unavailable"
-    ).length;
-
-    const countAllEl = document.getElementById("filter-count-all");
-    const countActiveEl = document.getElementById("filter-count-active");
-    const countRateLimitedEl = document.getElementById("filter-count-rate-limited");
-    const countErrorEl = document.getElementById("filter-count-error");
-    const countUnconfiguredEl = document.getElementById("filter-count-unconfigured");
-
-    if (countAllEl) countAllEl.textContent = providers.length;
-    if (countActiveEl) countActiveEl.textContent = activeCount;
-    if (countRateLimitedEl) countRateLimitedEl.textContent = rateLimitedCount;
-    if (countErrorEl) countErrorEl.textContent = errorCount;
-    if (countUnconfiguredEl) countUnconfiguredEl.textContent = unconfiguredCount;
-
-    renderProviderOrderList();
-
-    if (!grid) return;
-    grid.innerHTML = "";
-
-    // Если включен фильтр конкретного статуса
-    if (currentProviderStatusFilter && currentProviderStatusFilter !== "all") {
-        let filtered = [];
-        let secTitle = "Провайдеры";
-        let secBadge = "neutral";
-        let secDot = "gray";
-        let secSub = "";
-
-        if (currentProviderStatusFilter === "active") {
-            filtered = providers.filter(p => p.operational_status === "active");
-            secTitle = "Активные провайдеры";
-            secBadge = "green";
-            secDot = "green";
-            secSub = "Готовы к анализу вакансий и генерации писем";
-        } else if (currentProviderStatusFilter === "rate_limited") {
-            filtered = providers.filter(p => p.operational_status === "rate_limited");
-            secTitle = "Лимит исчерпан (HTTP 429)";
-            secBadge = "amber";
-            secDot = "amber";
-            secSub = "Превышена квота запросов вендора, активен fallback";
-        } else if (currentProviderStatusFilter === "error") {
-            filtered = providers.filter(p => p.operational_status === "error" || p.operational_status === "unavailable");
-            secTitle = "Требуется внимание (Ошибки)";
-            secBadge = "red";
-            secDot = "red";
-            secSub = "Ключи не прошли валидацию или модель недоступна";
-        } else if (currentProviderStatusFilter === "unconfigured") {
-            filtered = providers.filter(p => 
-                p.operational_status !== "active" && 
-                p.operational_status !== "rate_limited" && 
-                p.operational_status !== "error" && 
-                p.operational_status !== "unavailable"
-            );
-            secTitle = "Не настроены";
-            secBadge = "neutral";
-            secDot = "gray";
-            secSub = "Требуется ввод API-ключа для активации";
-        }
-
-        if (filtered.length === 0) {
-            const filterTitle = currentProviderStatusFilter === 'active' ? 'Активные' : (currentProviderStatusFilter === 'rate_limited' ? 'Лимит исчерпан' : (currentProviderStatusFilter === 'error' ? 'Ошибки' : 'Не настроены'));
-            grid.innerHTML = `
-                <div style="text-align: center; padding: 26px 16px; color: var(--text-secondary); font-size: 12.5px; border: 1px dashed rgba(255,255,255,0.08); border-radius: 8px;">
-                    В статусе «${escapeHtml(filterTitle)}» нет провайдеров.
-                </div>
-            `;
-            return;
-        }
-
-        grid.appendChild(renderProviderSection(secTitle, filtered.length, secBadge, secSub, secDot, filtered));
-        return;
-    }
-
-    // Режим "all": разделяем визуально на секции (Активные, Ошибки, Лимиты исчерпаны, Не настроены, Отключенные)
-    const activeGroup = providers.filter(p => p.is_enabled !== false && p.operational_status === "active");
-    const errorGroup = providers.filter(p => p.is_enabled !== false && (p.operational_status === "error" || p.operational_status === "unavailable"));
-    const rateLimitedGroup = providers.filter(p => p.is_enabled !== false && p.operational_status === "rate_limited");
-    const disabledGroup = providers.filter(p => p.is_enabled === false);
-
-    // В unconfiguredGroup гарантированно собираем всех оставшихся, чтобы ни один провайдер не потерялся
-    const unconfiguredGroup = providers.filter(p => 
-        p.is_enabled !== false && 
-        !activeGroup.includes(p) && 
-        !errorGroup.includes(p) && 
-        !rateLimitedGroup.includes(p)
-    );
-
-    if (activeGroup.length > 0) {
-        grid.appendChild(renderProviderSection("Активные провайдеры", activeGroup.length, "green", "Готовы к анализу вакансий и автооткликам", "green", activeGroup));
-    }
-
-    if (errorGroup.length > 0) {
-        grid.appendChild(renderProviderSection("Требуется внимание (Ошибки ключа / Модели)", errorGroup.length, "red", "Ключи не прошли валидацию или модель недоступна. Нажмите для настройки", "red", errorGroup));
-    }
-
-    if (rateLimitedGroup.length > 0) {
-        grid.appendChild(renderProviderSection("Лимиты исчерпаны (HTTP 429)", rateLimitedGroup.length, "amber", "Квота вендора временно превышена, запросы перенаправляются на fallback", "amber", rateLimitedGroup));
-    }
-
-    if (unconfiguredGroup.length > 0) {
-        grid.appendChild(renderProviderSection("Не настроены", unconfiguredGroup.length, "neutral", "Добавьте API-ключ в карточке провайдера для подключения", "gray", unconfiguredGroup));
-    }
-
-    if (disabledGroup.length > 0) {
-        grid.appendChild(renderProviderSection("Отключенные провайдеры", disabledGroup.length, "red", "Выключены в настройках и не участвуют в ротации", "red", disabledGroup));
-    }
-
-    if (providers.length === 0) {
-        grid.innerHTML = `
-            <div style="text-align: center; padding: 26px 16px; color: var(--text-secondary); font-size: 12.5px; border: 1px dashed rgba(255,255,255,0.08); border-radius: 8px;">
-                Нет доступных провайдеров.
-            </div>
-        `;
-    }
-}
-
-// Обновление статус-баннера в модальном окне провайдера
-function updatePdmStatusBanner(p) {
-    const statusBanner = document.getElementById("pdm-status-banner");
-    const statusDot = document.getElementById("pdm-status-dot");
-    const statusTitle = document.getElementById("pdm-status-title");
-    const statusDesc = document.getElementById("pdm-status-desc");
-    if (!statusBanner || !statusDot || !statusTitle || !statusDesc) return;
-
-    const opStatus = p.operational_status || "unconfigured";
-    const sInfo = p.status_info || {};
-
-    statusBanner.className = `pdm-status-banner ${opStatus === 'rate_limited' ? 'rate-limited' : opStatus}`;
-
-    if (!p.is_enabled) {
-        statusDot.className = "status-dot red";
-        statusTitle.textContent = "🔴 Провайдер отключен";
-        statusDesc.textContent = "Провайдер выключен и не участвует в обработке вакансий. Переключите тумблер ниже для включения.";
-    } else if (opStatus === "active") {
-        statusDot.className = "status-dot green";
-        statusTitle.textContent = "🟢 Провайдер активен и готов к работе";
-        const avail = sInfo.available_keys_count !== undefined ? sInfo.available_keys_count : currentDetailKeys.length;
-        const totalK = sInfo.keys_count !== undefined ? sInfo.keys_count : currentDetailKeys.length;
-        statusDesc.textContent = `Доступно рабочих ключей: ${avail} из ${totalK}. Модель: ${p.active_model || p.default_model || 'стандартная'}.`;
-    } else if (opStatus === "rate_limited") {
-        statusDot.className = "status-dot amber";
-        statusTitle.textContent = "🟡 Лимит запросов исчерпан (HTTP 429 Quota Exceeded)";
-        statusDesc.textContent = "Все ключи этого провайдера временно превысили квоту вендора. Ротация автоматически переключит анализ на резервный fallback-провайдер.";
-    } else if (opStatus === "error" || opStatus === "unavailable") {
-        statusDot.className = "status-dot red";
-        statusTitle.textContent = "🔴 Ошибка подключения / валидации ключей";
-        statusDesc.textContent = sInfo.message || "Один или несколько ключей не прошли валидацию, либо выбранная модель недоступна. Проверьте правильность ключа и модели.";
-    } else {
-        statusDot.className = "status-dot gray";
-        statusTitle.textContent = "⚪️ Провайдер не настроен";
-        statusDesc.textContent = "Не добавлено ни одного API-ключа. Вставьте ваш API-ключ ниже и нажмите «+ Добавить», чтобы активировать провайдер.";
-    }
 }
 
 // Фоновое обновление статуса текущего открытого провайдера
@@ -1516,7 +1712,6 @@ async function refreshCurrentDetailProviderStatus(keepKeyStatuses = false) {
             const data = await res.json();
             const p = data.provider || data || {};
             if (!keepKeyStatuses) currentDetailKeysData = p.keys_detail || [];
-            updatePdmStatusBanner(p);
             unifiedProvidersMap[p.id] = p;
             updateDashboardAiStatus();
             renderProvidersCards();
@@ -1526,23 +1721,81 @@ async function refreshCurrentDetailProviderStatus(keepKeyStatuses = false) {
     }
 }
 
-// Открытие модального окна детальной настройки провайдера
+// Раскрытие строки провайдера с его настройками (модель, температура, ключи)
 async function openProviderDetailModal(providerId) {
+    const prevId = expandedProviderId !== providerId ? expandedProviderId : null;
+    const isNew = expandedProviderId !== providerId;
     currentDetailProviderId = providerId;
-    const modal = document.getElementById("provider-detail-modal");
-    if (!modal) return;
+    switchSettingsTab("providers");
+    const panel = document.getElementById("pdm-panel");
+    const home = document.getElementById("pdm-home");
+    const providersList = document.getElementById("providers-list");
+    const animate = isNew && motionOk() && !!(providersList && providersList.offsetParent);
 
-    modal.classList.remove("hide");
+    // Старая строка сворачивается со снимком своей панели, а настоящая панель
+    // тем временем загружает новый провайдер и раскрывается уже с готовым содержимым
+    let ghost = null;
+    if (animate && prevId && panel && home && panel.parentElement !== home && panel.offsetParent) {
+        const prevRow = panel.closest(".pv-row");
+        if (prevRow && prevRow.classList.contains("closing")) {
+            home.appendChild(panel);
+        } else {
+            ghost = panel.cloneNode(true);
+            ghost.removeAttribute("id");
+            ghost.querySelectorAll("[id]").forEach(el => el.removeAttribute("id"));
+            ghost.inert = true;
+            panel.replaceWith(ghost);
+            home.appendChild(panel);
+        }
+    }
 
-    const titleEl = document.getElementById("pdm-title");
-    const iconEl = document.getElementById("pdm-icon");
-    const protoBadge = document.getElementById("pdm-protocol-badge");
-    const customBadge = document.getElementById("pdm-custom-badge");
+    const reveal = () => {
+        if (currentDetailProviderId !== providerId) {
+            if (ghost) ghost.remove();
+            return;
+        }
+        const prevRowEl = ghost && ghost.closest(".pv-row");
+        const ghostHeight = prevRowEl ? prevRowEl.querySelector(".pv-row-body").offsetHeight : 0;
+        const chipEl = animate && providersList.querySelector(`.pv-chip[data-id="${CSS.escape(providerId)}"]`);
+        const chipRect = chipEl ? chipEl.getBoundingClientRect() : null;
+        const chipsBoxTop = chipEl ? chipEl.parentElement.getBoundingClientRect().top : null;
+        expandedProviderId = providerId;
+        renderProvidersCards({ flip: !animate });
+        const row = document.querySelector(`#providers-list .pv-row[data-id="${CSS.escape(providerId)}"]`);
+        if (!animate) {
+            if (row) requestAnimationFrame(() => row.scrollIntoView({ block: "nearest", behavior: "smooth" }));
+            return;
+        }
+        const oldRow = prevId && document.querySelector(`#providers-list .pv-row[data-id="${CSS.escape(prevId)}"]`);
+        if (ghost && oldRow && ghostHeight) {
+            oldRow.querySelector(".pv-row-body").appendChild(ghost);
+            animateRowBody(oldRow, false, ghostHeight).then(anim => {
+                ghost.remove();
+                if (anim) anim.cancel();
+            });
+        } else if (ghost) {
+            ghost.remove();
+        }
+        if (row) {
+            animateRowBody(row, true).then(() => row.scrollIntoView({ block: "nearest", behavior: "smooth" }));
+            if (chipRect) {
+                morphRowFromChip(row, chipRect);
+                // Заголовок новой строки сразу занимает место — блок чипов уезжает вниз плавно, а не скачком
+                const box = providersList.querySelector(".pv-chips");
+                const dy = box ? chipsBoxTop - box.getBoundingClientRect().top : 0;
+                if (Math.abs(dy) >= 1) {
+                    box.animate([{ transform: `translateY(${dy}px)` }, { transform: "none" }],
+                        { duration: 340, easing: PV_EASE });
+                }
+            }
+        }
+    };
+    // Повторное открытие той же строки — просто обновляем данные на месте
+    if (!isNew) reveal();
+
     const deleteBtn = document.getElementById("pdm-delete-btn");
-    const bannerDesc = document.getElementById("pdm-banner-desc");
     const getKeyLink = document.getElementById("pdm-get-key-link");
     const enabledToggle = document.getElementById("pdm-enabled-toggle");
-    const primaryToggle = document.getElementById("pdm-primary-toggle");
     const modelSelect = document.getElementById("pdm-model-select");
     const tempSlider = document.getElementById("pdm-temperature");
     const tempVal = document.getElementById("pdm-temp-value");
@@ -1558,31 +1811,24 @@ async function openProviderDetailModal(providerId) {
 
         currentDetailKeysData = p.keys_detail || [];
 
-        const pIcon = p.icon || (p.name && p.name.match(/^[\p{Emoji}\u2600-\u27BF]/u) ? p.name.match(/^[\p{Emoji}\u2600-\u27BF]/u)[0] : (p.id === 'openrouter' ? '🌐' : (p.id === 'groq' ? '⚡' : (p.id === 'gemini' ? '✨' : (p.id === 'mistral' ? '🌊' : (p.id === 'cerebras' ? '🧠' : '⚡'))))));
-        const cleanName = (p.name || '').replace(/^[\p{Emoji}\u2600-\u27BF\s]+/u, '').trim() || p.name || providerId;
-
-        if (titleEl) titleEl.textContent = cleanName;
-        if (iconEl) iconEl.textContent = pIcon;
-        if (protoBadge) protoBadge.textContent = p.protocol || "openai_compatible";
-        if (customBadge) customBadge.style.display = p.is_custom ? "inline-block" : "none";
+        // Пока грузились данные, пользователь мог раскрыть другую строку
+        if (currentDetailProviderId !== providerId) {
+            if (isNew) reveal();
+            return;
+        }
         if (deleteBtn) deleteBtn.style.display = p.is_custom ? "inline-flex" : "none";
 
-        // Обновляем баннер статуса
-        updatePdmStatusBanner(p);
-
-        if (bannerDesc) bannerDesc.textContent = p.description || "";
         if (getKeyLink) {
             if (p.get_key_url) {
                 getKeyLink.style.display = "inline-flex";
                 getKeyLink.href = p.get_key_url;
-                getKeyLink.innerHTML = `<span>🔗 Получить ключ ${escapeHtml(p.name)}</span><span>↗</span>`;
+                getKeyLink.innerHTML = `Где взять ключ ${ic("external")}`;
             } else {
                 getKeyLink.style.display = "none";
             }
         }
 
         if (enabledToggle) enabledToggle.checked = p.is_enabled !== false;
-        if (primaryToggle) primaryToggle.checked = !!p.is_primary;
 
         const currentTemp = p.temperature !== undefined ? p.temperature : 0.2;
         if (tempSlider) tempSlider.value = currentTemp;
@@ -1630,6 +1876,7 @@ async function openProviderDetailModal(providerId) {
         console.error("Error opening provider detail modal:", e);
         showToast("Ошибка загрузки данных провайдера", "error");
     }
+    if (isNew) reveal();
 }
 
 // Проверка всех ключей в модалке текущего провайдера
@@ -1642,7 +1889,7 @@ async function probeAllDetailKeys() {
     const origText = btn ? btn.innerHTML : "";
     if (btn) {
         btn.disabled = true;
-        btn.innerHTML = "<span>⏳ Проверка...</span>";
+        btn.innerHTML = `<span>${ic("clock")} Проверка...</span>`;
     }
 
     let successCount = 0;
@@ -1719,18 +1966,12 @@ function renderProviderDetailKeys() {
     container.innerHTML = "";
 
     if (currentDetailKeys.length === 0) {
-        container.innerHTML = `
-            <div style="text-align: center; padding: 14px; color: var(--text-secondary); font-size: 11.5px; border: 1px dashed rgba(255,255,255,0.08); border-radius: 6px;">
-                Ключи еще не добавлены. Вставьте ключ выше и нажмите «+ Добавить».
-            </div>
-        `;
+        container.innerHTML = `<div class="pdm-keys-empty">Ключей пока нет — вставьте ключ ниже.</div>`;
         return;
     }
 
     currentDetailKeys.forEach((key, idx) => {
         const card = document.createElement("div");
-        card.className = "key-item-card";
-        card.style.cssText = "display: flex; align-items: center; justify-content: space-between; padding: 7px 10px; background: rgba(0,0,0,0.25); border: 1px solid rgba(255,255,255,0.08); border-radius: 6px; gap: 8px;";
 
         const cleanKey = String(key || "").trim().replace(/^["'\[]+|["'\]]+$/g, '');
         const maskedKey = maskApiKey(cleanKey);
@@ -1738,37 +1979,32 @@ function renderProviderDetailKeys() {
         const keyHidden = isMaskedKey(cleanKey);
         const kStatus = normalizeKeyStatus(kd.status, kd.reason);
 
-        let keyStatusBadge = '<span class="glass-badge" style="background: rgba(148, 163, 184, 0.12); color: #94a3b8; font-size: 10px;">⚪️ Не проверен</span>';
+        // Ключ — одна строка: точка статуса, маска, короткий статус; подробности ошибки — в подсказке
+        let dot = "gray", statusText = "не проверен";
         if (kStatus === "valid") {
-            const msText = kd.latency_ms ? ` (${kd.latency_ms}ms)` : '';
-            keyStatusBadge = `<span class="glass-badge" style="background: rgba(16, 185, 129, 0.15); color: #34d399; font-size: 10px;">🟢 Работает${msText}</span>`;
+            dot = "green";
+            statusText = kd.latency_ms ? `работает · ${(kd.latency_ms / 1000).toFixed(1).replace(".", ",")} с` : "работает";
         } else if (kStatus === "rate_limited") {
-            keyStatusBadge = `<span class="glass-badge" style="background: rgba(245, 158, 11, 0.2); color: #fbbf24; font-size: 10px;">🟡 429 Лимит исчерпан</span>`;
+            dot = "amber"; statusText = "лимит 429";
         } else if (kStatus === "invalid" || kStatus === "error") {
-            keyStatusBadge = `<span class="glass-badge" style="background: rgba(239, 68, 68, 0.18); color: #f87171; font-size: 10px;">🔴 Ошибка</span>`;
+            dot = "red";
+            const code = String(kd.detail || "").match(/\b(4\d\d|5\d\d)\b/);
+            statusText = code ? `ошибка ${code[1]}` : "ошибка";
         }
-
-        let detailMsgHtml = "";
-        if (kd.detail && (kStatus === "rate_limited" || kStatus === "invalid" || kStatus === "error")) {
-            detailMsgHtml = `<div style="font-size: 10px; color: #fca5a5; margin-top: 3px; max-width: 480px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">${escapeHtml(kd.detail)}</div>`;
-        }
+        card.className = `pdm-key st-${dot}`;
+        if (kd.detail && dot !== "green") card.title = kd.detail;
 
         card.innerHTML = `
-            <div style="display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0;">
-                <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
-                    <span style="font-size: 11px; color: var(--text-secondary); font-weight: 600; flex-shrink: 0;">#${idx + 1}</span>
-                    <span class="pdm-key-text" style="font-family: monospace; font-size: 11.5px; color: #e2e8f0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; word-break: break-all;">${escapeHtml(maskedKey)}</span>
-                    ${keyStatusBadge}
-                </div>
-                ${detailMsgHtml}
-            </div>
-            <div style="display: flex; align-items: center; gap: 4px; flex-shrink: 0;">
-                ${keyHidden ? "" : `<button type="button" class="btn btn-secondary btn-xs pdm-key-reveal" title="Показать/скрыть" style="padding: 2px 6px; font-size: 11px;">👁️</button>
-                <button type="button" class="btn btn-secondary btn-xs pdm-key-copy" title="Скопировать ключ в буфер" style="padding: 2px 6px; font-size: 11px;">📋</button>`}
-                <button type="button" class="btn btn-secondary btn-xs pdm-key-edit" title="${keyHidden ? "Заменить ключ" : "Редактировать ключ"}" style="padding: 2px 6px; font-size: 11px;">✏️</button>
-                <button type="button" class="btn btn-secondary btn-xs pdm-key-probe" title="Проверить ключ через API" style="padding: 2px 8px; font-size: 10.5px; color: #34d399;">Проверить</button>
-                <button type="button" class="btn btn-secondary btn-xs pdm-key-delete" title="Удалить ключ" style="padding: 2px 6px; font-size: 11px; color: #f87171;">🗑️</button>
-            </div>
+            <span class="status-dot ${dot}"></span>
+            <span class="pdm-key-text">${escapeHtml(maskedKey)}</span>
+            <span class="pdm-key-status">${escapeHtml(statusText)}</span>
+            <span class="pdm-key-actions">
+                ${keyHidden ? "" : `<button type="button" class="pdm-icon-btn pdm-key-reveal" title="Показать или скрыть" aria-label="Показать ключ">${ic("eye")}</button>
+                <button type="button" class="pdm-icon-btn pdm-key-copy" title="Скопировать" aria-label="Скопировать ключ">${ic("copy")}</button>`}
+                <button type="button" class="pdm-icon-btn pdm-key-probe" title="Проверить ключ" aria-label="Проверить ключ #${idx + 1}">${ic("zap")}</button>
+                <button type="button" class="pdm-icon-btn pdm-key-edit" title="${keyHidden ? "Заменить ключ" : "Изменить ключ"}" aria-label="Изменить ключ #${idx + 1}">${ic("pen")}</button>
+                <button type="button" class="pdm-icon-btn pdm-danger pdm-key-delete" title="Удалить ключ" aria-label="Удалить ключ #${idx + 1}">${ic("trash")}</button>
+            </span>
         `;
 
         let revealed = false;
@@ -1783,14 +2019,10 @@ function renderProviderDetailKeys() {
             revealed = !revealed;
             if (revealed) {
                 textSpan.textContent = cleanKey;
-                textSpan.style.whiteSpace = "normal";
-                textSpan.style.overflow = "visible";
-                revealBtn.textContent = "🔒";
+                revealBtn.innerHTML = ic("lock");
             } else {
                 textSpan.textContent = maskedKey;
-                textSpan.style.whiteSpace = "nowrap";
-                textSpan.style.overflow = "hidden";
-                revealBtn.textContent = "👁️";
+                revealBtn.innerHTML = ic("eye");
             }
         });
 
@@ -1829,8 +2061,7 @@ function renderProviderDetailKeys() {
         });
 
         probeBtn.addEventListener("click", async () => {
-            const origText = probeBtn.textContent;
-            probeBtn.textContent = "Тест...";
+            probeBtn.classList.add("busy");
             probeBtn.disabled = true;
             try {
                 const res = await fetch(`/api/providers/${encodeURIComponent(currentDetailProviderId)}/probe`, {
@@ -1874,8 +2105,8 @@ function renderProviderDetailKeys() {
 
             } catch (err) {
                 showToast("Ошибка сетевого запроса проверки", "error");
-                probeBtn.textContent = origText;
             } finally {
+                probeBtn.classList.remove("busy");
                 probeBtn.disabled = false;
             }
         });
@@ -1898,7 +2129,6 @@ async function saveProviderDetailSettings() {
     if (!currentDetailProviderId) return;
 
     const saveBtn = document.getElementById("pdm-save-btn");
-    const modal = document.getElementById("provider-detail-modal");
     if (saveBtn) {
         saveBtn.disabled = true;
         saveBtn.textContent = "Сохранение...";
@@ -1909,14 +2139,12 @@ async function saveProviderDetailSettings() {
         const tempSlider = document.getElementById("pdm-temperature");
         const baseUrlInput = document.getElementById("pdm-base-url-input");
         const enabledToggle = document.getElementById("pdm-enabled-toggle");
-        const primaryToggle = document.getElementById("pdm-primary-toggle");
 
         const payload = {
             active_model: modelSelect ? modelSelect.value : undefined,
             temperature: tempSlider ? parseFloat(tempSlider.value) : 0.2,
             base_url: (currentDetailIsCustom && baseUrlInput) ? baseUrlInput.value.trim() : undefined,
             is_enabled: enabledToggle ? enabledToggle.checked : true,
-            is_primary: primaryToggle ? primaryToggle.checked : false,
             api_keys: currentDetailKeys
         };
 
@@ -1927,9 +2155,9 @@ async function saveProviderDetailSettings() {
         });
 
         if (res.ok) {
-            showToast("Настройки провайдера сохранены!", "success");
-            if (modal) modal.classList.add("hide");
-
+            showToast("Настройки провайдера сохранены", "success");
+            expandedProviderId = null;
+            currentDetailProviderId = null;
             await loadUnifiedProviders();
             renderProvidersCards();
             updateDashboardAiStatus();
@@ -1943,7 +2171,7 @@ async function saveProviderDetailSettings() {
     } finally {
         if (saveBtn) {
             saveBtn.disabled = false;
-            saveBtn.textContent = "Сохранить настройки";
+            saveBtn.textContent = "Сохранить";
         }
     }
 }
@@ -2067,9 +2295,8 @@ async function deleteCustomProvider(providerId) {
 
         if (res.ok) {
             showToast(`Провайдер «${name}» удален`, "success");
-            const modal = document.getElementById("provider-detail-modal");
-            if (modal) modal.classList.add("hide");
-
+            expandedProviderId = null;
+            currentDetailProviderId = null;
             await loadUnifiedProviders();
             renderProvidersCards();
         } else {
@@ -2090,7 +2317,7 @@ async function syncProviderModels(provider = "all") {
     syncIcons.forEach(icon => icon.classList.add("spinning"));
     btnTexts.forEach(btn => {
         btn.dataset.orig = btn.textContent;
-        btn.textContent = "Синхронизация...";
+        btn.textContent = "Обновляем…";
     });
 
     try {
@@ -2139,7 +2366,7 @@ async function openModelsCatalogModal(providerFilter = "all") {
 async function loadAndRenderCatalog(providerFilter = "all") {
     currentCatalogProviderFilter = providerFilter || "all";
     const grid = document.getElementById("models-catalog-grid");
-    if (grid) grid.innerHTML = '<div style="grid-column: 1 / -1; padding: 24px; text-align: center; color: var(--text-secondary);">Загрузка каталога моделей...</div>';
+    if (grid && !cachedCatalogModels.length) grid.innerHTML = '<div class="pv-empty">Загружаем каталог…</div>';
 
     try {
         const res = await fetch("/api/models?catalog=true");
@@ -2155,23 +2382,36 @@ async function loadAndRenderCatalog(providerFilter = "all") {
     renderCatalogCards();
 }
 
+// Контекст в коротком виде: 1000000 → 1M, 128000 → 128K
+function formatContextWindow(v) {
+    const n = Number(String(v || "").replace(/[^\d]/g, ""));
+    if (!n) return v ? String(v) : "";
+    if (n >= 1e6) return `${+(n / 1e6).toFixed(1)}M`;
+    if (n >= 1e3) return `${Math.round(n / 1e3)}K`;
+    return String(n);
+}
+
+function catalogProviderConnected(prov) {
+    return !!prov && prov.is_enabled !== false && (prov.keys_count || 0) > 0;
+}
+
 function renderCatalogTabs() {
     const container = document.getElementById("catalog-provider-tabs");
     if (!container) return;
     container.innerHTML = "";
 
-    const tabs = [
-        { id: "all", name: "Все провайдеры", badge: "📋" },
-        ...Object.values(unifiedProvidersMap)
-    ];
+    const counts = {};
+    cachedCatalogModels.forEach(m => { counts[m.provider] = (counts[m.provider] || 0) + 1; });
+    const providers = Object.values(unifiedProvidersMap)
+        .filter(p => counts[p.id])
+        .sort((a, b) => (catalogProviderConnected(b) - catalogProviderConnected(a)) || ((a.priority || 999) - (b.priority || 999)));
+    const tabs = [{ id: "all", name: "Все", count: cachedCatalogModels.length }, ...providers.map(p => ({ ...p, count: counts[p.id] }))];
 
     tabs.forEach(t => {
         const btn = document.createElement("button");
         btn.type = "button";
-        const isActive = t.id === currentCatalogProviderFilter;
-        btn.className = `btn ${isActive ? 'btn-primary' : 'btn-secondary'} btn-xs`;
-        btn.style.cssText = "font-size: 11px; padding: 4px 10px; display: flex; align-items: center; gap: 4px;";
-        btn.innerHTML = `<span>${t.badge || "⚡"}</span><span>${escapeHtml(t.name)}</span>`;
+        btn.className = "catalog-filter" + (t.id === currentCatalogProviderFilter ? " active" : "");
+        btn.innerHTML = `${t.id === "all" ? "" : providerMark(t)}<span>${escapeHtml(t.id === "all" ? t.name : providerCleanName(t))}</span><span class="catalog-filter-count">${t.count}</span>`;
         btn.addEventListener("click", () => {
             currentCatalogProviderFilter = t.id;
             renderCatalogTabs();
@@ -2188,85 +2428,75 @@ function renderCatalogCards() {
     if (!grid) return;
 
     const searchVal = searchInput ? searchInput.value.toLowerCase().trim() : "";
-
     const filtered = cachedCatalogModels.filter(m => {
-        if (currentCatalogProviderFilter !== "all" && m.provider !== currentCatalogProviderFilter) {
-            return false;
-        }
-        if (searchVal) {
-            const text = `${m.provider} ${m.model_id} ${m.display_name || ''} ${m.description || ''}`.toLowerCase();
-            return text.includes(searchVal);
-        }
-        return true;
+        if (currentCatalogProviderFilter !== "all" && m.provider !== currentCatalogProviderFilter) return false;
+        if (!searchVal) return true;
+        return `${m.provider} ${m.model_id} ${m.display_name || ""} ${m.description || ""}`.toLowerCase().includes(searchVal);
     });
 
-    // Сверху — активные модели, затем модели подключённых провайдеров, затем остальные
-    const catalogRank = m => {
-        const prov = unifiedProvidersMap[m.provider];
-        const connected = !!prov && prov.is_enabled !== false && (prov.keys_count || 0) > 0;
-        if (!connected) return 2;
-        return prov.active_model === m.model_id ? 0 : 1;
-    };
-    filtered.sort((a, b) => catalogRank(a) - catalogRank(b));
-
+    const synced = cachedCatalogModels.map(m => m.last_synced).filter(Boolean).sort().pop();
     if (statsInfo) {
-        statsInfo.textContent = `Показано: ${filtered.length} из ${cachedCatalogModels.length} моделей`;
+        const when = synced ? ` · обновлено ${synced.replace("T", " ").slice(0, 16)}` : "";
+        statsInfo.textContent = `${filtered.length} из ${cachedCatalogModels.length} моделей${when}`;
     }
 
     if (filtered.length === 0) {
-        grid.innerHTML = `
-            <div style="grid-column: 1 / -1; padding: 32px; text-align: center; color: var(--text-secondary); border: 1px dashed rgba(255,255,255,0.1); border-radius: 10px;">
-                По заданным критериям модели не найдены.
-            </div>
-        `;
+        grid.innerHTML = '<div class="pv-empty">Ничего не нашлось — попробуйте другой запрос.</div>';
         return;
     }
 
-    grid.innerHTML = "";
+    // Группы по провайдерам: сначала подключённые (в порядке очереди), внутри — выбранная модель первой
+    const groups = new Map();
     filtered.forEach(m => {
-        const providerInfo = unifiedProvidersMap[m.provider] || { name: m.provider, badge: "⚡" };
-        const prov = unifiedProvidersMap[m.provider];
-        const isSelected = !!prov && prov.active_model === m.model_id;
-        // «Активна» — только если провайдер реально используется: включён и у него есть ключи
-        const isConnected = !!prov && prov.is_enabled !== false && (prov.keys_count || 0) > 0;
-        const isActive = isSelected && isConnected;
-        const selectedLabel = isActive ? '✓ Активна' : (prov && prov.is_enabled === false ? 'Выбрана · провайдер отключён' : 'Выбрана · нет ключей');
+        if (!groups.has(m.provider)) groups.set(m.provider, []);
+        groups.get(m.provider).push(m);
+    });
+    const order = [...groups.keys()].sort((a, b) => {
+        const pa = unifiedProvidersMap[a], pb = unifiedProvidersMap[b];
+        return (catalogProviderConnected(pb) - catalogProviderConnected(pa))
+            || (((pa && pa.priority) || 999) - ((pb && pb.priority) || 999));
+    });
 
-        const card = document.createElement("div");
-        card.className = `model-catalog-card ${isActive ? 'active' : ''}`;
-        card.innerHTML = `
-            <div>
-                <div class="model-card-header">
-                    <div style="display: flex; align-items: center; gap: 6px;">
-                        <span style="font-size: 14px;">${providerInfo.badge || "⚡"}</span>
-                        <span style="font-size: 11px; color: var(--text-secondary); font-weight: 600; text-transform: uppercase;">${escapeHtml(providerInfo.name)}</span>
-                    </div>
-                    <div style="display: flex; gap: 4px;">
-                        ${m.is_free ? '<span class="glass-badge badge-free">Free</span>' : ''}
-                        ${m.context_window ? `<span class="glass-badge badge-ctx">${escapeHtml(m.context_window)}</span>` : ''}
-                    </div>
-                </div>
-                <div class="model-card-name" style="margin-top: 6px;">${escapeHtml(m.display_name || m.model_id)}</div>
-                <div style="font-size: 10.5px; font-family: monospace; color: #94a3b8; margin-top: 2px;">${escapeHtml(m.model_id)}</div>
-                <div class="model-card-desc" style="margin-top: 6px;">${escapeHtml(m.description || 'Модель провайдера')}</div>
-            </div>
-            <div class="model-card-footer">
-                <div style="font-size: 10px; color: var(--text-secondary);">
-                    ${m.last_synced ? `Синхр: ${escapeHtml(m.last_synced.split('T')[0] || '')}` : ''}
-                </div>
-                <button type="button" class="btn ${isSelected ? 'btn-secondary' : 'btn-primary'} btn-xs" style="padding: 4px 12px; font-size: 11px;${isSelected && !isActive ? ' opacity: 0.6;' : ''}"${isSelected && !isActive ? ' title="Модель выбрана для провайдера, но он не используется: добавьте ключи в настройках провайдера"' : ''}>
-                    ${isSelected ? selectedLabel : 'Выбрать'}
-                </button>
-            </div>
-        `;
+    grid.innerHTML = "";
+    order.forEach(pid => {
+        const prov = unifiedProvidersMap[pid];
+        const info = prov || { id: pid, name: pid };
+        const connected = catalogProviderConnected(prov);
+        const models = groups.get(pid).sort((a, b) =>
+            ((prov && prov.active_model === b.model_id) - (prov && prov.active_model === a.model_id)));
 
-        const actionBtn = card.querySelector("button");
-        if (!isSelected && actionBtn) {
-            actionBtn.addEventListener("click", async () => {
-                await selectModelFromCatalog(m.provider, m.model_id);
-            });
+        if (currentCatalogProviderFilter === "all") {
+            const label = document.createElement("div");
+            label.className = "pv-group-label catalog-group";
+            label.innerHTML = `${providerMark(info)}<span>${escapeHtml(providerCleanName(info))}</span>`
+                + `<span class="catalog-group-note">${connected ? "" : (prov && prov.is_enabled === false ? "отключён" : "нет ключей")}</span>`;
+            grid.appendChild(label);
         }
-        grid.appendChild(card);
+
+        models.forEach(m => {
+            const isSelected = !!prov && prov.active_model === m.model_id;
+            const isActive = isSelected && connected;
+            const name = m.display_name || m.model_id;
+            const ctx = formatContextWindow(m.context_window);
+            const desc = m.description && m.description !== "Модель провайдера" ? m.description : "";
+
+            const row = document.createElement("div");
+            row.className = "catalog-row" + (isSelected ? " selected" : "");
+            if (desc) row.title = desc;
+            row.innerHTML = `
+                <span class="catalog-row-main">
+                    <span class="catalog-row-name">${escapeHtml(name)}</span>
+                    ${name !== m.model_id ? `<span class="catalog-row-id">${escapeHtml(m.model_id)}</span>` : ""}
+                </span>
+                ${ctx ? `<span class="catalog-meta" title="Контекстное окно, токенов">${escapeHtml(ctx)}</span>` : ""}
+                ${m.is_free ? '<span class="catalog-meta free">free</span>' : ""}
+                ${isSelected
+                    ? `<span class="pv-tag ${isActive ? "ok" : ""}"${isActive ? "" : ' title="Модель выбрана, но провайдер не используется: добавьте ключ в настройках"'}>${isActive ? "используется" : "выбрана"}</span>`
+                    : '<button type="button" class="btn btn-secondary btn-sm catalog-pick">Выбрать</button>'}`;
+            const pick = row.querySelector(".catalog-pick");
+            if (pick) pick.addEventListener("click", () => selectModelFromCatalog(m.provider, m.model_id));
+            grid.appendChild(row);
+        });
     });
 }
 
@@ -2313,11 +2543,23 @@ async function loadResumesDropdown(selectedResumeId) {
         const data = response.ok ? await response.json() : { resumes: [] };
         
         select.innerHTML = "";
+        select.disabled = currentPlatform === "habr";
+        
+        // На Хабр Карьере резюме одно — профиль аккаунта
+        if (currentPlatform === "habr") {
+            const profile = (data.resumes || [])[0];
+            const opt = document.createElement("option");
+            opt.value = profile ? profile.id : "";
+            opt.textContent = profile ? profile.title : (response.ok ? "Войдите, чтобы загрузить профиль" : "Профиль сейчас недоступен");
+            select.appendChild(opt);
+            resumeGroup.classList.remove("hide");
+            return;
+        }
         
         // Добавляем пункт "Все резюме (Автовыбор ИИ)"
         const allOpt = document.createElement("option");
         allOpt.value = "all";
-        allOpt.textContent = "✨ Все резюме (Автовыбор ИИ)";
+        allOpt.textContent = "Все резюме (автовыбор ИИ)";
         select.appendChild(allOpt);
         
         if (!response.ok) {
@@ -2329,7 +2571,7 @@ async function loadResumesDropdown(selectedResumeId) {
                 const opt = document.createElement("option");
                 opt.value = r.id;
                 opt.dataset.title = r.title;
-                opt.textContent = `📄 ${r.title}`;
+                opt.textContent = r.title;
                 select.appendChild(opt);
             });
             
@@ -2355,7 +2597,7 @@ async function loadResumesDropdown(selectedResumeId) {
         }
     } catch (e) {
         console.error("Error loading resumes:", e);
-        select.innerHTML = '<option value="all">✨ Все резюме (Автовыбор ИИ)</option>';
+        select.innerHTML = '<option value="all">Все резюме (автовыбор ИИ)</option>';
         keepSavedResumeOption(select, selectedResumeId);
     }
 }
@@ -2367,7 +2609,7 @@ function keepSavedResumeOption(select, selectedResumeId) {
     }
     const opt = document.createElement("option");
     opt.value = selectedResumeId;
-    opt.textContent = "📄 Сохранённое резюме (список сейчас недоступен)";
+    opt.textContent = "Сохранённое резюме (список сейчас недоступен)";
     select.appendChild(opt);
     select.value = selectedResumeId;
 }
@@ -2394,7 +2636,8 @@ async function saveSettings() {
         queries: queries,
         area_id: document.getElementById("area-select").value,
         threshold: parseInt(document.getElementById("threshold-range").value, 10),
-        resume_id: document.getElementById("resume-select").value,
+        // На Хабре в списке один профиль аккаунта — выбор резюме hh.ru не трогаем
+        resume_id: currentPlatform === "habr" ? (userSettings.resume_id || "all") : document.getElementById("resume-select").value,
         dry_run: document.getElementById("dryrun-toggle").checked,
         stop_condition: currentSelectedLimitMode || userSettings.stop_condition || "both",
         limit_applications: modalAppsInput ? (parseInt(modalAppsInput.value, 10) || 10) : (userSettings.limit_applications || 10),
@@ -2438,37 +2681,22 @@ function flashSettingsSaved() {
 let currentSelectedLimitMode = "both";
 
 function initLimitsModalListeners() {
-    const openLimitsBtn = document.getElementById("sys-open-limits-modal-btn");
-    const limitsModal = document.getElementById("limits-settings-modal");
-    const closeLimitsBtn = document.getElementById("limits-settings-close-btn");
-    const cancelLimitsBtn = document.getElementById("limits-settings-cancel-btn");
-    const saveLimitsBtn = document.getElementById("limits-settings-save-btn");
-
     const modeCards = document.querySelectorAll(".limit-mode-card");
     const appsInput = document.getElementById("modal-limit-apps-input");
     const procInput = document.getElementById("modal-limit-proc-input");
     const presetPills = document.querySelectorAll(".preset-pill");
-
-    // Открытие окна
-    if (openLimitsBtn && limitsModal) {
-        openLimitsBtn.addEventListener("click", () => {
-            updateLimitsModalUIFromSettings();
-            limitsModal.classList.remove("hide");
-        });
-    }
-
-    // Закрытие окна
-    const closeLimits = () => {
-        if (limitsModal) limitsModal.classList.add("hide");
-    };
-    if (closeLimitsBtn) closeLimitsBtn.addEventListener("click", closeLimits);
-    if (cancelLimitsBtn) cancelLimitsBtn.addEventListener("click", closeLimits);
 
     // Клик по карточкам режима
     modeCards.forEach(card => {
         card.addEventListener("click", () => {
             const mode = card.dataset.mode;
             setLimitMode(mode, true);
+        });
+        card.addEventListener("keydown", (e) => {
+            if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                setLimitMode(card.dataset.mode, true);
+            }
         });
     });
 
@@ -2509,23 +2737,14 @@ function initLimitsModalListeners() {
         });
     });
 
-    // Сохранение из модального окна лимитов
-    if (saveLimitsBtn) {
-        saveLimitsBtn.addEventListener("click", async () => {
-            await saveLimitsSettingsFromModal();
-        });
-    }
 }
 
 function setLimitMode(mode, animated = true) {
     currentSelectedLimitMode = mode;
     const modeCards = document.querySelectorAll(".limit-mode-card");
     modeCards.forEach(c => {
-        if (c.dataset.mode === mode) {
-            c.classList.add("active");
-        } else {
-            c.classList.remove("active");
-        }
+        c.classList.toggle("active", c.dataset.mode === mode);
+        c.setAttribute("aria-checked", String(c.dataset.mode === mode));
     });
 
     const appsWrapper = document.getElementById("limit-applications-wrapper");
@@ -2550,23 +2769,18 @@ function updateLimitsSummaryText() {
     const summaryText = document.getElementById("modal-limit-summary-text");
     const appsInput = document.getElementById("modal-limit-apps-input");
     const procInput = document.getElementById("modal-limit-proc-input");
-    const badge = document.getElementById("sys-limits-badge");
 
     const nApps = appsInput ? (parseInt(appsInput.value, 10) || 10) : 10;
     const nProc = procInput ? (parseInt(procInput.value, 10) || 20) : 20;
 
     let text = "";
-    let badgeText = "";
 
     if (currentSelectedLimitMode === "applications") {
-        text = `🛑 Пайплайн автоматически остановится строго после ${nApps} отправленных откликов (независимо от общего числа просмотренных вакансий).`;
-        badgeText = `Отклики: ${nApps}`;
+        text = `Запуск остановится после ${nApps} отправленных откликов, сколько бы вакансий ни пришлось просмотреть.`;
     } else if (currentSelectedLimitMode === "processed") {
-        text = `🛑 Пайплайн автоматически остановится после оценки ${nProc} вакансий моделью ИИ (независимо от количества подходящих откликов).`;
-        badgeText = `Оценки: ${nProc}`;
+        text = `Запуск остановится после оценки ${nProc} вакансий, сколько бы откликов ни получилось.`;
     } else {
-        text = `🛑 Пайплайн остановится после ${nApps} отправленных откликов или после анализа ${nProc} вакансий (что из этого наступит раньше).`;
-        badgeText = `Оба: ${nApps}/${nProc}`;
+        text = `Запуск остановится после ${nApps} откликов или ${nProc} оценённых вакансий — что наступит раньше.`;
     }
 
     const freshnessToggle = document.getElementById("modal-freshness-toggle");
@@ -2576,11 +2790,9 @@ function updateLimitsSummaryText() {
         text += days === 1
             ? " Обрабатываются только вакансии, созданные за последние 24 ч, от новых к старым."
             : ` Вакансии обходятся от новых к старым: сначала созданные за 24 ч, затем окно расширяется до ${days} дней.`;
-        badgeText += " · 🕐";
     }
 
     if (summaryText) summaryText.textContent = text;
-    if (badge) badge.textContent = badgeText;
 }
 
 function syncPresetPillActiveState(targetId, currentVal) {
@@ -2632,9 +2844,8 @@ function setFreshnessFieldVisibility(enabled) {
     if (wrapper) wrapper.classList.toggle("collapsed", !enabled);
 }
 
-async function saveLimitsSettingsFromModal() {
-    const saveBtn = document.getElementById("limits-settings-save-btn");
-    const limitsModal = document.getElementById("limits-settings-modal");
+// Сохранение лимитов из вкладки «Лимиты» (вызывается общей кнопкой «Сохранить»)
+async function saveLimitsSettings() {
     const appsInput = document.getElementById("modal-limit-apps-input");
     const procInput = document.getElementById("modal-limit-proc-input");
 
@@ -2651,10 +2862,9 @@ async function saveLimitsSettingsFromModal() {
         freshness_mode: freshnessToggle && freshnessToggle.checked ? "fresh_first" : "off",
         freshness_max_days: parseInt(daysInput ? daysInput.value : "7", 10) || 7
     };
-    if (saveBtn) {
-        saveBtn.disabled = true;
-        saveBtn.textContent = "Сохранение...";
-    }
+    const unchanged = ["stop_condition", "limit_applications", "limit_processed", "freshness_mode", "freshness_max_days"]
+        .every(k => String(updatedSettings[k]) === String(userSettings[k]));
+    if (unchanged) return true;
 
     try {
         const response = await fetch("/api/settings", {
@@ -2662,23 +2872,13 @@ async function saveLimitsSettingsFromModal() {
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify(updatedSettings)
         });
-
-        if (response.ok) {
-            userSettings = updatedSettings;
-            updateLimitsModalUIFromSettings();
-            showToast("✅ Параметры автоостановки успешно сохранены!", "success");
-            if (limitsModal) limitsModal.classList.add("hide");
-        } else {
-            showToast("Ошибка сохранения лимитов", "error");
-        }
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        userSettings = updatedSettings;
+        updateLimitsModalUIFromSettings();
+        return true;
     } catch (e) {
         console.error("Error saving limits settings:", e);
-        showToast("Сетевая ошибка при сохранении лимитов", "error");
-    } finally {
-        if (saveBtn) {
-            saveBtn.disabled = false;
-            saveBtn.textContent = "Сохранить лимиты";
-        }
+        return false;
     }
 }
 
@@ -2686,8 +2886,8 @@ async function saveLimitsSettingsFromModal() {
 async function startScanning() {
     const btn = document.getElementById("start-scan-btn");
     if (btn && btn.hasAttribute("disabled")) {
-        const reason = btn.getAttribute("title") || "Запуск анализа недоступен: проверьте авторизацию на hh.ru и статус AI провайдеров.";
-        showToast(`⚠️ ${reason}`, "warning");
+        const reason = btn.getAttribute("title") || `Запуск анализа недоступен: проверьте авторизацию на ${pfUi().name} и статус AI провайдеров.`;
+        showToast(`${reason}`, "warning");
         return;
     }
     if (isPolling) return;
@@ -2763,11 +2963,11 @@ function setScanningState(running) {
             stopBtn.classList.remove("hide");
             stopBtn.removeAttribute("disabled");
             if (stopLoader) stopLoader.classList.add("hide");
-            if (stopText) stopText.textContent = "⏹ Остановить анализ";
+            if (stopText) stopText.innerHTML = `${ic("stop")} Остановить анализ`;
         }
         if (quickStopBtn) {
             quickStopBtn.removeAttribute("disabled");
-            quickStopBtn.textContent = "⏹ Остановить";
+            quickStopBtn.innerHTML = `${ic("stop")}<span>Остановить</span>`;
         }
         if (reanalyzeAllBtn) {
             reanalyzeAllBtn.setAttribute("disabled", "true");
@@ -2788,11 +2988,11 @@ function setScanningState(running) {
         }
         if (quickStopBtn) {
             quickStopBtn.removeAttribute("disabled");
-            quickStopBtn.textContent = "⏹ Остановить";
+            quickStopBtn.innerHTML = `${ic("stop")}<span>Остановить</span>`;
         }
         if (reanalyzeAllBtn) {
             reanalyzeAllBtn.removeAttribute("disabled");
-            reanalyzeAllBtn.textContent = "↺ Переоценить все ошибки";
+            reanalyzeAllBtn.innerHTML = `${ic("refresh")} Переоценить все ошибки`;
         }
         
         stopRealtimePolling();
@@ -2852,17 +3052,17 @@ async function pollScanStatus() {
                         limit_processed: "Достигнут лимит оценённых вакансий"
                     }[s.stopped_reason];
                     const lines = [
-                        stoppedByUser ? "⏹ Анализ остановлен пользователем" : (limitNote ? `✅ Анализ завершен: ${limitNote.toLowerCase()}` : `✅ Анализ завершен!`),
+                        stoppedByUser ? "Анализ остановлен пользователем" : (limitNote ? `Анализ завершен: ${limitNote.toLowerCase()}` : `Анализ завершен`),
                         `Обработано: ${s.processed || 0}`,
                         `Подошли: ${s.matched || 0}`,
                         `Откликов: ${s.applied || 0}`,
                         `Ошибок: ${s.failed || 0}`
                     ];
-                    if (s.skipped) lines.push(`Недоступны на hh.ru: ${s.skipped}`);
+                    if (s.skipped) lines.push(`Недоступны на ${pfUi().name}: ${s.skipped}`);
                     const msg = lines.join("\n");
                     showToast(msg, stoppedByUser ? "info" : "success");
                 } else if (statusData.pipeline.last_status === "stopped") {
-                    showToast("⏹ Анализ остановлен пользователем", "info");
+                    showToast("Анализ остановлен пользователем", "info");
                 }
             }
         }
@@ -2896,6 +3096,7 @@ async function loadJobs(reset = false, append = false, isSilent = false) {
     
     const fetchId = ++currentFetchId;
     const requestedFilter = currentFilter;
+    const requestedPlatform = currentPlatform;
     // Догрузка берёт следующую страницу; обычное/фоновое обновление перезапрашивает всё уже загруженное
     // с начала, иначе после «Показать ещё» список заменялся бы одной последней страницей
     const requestedOffset = append ? currentOffset : 0;
@@ -2916,7 +3117,7 @@ async function loadJobs(reset = false, append = false, isSilent = false) {
         const data = await response.json();
         
         // Отбрасываем устаревший ответ, если пользователь уже переключился на другую вкладку
-        if (fetchId !== currentFetchId || requestedFilter !== currentFilter) {
+        if (fetchId !== currentFetchId || requestedFilter !== currentFilter || requestedPlatform !== currentPlatform) {
             return;
         }
         
@@ -2931,8 +3132,8 @@ async function loadJobs(reset = false, append = false, isSilent = false) {
         
         // Кэшируем только первую страницу вкладки "Все" (её и показываем при старте)
         if (requestedFilter === "all" && !append && currentOffset === 0) {
-            localStorage.setItem("cached_jobs", JSON.stringify(currentJobs));
-            localStorage.setItem("cached_stats", JSON.stringify(data.stats));
+            localStorage.setItem(jobsCacheKey("cached_jobs"), JSON.stringify(currentJobs));
+            localStorage.setItem(jobsCacheKey("cached_stats"), JSON.stringify(data.stats));
         }
         
         if (!isSilent) {
@@ -3019,11 +3220,18 @@ function renderStatsDom(stats) {
     document.getElementById("stat-applied").textContent  = stats.applied || 0;
     document.getElementById("stat-ignored").textContent  = stats.ignored || 0;
     document.getElementById("stat-failed").textContent   = stats.failed || 0;
+    // Полоска под числом — доля от общего количества
+    const total = stats.total || 0;
+    document.querySelectorAll(".stat-bar i[data-bar]").forEach(bar => {
+        const key = bar.dataset.bar;
+        const value = key === "all" ? total : (stats[key] || 0);
+        bar.style.width = total ? `${Math.min(100, Math.round(value / total * 100))}%` : "0%";
+    });
 }
 
 // Функция генерации заглушки логотипа на CSS-градиенте
 function getCompanyLogoHtml(companyName) {
-    if (!companyName) return '<div class="company-logo-placeholder">🏢</div>';
+    if (!companyName) return `<div class="company-logo-placeholder">${ic("building")}</div>`;
     const firstLetter = companyName.trim().charAt(0).toUpperCase();
     
     // Генерируем уникальный градиент на основе буквы
@@ -3101,11 +3309,11 @@ function getJobTimeGroup(processedAtStr) {
 
 // Заголовки временных групп
 const TIME_GROUPS = [
-    { id: "last_hour", title: "⚡ Последний час", icon: "⚡" },
-    { id: "today",     title: "📅 Сегодня",         icon: "📅" },
-    { id: "two_days",  title: "⏳ Последние 2 дня",  icon: "⏳" },
-    { id: "week",      title: "🗓️ За эту неделю",   icon: "🗓️" },
-    { id: "older",     title: "📦 Ранее",            icon: "📦" }
+    { id: "last_hour", title: "Последний час",  icon: "zap" },
+    { id: "today",     title: "Сегодня",        icon: "calendar" },
+    { id: "two_days",  title: "Последние 2 дня", icon: "clock" },
+    { id: "week",      title: "За эту неделю",  icon: "calendar" },
+    { id: "older",     title: "Ранее",          icon: "archive" }
 ];
 
 // Парсинг даты вакансии в миллисекунды
@@ -3174,7 +3382,7 @@ function renderJobsList(append = false) {
         const header = document.createElement("div");
         header.className = "timeline-section-header";
         header.innerHTML = `
-            <span class="timeline-title">${g.title}</span>
+            <span class="timeline-title">${ic(g.icon)} ${g.title}</span>
             <span class="timeline-badge">${jobsInGroup.length}</span>
             <div class="timeline-divider"></div>
         `;
@@ -3199,7 +3407,7 @@ function renderJobsList(append = false) {
                 try {
                     const s = typeof job.scores_data === "string" ? JSON.parse(job.scores_data) : job.scores_data;
                     if (s) {
-                        const blocker = s.has_hard_blocker ? `\n⛔ Блокер: ${s.blocker_reason || 'Есть'}` : '';
+                        const blocker = s.has_hard_blocker ? `\nБлокер: ${s.blocker_reason || 'Есть'}` : '';
                         scoreTooltip = `Стек: ${s.stack_score || 0}/30 • Опыт: ${s.experience_score || 0}/25 • Грейд: ${s.grade_score || 0}/20 • Домен: ${s.domain_score || 0}/15 • Формат: ${s.format_score || 0}/10 = ${job.match_score}%${blocker}`;
                     }
                 } catch (e) {}
@@ -3237,7 +3445,7 @@ function getLoadMoreWrapper() {
 function getFilterLabel(filter) {
     switch(filter) {
         case "matched": return "Релевантные";
-        case "needs_answers": return "Требуют ответа ❓";
+        case "needs_answers": return "Требуют ответа";
         case "applied": return "Отправленные";
         case "ignored": return "Не подошли";
         case "failed": return "Ошибки";
@@ -3248,7 +3456,7 @@ function getFilterLabel(filter) {
 function getStatusLabel(status) {
     switch(status) {
         case "new":            return "Ожидает отклика";
-        case "needs_answers":  return "Вопросы ❓";
+        case "needs_answers":  return "Вопросы";
         case "applied":        return "Откликнут";
         case "already_applied":return "Уже откликнут";
         case "ignored":        return "Не подошёл";
@@ -3268,17 +3476,17 @@ function openModal(job) {
     const metaRows = [];
     const metaRow = (icon, label, value) =>
         `<span class="vm-meta-key">${icon}${label}</span><span class="vm-chip" title="${escapeHtml(value)}">${escapeHtml(value)}</span>`;
-    if (job.applied_resume_title) metaRows.push(metaRow("📄", "Резюме", job.applied_resume_title));
+    if (job.applied_resume_title) metaRows.push(metaRow(ic("file"), "Резюме", job.applied_resume_title));
     if (job.analyzed_by_provider || job.analyzed_by_model) {
         const provStr = job.analyzed_by_provider
             ? job.analyzed_by_provider + (job.analyzed_by_model ? ` · ${job.analyzed_by_model}` : "")
             : job.analyzed_by_model;
-        metaRows.push(metaRow("🤖", "Анализ", provStr));
+        metaRows.push(metaRow(ic("cpu"), "Анализ", provStr));
     }
     const metaEl = document.getElementById("modal-vacancy-meta");
     metaEl.innerHTML = metaRows.join("");
     metaEl.classList.toggle("hide", metaRows.length === 0);
-    document.getElementById("modal-vacancy-link").setAttribute("href", `https://hh.ru/vacancy/${job.id}`);
+    document.getElementById("modal-vacancy-link").setAttribute("href", vacancyUrl(job.id));
     document.getElementById("modal-reasoning-text").innerHTML = escapeHtml(job.reasoning || "Обоснование отсутствует.")
         .replace(/\*\*(.+?)\*\*/g, "<b>$1</b>")
         .replace(/\n/g, "<br>");
@@ -3367,16 +3575,16 @@ function openModal(job) {
             questions.forEach((q, idx) => {
                 const item = document.createElement("div");
                 item.className = "question-item-card";
-                item.style.cssText = "background: rgba(0,0,0,0.3); border: 1px solid rgba(255,255,255,0.08); border-radius: 8px; padding: 10px 12px;";
+                item.style.cssText = "background: rgba(0,0,0,0.3); border: 1px solid rgb(var(--ink) / 0.08); border-radius: 8px; padding: 10px 12px;";
                 
                 const isUserReq = q.requires_user_input;
                 let badgeHtml;
                 if (isUserReq) {
-                    badgeHtml = `<span class="badge" style="background: rgba(239,68,68,0.2); color: #f87171; font-size: 10px; padding: 2px 6px; white-space: nowrap; flex-shrink: 0;">⚠️ Требуется ваш ответ</span>`;
+                    badgeHtml = `<span class="badge" style="background: rgba(239,68,68,0.2); color: #f87171; font-size: 10px; padding: 2px 6px; white-space: nowrap; flex-shrink: 0;">${ic("alert")} Требуется ваш ответ</span>`;
                 } else if (q.answered_by_user) {
-                    badgeHtml = `<span class="badge" style="background: rgba(56,189,248,0.2); color: #7dd3fc; font-size: 10px; padding: 2px 6px; white-space: nowrap; flex-shrink: 0;">✍️ Ваш ответ</span>`;
+                    badgeHtml = `<span class="badge" style="background: rgba(56,189,248,0.2); color: #7dd3fc; font-size: 10px; padding: 2px 6px; white-space: nowrap; flex-shrink: 0;">${ic("pen")} Ваш ответ</span>`;
                 } else {
-                    badgeHtml = `<span class="badge" style="background: rgba(16,185,129,0.2); color: #34d399; font-size: 10px; padding: 2px 6px; white-space: nowrap; flex-shrink: 0;">✨ ИИ уверен (${q.confidence || 90}%)</span>`;
+                    badgeHtml = `<span class="badge" style="background: rgba(16,185,129,0.2); color: #34d399; font-size: 10px; padding: 2px 6px; white-space: nowrap; flex-shrink: 0;">${ic("sparkles")} ИИ уверен (${q.confidence || 90}%)</span>`;
                 }
                 
                 item.innerHTML = `
@@ -3386,7 +3594,7 @@ function openModal(job) {
                         </label>
                         ${badgeHtml}
                     </div>
-                    <textarea class="question-answer-input" data-qid="${escapeHtml(q.id || `q_${idx}`)}" data-qtext="${escapeHtml(q.question_text || q.text || '')}" rows="1" style="width: 100%; box-sizing: border-box; padding: 6px 10px; font-size: 12px; background: rgba(0,0,0,0.4); border: 1px solid ${isUserReq ? 'rgba(239,68,68,0.5)' : 'rgba(255,255,255,0.15)'}; border-radius: 6px; color: white; resize: none; overflow: hidden;">${escapeHtml(q.answer || '')}</textarea>
+                    <textarea class="question-answer-input" data-qid="${escapeHtml(q.id || `q_${idx}`)}" data-qtext="${escapeHtml(q.question_text || q.text || '')}" rows="1" style="width: 100%; box-sizing: border-box; padding: 6px 10px; font-size: 12px; background: rgba(0,0,0,0.4); border: 1px solid ${isUserReq ? 'rgba(239,68,68,0.5)' : 'rgb(var(--ink) / 0.15)'}; border-radius: 6px; color: white; resize: none; overflow: hidden;">${escapeHtml(q.answer || '')}</textarea>
                 `;
                 qList.appendChild(item);
                 const ta = item.querySelector("textarea");
@@ -3455,7 +3663,7 @@ function openModal(job) {
         if (reasoningPreview) reasoningPreview.textContent = oneLine(job.reasoning);
         if (questionsPreview) {
             questionsPreview.textContent = needsInputCount > 0
-                ? `⚠️ Нужен ваш ответ: ${needsInputCount}`
+                ? `Нужен ваш ответ: ${needsInputCount}`
                 : "Ответы ИИ готовы";
             questionsPreview.classList.toggle("needs-input", needsInputCount > 0);
         }
@@ -3530,7 +3738,7 @@ function openModal(job) {
         } else {
             genLetterBtn.classList.remove("hide");
             genLetterBtn.removeAttribute("disabled");
-            if (genLetterIcon) genLetterIcon.textContent = "✨";
+            if (genLetterIcon) genLetterIcon.innerHTML = ic("sparkles");
             if (genLetterText) {
                 genLetterText.textContent = textarea.value.trim() ? "Перегенерировать с ИИ" : "Сгенерировать письмо с ИИ";
             }
@@ -3672,13 +3880,13 @@ function openModal(job) {
             } else {
                 showToast("Ошибка при переоценке: " + (data.detail || data.message || "неизвестная ошибка."), "error");
                 reanalyzeBtn.removeAttribute("disabled");
-                reanalyzeBtn.textContent = "↺ Переоценить";
+                reanalyzeBtn.innerHTML = `${ic("refresh")} Переоценить`;
             }
         } catch (e) {
             console.error("Error reanalyzing:", e);
             showToast("Сетевая ошибка при переоценке.", "error");
             reanalyzeBtn.removeAttribute("disabled");
-            reanalyzeBtn.textContent = "↺ Переоценить";
+            reanalyzeBtn.innerHTML = `${ic("refresh")} Переоценить`;
         }
     };
     
@@ -3739,7 +3947,7 @@ function updateProcessingStatus(pipeline) {
             titleEl.textContent = pipeline.currently_processing.title || "Обработка...";
             const comp = pipeline.currently_processing.company;
             if (comp) {
-                companyEl.textContent = `🏢 ${comp}`;
+                companyEl.innerHTML = `${ic("building")} ${escapeHtml(comp)}`;
                 companyEl.style.display = "block";
             } else {
                 companyEl.textContent = "";
@@ -3773,13 +3981,13 @@ function showToast(message, type = "info") {
     toast.style.cursor = "pointer";
     toast.setAttribute("title", "Нажмите, чтобы скрыть");
     
-    let icon = "ℹ️";
-    if (type === "success") icon = "✅";
-    if (type === "error") icon = "❌";
-    if (type === "warning") icon = "⚠️";
+    let icon = ic("info", "toast-ic");
+    if (type === "success") icon = ic("check-circle", "toast-ic");
+    if (type === "error") icon = ic("x-circle", "toast-ic");
+    if (type === "warning") icon = ic("alert", "toast-ic");
     
     const cleanMsg = escapeHtml(message).replace(/&lt;br\s*\/?&gt;/gi, "\n");
-    toast.innerHTML = `<span style="flex-shrink:0;">${icon}</span> <span style="line-height: 1.4; flex: 1;">${cleanMsg}</span>`;
+    toast.innerHTML = `${icon}<span style="line-height: 1.4; flex: 1;">${cleanMsg}</span>`;
     
     const dismiss = () => {
         toast.classList.add("toast-fade-out");
@@ -3853,6 +4061,18 @@ async function openSystemSettings() {
     if (!modal) return;
 
     modal.classList.remove("hide");
+    expandedProviderId = null;
+    updateLimitsModalUIFromSettings();
+    switchSettingsTab("providers");
+    // Бегунок вкладок ставим без анимации: до показа окна у кнопок не было размеров
+    const tabs = document.getElementById("settings-tabs");
+    if (tabs) {
+        tabs.classList.add("no-anim");
+        requestAnimationFrame(() => {
+            moveSegThumb(tabs);
+            requestAnimationFrame(() => tabs.classList.remove("no-anim"));
+        });
+    }
 
     try {
         const response = await fetch("/api/system-settings");
@@ -3865,6 +4085,7 @@ async function openSystemSettings() {
             if (promptEditor) promptEditor.value = data.system_prompt || data.default_system_prompt || "";
             if (postfixInput) postfixInput.value = data.cover_letter_postfix || "";
             if (fallbackToggle) fallbackToggle.checked = data.fallback_enabled !== false;
+            updatePostfixPreview();
 
             await loadUnifiedProviders();
             renderProvidersCards();
@@ -3879,18 +4100,20 @@ async function openSystemSettings() {
 async function saveSystemSettings(closeModal = true) {
     const saveBtn = document.getElementById("system-settings-save-btn");
     const quickSaveBtn = document.getElementById("sys-quick-save-prompt-btn");
-    const modal = document.getElementById("system-settings-modal");
-    
     if (saveBtn) {
         saveBtn.setAttribute("disabled", "true");
         saveBtn.textContent = "Сохранение...";
     }
     if (quickSaveBtn) {
         quickSaveBtn.setAttribute("disabled", "true");
-        quickSaveBtn.innerHTML = `<span>⏳</span><span>Сохранение...</span>`;
+        quickSaveBtn.innerHTML = `${ic("clock")}<span>Сохранение...</span>`;
     }
 
     try {
+        // Общая кнопка сохраняет и раскрытого провайдера, и лимиты
+        if (closeModal && expandedProviderId) await saveProviderDetailSettings();
+        const limitsOk = closeModal ? await saveLimitsSettings() : true;
+
         const promptEditor = document.getElementById("sys-prompt-editor");
         const fallbackToggle = document.getElementById("sys-fallback-toggle");
         const postfixInput = document.getElementById("sys-cover-letter-postfix");
@@ -3907,16 +4130,14 @@ async function saveSystemSettings(closeModal = true) {
             body: JSON.stringify(payload)
         });
 
-        if (response.ok) {
-            showToast("Системные настройки успешно сохранены!", "success");
-            if (closeModal && modal) {
-                modal.classList.add("hide");
-            }
+        if (response.ok && limitsOk) {
+            showToast("Настройки сохранены", "success");
+            if (closeModal) closeSystemSettings();
             await loadUnifiedProviders();
             renderProvidersCards();
             await checkStatus();
         } else {
-            showToast("Ошибка при сохранении системных настроек.", "error");
+            showToast(limitsOk ? "Ошибка при сохранении настроек" : "Не удалось сохранить лимиты", "error");
         }
     } catch (e) {
         console.error("Error saving system settings:", e);
@@ -3924,11 +4145,11 @@ async function saveSystemSettings(closeModal = true) {
     } finally {
         if (saveBtn) {
             saveBtn.removeAttribute("disabled");
-            saveBtn.textContent = "Сохранить настройки";
+            saveBtn.textContent = "Сохранить";
         }
         if (quickSaveBtn) {
             quickSaveBtn.removeAttribute("disabled");
-            quickSaveBtn.innerHTML = `<span>💾</span><span>Сохранить</span>`;
+            quickSaveBtn.innerHTML = `${ic("save")}<span>Сохранить</span>`;
         }
     }
 }
@@ -3967,192 +4188,218 @@ async function openProfileAnswersModal() {
     await loadProfileAnswers();
 }
 
+// Частые вопросы работодателей: чипы-шаблоны над списком и подсказки в пустых ответах
+const FAQ_TEMPLATES = [
+    { key: "location_city", label: "Город", hint: "Город проживания / Локация", ph: "Россия, г. Пермь, готов к удалённой работе" },
+    { key: "relocation_cities", label: "Релокация", hint: "Города для переезда / релокации", ph: "Москва или Санкт-Петербург при компенсации переезда" },
+    { key: "salary_min", label: "Зарплата", hint: "Зарплатные ожидания", ph: "От 150 000 ₽ на руки, в зависимости от задач" },
+    { key: "work_format", label: "Формат работы", hint: "Формат работы", ph: "Удалёнка или гибрид" },
+    { key: "employment_type", label: "Оформление", hint: "Форма оформления", ph: "ТК РФ, ИП или самозанятость" },
+    { key: "it_accreditation", label: "IT-аккредитация", hint: "Критична ли IT-аккредитация работодателя?", ph: "Нет, не критична" },
+    { key: "test_task", label: "Тестовое", hint: "Готовность к выполнению тестового задания", ph: "Да, если оно занимает до 2–4 часов" },
+    { key: "notice_period", label: "Дата выхода", hint: "Когда готовы выйти на работу?", ph: "Через две недели после оффера" },
+    { key: "english_level", label: "Английский", hint: "Уровень английского", ph: "B1: читаю документацию, общаюсь письменно" },
+    { key: "business_trips", label: "Командировки", hint: "Готовность к командировкам", ph: "Да, до двух раз в месяц" },
+    { key: "candidate_name", label: "Имя", hint: "Имя соискателя (если не указано в резюме)", ph: "Андрей" },
+    { key: "candidate_gender", label: "Пол", hint: "Пол соискателя (если не указано в резюме: Мужской или Женский)", ph: "Мужской" },
+];
+let faqAnswers = [];
+const faqTimers = new Map();
+
+function faqTemplate(key) {
+    return FAQ_TEMPLATES.find(t => t.key === key) || null;
+}
+
+// Ключ для своего вопроса: латиница из текста вопроса, без повторов
+function faqKeyFromHint(hint) {
+    const map = { а: "a", б: "b", в: "v", г: "g", д: "d", е: "e", ё: "e", ж: "zh", з: "z", и: "i", й: "y", к: "k", л: "l", м: "m", н: "n", о: "o", п: "p", р: "r", с: "s", т: "t", у: "u", ф: "f", х: "h", ц: "c", ч: "ch", ш: "sh", щ: "sch", ы: "y", э: "e", ю: "yu", я: "ya" };
+    const base = hint.toLowerCase().split("").map(ch => map[ch] ?? ch).join("")
+        .replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "").split("_").slice(0, 4).join("_") || "custom";
+    let key = base, n = 2;
+    while (faqAnswers.some(a => a.key === key)) key = `${base}_${n++}`;
+    return key;
+}
+
+function setFaqStatus(text, busy = false) {
+    const el = document.getElementById("faq-status");
+    if (!el) return;
+    el.classList.toggle("busy", busy);
+    el.querySelector("span").textContent = text;
+}
+
 async function loadProfileAnswers() {
     const container = document.getElementById("profile-answers-list");
     if (!container) return;
-
+    if (!faqAnswers.length) container.innerHTML = '<div class="pv-empty">Загружаем ответы…</div>';
     try {
-        container.innerHTML = '<div style="padding: 12px; color: var(--text-secondary); text-align: center;">Загрузка ответов...</div>';
         const response = await fetch("/api/user-profile-answers");
-        if (response.ok) {
-            const data = await response.json();
-            renderProfileAnswers(data.answers || []);
-        } else {
-            container.innerHTML = '<div style="padding: 12px; color: var(--accent-red); text-align: center;">Не удалось загрузить ответы.</div>';
-        }
+        if (!response.ok) throw new Error(String(response.status));
+        const data = await response.json();
+        faqAnswers = (data.answers || []).map(a => ({ key: a.key, hint: a.question_hint || a.key, answer: a.answer || "" }));
+        renderProfileAnswers();
+        setFaqStatus("Сохраняется автоматически");
     } catch (e) {
         console.error("Error loading profile answers:", e);
-        container.innerHTML = '<div style="padding: 12px; color: var(--accent-red); text-align: center;">Сетевая ошибка при загрузке ответов.</div>';
+        container.innerHTML = '<div class="pv-empty">Не удалось загрузить ответы. Проверьте, что приложение запущено.</div>';
     }
 }
 
-function renderProfileAnswers(answers) {
-    const container = document.getElementById("profile-answers-list");
-    if (!container) return;
+function renderFaqTemplates() {
+    const box = document.getElementById("faq-templates");
+    if (!box) return;
+    box.innerHTML = '<span class="faq-templates-label">Добавить вопрос</span>';
+    FAQ_TEMPLATES.filter(t => !faqAnswers.some(a => a.key === t.key)).forEach(t => {
+        const chip = document.createElement("button");
+        chip.type = "button";
+        chip.className = "pv-chip faq-chip";
+        chip.innerHTML = `${ic("plus")}<span>${escapeHtml(t.label)}</span>`;
+        chip.title = t.hint;
+        chip.addEventListener("click", () => addFaqItem({ key: t.key, hint: t.hint, answer: "" }));
+        box.appendChild(chip);
+    });
+    const custom = document.createElement("button");
+    custom.type = "button";
+    custom.className = "pv-chip faq-chip faq-chip-custom";
+    custom.innerHTML = `${ic("pen")}<span>Свой вопрос</span>`;
+    custom.addEventListener("click", () => addFaqItem({ key: "", hint: "", answer: "", custom: true }));
+    box.appendChild(custom);
+}
 
-    if (!answers || answers.length === 0) {
-        container.innerHTML = '<div style="padding: 12px; color: var(--text-secondary); text-align: center;">Нет сохраненных ответов. Добавьте первый ответ выше.</div>';
-        return;
+function autosizeFaq(textarea) {
+    textarea.style.height = "auto";
+    textarea.style.height = `${textarea.scrollHeight + 2}px`;
+}
+
+function createFaqItem(item) {
+    const tpl = faqTemplate(item.key);
+    const el = document.createElement("div");
+    el.className = "faq-item" + (item.answer.trim() ? "" : " empty");
+    el.innerHTML = `
+        <div class="faq-q">
+            ${item.custom && !item.key
+                ? '<input type="text" class="faq-q-input" placeholder="Как звучит вопрос? Например: Есть ли у вас ИП?">'
+                : `<span class="faq-q-text">${escapeHtml(item.hint)}</span>`}
+            <span class="faq-key">${escapeHtml(item.key)}</span>
+            <span class="faq-item-status"></span>
+            <button type="button" class="pdm-icon-btn pdm-danger faq-del" title="Удалить вопрос" aria-label="Удалить вопрос">${ic("trash")}</button>
+        </div>
+        <textarea class="faq-a" rows="1" placeholder="${escapeHtml(tpl ? tpl.ph : "Ваш ответ работодателю")}"></textarea>`;
+    const textarea = el.querySelector(".faq-a");
+    const hintInput = el.querySelector(".faq-q-input");
+    const status = el.querySelector(".faq-item-status");
+    textarea.value = item.answer;
+
+    const save = async () => {
+        faqTimers.delete(el);
+        if (hintInput) item.hint = hintInput.value.trim();
+        item.answer = textarea.value.trim();
+        if (!item.hint) {
+            if (item.answer) status.textContent = "Сначала сформулируйте вопрос";
+            return;
+        }
+        if (!item.key) {
+            item.key = faqKeyFromHint(item.hint);
+            el.querySelector(".faq-key").textContent = item.key;
+        }
+        status.textContent = "Сохраняю…";
+        setFaqStatus("Сохраняю…", true);
+        try {
+            const res = await fetch("/api/user-profile-answers", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ key: item.key, question_hint: item.hint, answer: item.answer }),
+            });
+            if (!res.ok) throw new Error(String(res.status));
+            status.textContent = "Сохранено";
+            el.classList.toggle("empty", !item.answer);
+            if (!faqTimers.size) setFaqStatus("Все изменения сохранены");
+            setTimeout(() => { if (status.textContent === "Сохранено") status.textContent = ""; }, 1600);
+        } catch (e) {
+            console.error("Error saving profile answer:", e);
+            status.textContent = "Не сохранилось";
+            setFaqStatus("Не удалось сохранить — проверьте соединение");
+        }
+    };
+    const schedule = () => {
+        clearTimeout(faqTimers.get(el));
+        faqTimers.set(el, setTimeout(save, 700));
+        status.textContent = "";
+        setFaqStatus("Есть несохранённые правки…", true);
+    };
+    const flush = () => {
+        if (!faqTimers.has(el)) return;
+        clearTimeout(faqTimers.get(el));
+        save();
+    };
+    textarea.addEventListener("input", () => { autosizeFaq(textarea); schedule(); });
+    textarea.addEventListener("blur", flush);
+    if (hintInput) {
+        hintInput.addEventListener("input", schedule);
+        hintInput.addEventListener("blur", flush);
     }
 
-    container.innerHTML = "";
-    answers.forEach(item => {
-        const card = document.createElement("div");
-        card.style.cssText = "background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.08); border-radius: 8px; padding: 12px 14px; display: flex; flex-direction: column; gap: 8px;";
-
-        card.innerHTML = `
-            <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 8px;">
-                <div>
-                    <span style="font-size: 13px; font-weight: 600; color: white;">${escapeHtml(item.question_hint || item.key)}</span>
-                    <span style="font-size: 11px; color: var(--text-secondary); margin-left: 6px;">[${escapeHtml(item.key)}]</span>
-                </div>
-                <div style="display: flex; gap: 6px;">
-                    <button class="btn btn-secondary btn-edit-answer" style="font-size: 11px; padding: 3px 8px;">✏️ Изменить</button>
-                    <button class="btn btn-secondary btn-delete-answer" style="font-size: 11px; padding: 3px 8px; color: #f87171; border-color: rgba(239,68,68,0.3);">🗑️</button>
-                </div>
-            </div>
-            <div class="answer-view-text" style="font-size: 12px; color: #e5e7eb; line-height: 1.4; background: rgba(0,0,0,0.25); padding: 6px 10px; border-radius: 6px;">
-                ${escapeHtml(item.answer)}
-            </div>
-            <div class="answer-edit-container hide" style="display: flex; flex-direction: column; gap: 6px;">
-                <textarea class="edit-answer-input" rows="2" style="width: 100%; box-sizing: border-box; padding: 6px 10px; font-size: 12px; background: rgba(0,0,0,0.4); border: 1px solid rgba(255,255,255,0.2); border-radius: 6px; color: white;">${escapeHtml(item.answer)}</textarea>
-                <div style="display: flex; justify-content: flex-end; gap: 6px;">
-                    <button class="btn btn-secondary btn-cancel-edit" style="font-size: 11px; padding: 3px 10px;">Отмена</button>
-                    <button class="btn btn-primary btn-save-edit" style="font-size: 11px; padding: 3px 12px;">Сохранить</button>
-                </div>
-            </div>
-        `;
-
-        const editBtn = card.querySelector(".btn-edit-answer");
-        const deleteBtn = card.querySelector(".btn-delete-answer");
-        const viewEl = card.querySelector(".answer-view-text");
-        const editContainer = card.querySelector(".answer-edit-container");
-        const cancelEditBtn = card.querySelector(".btn-cancel-edit");
-        const saveEditBtn = card.querySelector(".btn-save-edit");
-        const editInput = card.querySelector(".edit-answer-input");
-
-        editBtn.addEventListener("click", () => {
-            viewEl.classList.add("hide");
-            editContainer.classList.remove("hide");
-            editBtn.classList.add("hide");
-        });
-
-        cancelEditBtn.addEventListener("click", () => {
-            viewEl.classList.remove("hide");
-            editContainer.classList.add("hide");
-            editBtn.classList.remove("hide");
-            editInput.value = item.answer;
-        });
-
-        saveEditBtn.addEventListener("click", async () => {
-            const newText = editInput.value.trim();
-            if (!newText) {
-                showToast("Ответ не может быть пустым", "error");
-                return;
-            }
-            saveEditBtn.setAttribute("disabled", "true");
-            saveEditBtn.textContent = "Сохранение...";
+    el.querySelector(".faq-del").addEventListener("click", async () => {
+        const label = item.hint || "этот вопрос";
+        if (item.answer && !(await showConfirm(`Удалить ответ на «${label}»?`))) return;
+        clearTimeout(faqTimers.get(el));
+        faqTimers.delete(el);
+        if (item.key) {
             try {
-                const res = await fetch("/api/user-profile-answers", {
-                    method: "POST",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({
-                        key: item.key,
-                        question_hint: item.question_hint || item.key,
-                        answer: newText
-                    })
-                });
-                if (res.ok) {
-                    showToast("Ответ обновлен", "success");
-                    await loadProfileAnswers();
-                } else {
-                    showToast("Ошибка сохранения", "error");
-                    saveEditBtn.removeAttribute("disabled");
-                    saveEditBtn.textContent = "Сохранить";
-                }
-            } catch (e) {
-                console.error("Error updating profile answer:", e);
-                showToast("Сетевая ошибка", "error");
-                saveEditBtn.removeAttribute("disabled");
-                saveEditBtn.textContent = "Сохранить";
-            }
-        });
-
-        deleteBtn.addEventListener("click", async () => {
-            const confirmed = await showConfirm(`Удалить ответ на "${item.question_hint || item.key}"?`);
-            if (!confirmed) return;
-
-            try {
-                const res = await fetch(`/api/user-profile-answers/${encodeURIComponent(item.key)}`, {
-                    method: "DELETE"
-                });
-                if (res.ok) {
-                    showToast("Ответ удален", "info");
-                    await loadProfileAnswers();
-                } else {
-                    showToast("Не удалось удалить ответ", "error");
-                }
+                const res = await fetch(`/api/user-profile-answers/${encodeURIComponent(item.key)}`, { method: "DELETE" });
+                if (!res.ok) throw new Error(String(res.status));
             } catch (e) {
                 console.error("Error deleting answer:", e);
-                showToast("Сетевая ошибка при удалении", "error");
+                showToast("Не удалось удалить ответ", "error");
+                return;
             }
-        });
-
-        container.appendChild(card);
+        }
+        faqAnswers = faqAnswers.filter(a => a !== item);
+        const done = () => { renderProfileAnswers(); };
+        if (!motionOk()) return done();
+        el.style.overflow = "hidden";
+        el.animate([{ height: `${el.offsetHeight}px`, opacity: 1 }, { height: "0px", opacity: 0, paddingTop: 0, paddingBottom: 0 }],
+            { duration: 240, easing: PV_EASE, fill: "forwards" }).finished.then(done);
     });
+    return el;
 }
 
-async function saveNewProfileAnswer() {
-    const keyInput = document.getElementById("new-answer-key");
-    const hintInput = document.getElementById("new-answer-hint");
-    const textInput = document.getElementById("new-answer-text");
-    const saveBtn = document.getElementById("save-new-answer-btn");
-
-    if (!keyInput || !textInput) return;
-
-    const key = keyInput.value.trim();
-    const hint = hintInput ? hintInput.value.trim() : key;
-    const answer = textInput.value.trim();
-
-    if (!key || !answer) {
-        showToast("Заполните ключ темы и текст ответа.", "error");
+function renderProfileAnswers() {
+    const container = document.getElementById("profile-answers-list");
+    if (!container) return;
+    renderFaqTemplates();
+    container.innerHTML = "";
+    if (!faqAnswers.length) {
+        container.innerHTML = '<div class="pv-empty">Пока пусто. Добавьте частые вопросы чипами выше — ИИ будет отвечать на них за вас.</div>';
         return;
     }
-
-    if (saveBtn) {
-        saveBtn.setAttribute("disabled", "true");
-        saveBtn.textContent = "Сохранение...";
+    const filled = faqAnswers.filter(a => a.answer.trim());
+    const empty = faqAnswers.filter(a => !a.answer.trim());
+    filled.forEach(item => container.appendChild(createFaqItem(item)));
+    if (empty.length) {
+        const label = document.createElement("div");
+        label.className = "pv-group-label";
+        label.textContent = `Не заполнены · ${empty.length} — ИИ ответит на них сам или пропустит`;
+        container.appendChild(label);
+        empty.forEach(item => container.appendChild(createFaqItem(item)));
     }
+    requestAnimationFrame(() => container.querySelectorAll(".faq-a").forEach(autosizeFaq));
+}
 
-    try {
-        const response = await fetch("/api/user-profile-answers", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-                key: key,
-                question_hint: hint || key,
-                answer: answer
-            })
-        });
-
-        if (response.ok) {
-            showToast("Новый ответ сохранен в базу!", "success");
-            keyInput.value = "";
-            if (hintInput) hintInput.value = "";
-            textInput.value = "";
-            await loadProfileAnswers();
-        } else {
-            showToast("Ошибка при сохранении ответа.", "error");
-        }
-    } catch (e) {
-        console.error("Error saving new answer:", e);
-        showToast("Сетевая ошибка при сохранении.", "error");
-    } finally {
-        if (saveBtn) {
-            saveBtn.removeAttribute("disabled");
-            saveBtn.textContent = "Сохранить ответ";
-        }
+// Новый вопрос появляется первым в списке и сразу получает фокус
+function addFaqItem(item) {
+    faqAnswers.unshift(item);
+    const container = document.getElementById("profile-answers-list");
+    renderFaqTemplates();
+    if (!container) return;
+    if (container.querySelector(".pv-empty")) container.innerHTML = "";
+    const el = createFaqItem(item);
+    container.prepend(el);
+    autosizeFaq(el.querySelector(".faq-a"));
+    if (motionOk()) {
+        el.animate([{ opacity: 0, transform: "translateY(-6px)" }, { opacity: 1, transform: "none" }], { duration: 260, easing: PV_EASE });
     }
+    container.closest(".settings-body").scrollTo({ top: 0, behavior: "smooth" });
+    (el.querySelector(".faq-q-input") || el.querySelector(".faq-a")).focus();
 }
 
 // ----------------------------------------------------
@@ -4183,7 +4430,7 @@ async function handleQuickApply(urlOrId) {
     const isDryRun = !!userSettings.dry_run;
     if (!isDryRun) {
         const confirmed = await showConfirm(
-            `Отправить настоящий отклик на эту вакансию на hh.ru?\n\nИИ проанализирует вакансию, ответит на вопросы работодателя и отправит отклик. Отменить отправку будет нельзя.`
+            `Отправить настоящий отклик на эту вакансию на ${pfUi().name}?\n\nИИ проанализирует вакансию, ответит на вопросы работодателя и отправит отклик. Отменить отправку будет нельзя.`
         );
         if (!confirmed) return;
     }
@@ -4201,7 +4448,7 @@ async function handleQuickApply(urlOrId) {
         if (loader) loader.classList.remove("hide");
     }
 
-    showToast("⚡ Запущен анализ вакансии, подготовка письма и ответов на вопросы...", "info");
+    showToast("Запущен анализ вакансии, подготовка письма и ответов на вопросы...", "info");
 
     try {
         const body = {
@@ -4235,11 +4482,11 @@ async function handleQuickApply(urlOrId) {
         await loadJobs(true);
 
         if (data.status === "applied") {
-            showToast(`✅ Отклик успешно отправлен на hh.ru!\n${data.title} (${data.company})`, "success");
+            showToast(`Отклик успешно отправлен на ${pfUi().name}!\n${data.title} (${data.company})`, "success");
         } else if (data.status === "already_applied") {
-            showToast(`ℹ️ Вы уже откликались на эту вакансию ранее:\n${data.title} (${data.company})`, "info");
+            showToast(`Вы уже откликались на эту вакансию ранее:\n${data.title} (${data.company})`, "info");
         } else if (data.status === "needs_answers") {
-            showToast(`⚠️ ИИ подготовил сопроводительное и ответы, но требуется ваша проверка перед отправкой.`, "info");
+            showToast(`ИИ подготовил сопроводительное и ответы, но требуется ваша проверка перед отправкой.`, "info");
             const jobObj = {
                 id: data.vacancy_id,
                 title: data.title,
@@ -4255,7 +4502,7 @@ async function handleQuickApply(urlOrId) {
             };
             openModal(jobObj);
         } else if (data.status === "dry_run") {
-            showToast(`🧪 [Dry Run] Вакансия сохранена: ${data.title}. Отклик не отправлялся.`, "info");
+            showToast(`[Dry Run] Вакансия сохранена: ${data.title}. Отклик не отправлялся.`, "info");
             const jobObj = {
                 id: data.vacancy_id,
                 title: data.title,
@@ -4287,9 +4534,9 @@ window.handleQuickApply = handleQuickApply;
 
 async function doGenerateCoverLetter(job, textarea, btn, btnText, btnIcon, hintElem) {
     if (btn) btn.setAttribute("disabled", "true");
-    if (btnIcon) btnIcon.textContent = "⏳";
+    if (btnIcon) btnIcon.innerHTML = ic("clock");
     if (btnText) btnText.textContent = "Генерация ИИ...";
-    showToast("✨ ИИ составляет персонализированное сопроводительное письмо...", "info");
+    showToast("ИИ составляет персонализированное сопроводительное письмо...", "info");
 
     try {
         const response = await fetch(`/api/generate-cover-letter/${job.id}`, {
@@ -4302,7 +4549,7 @@ async function doGenerateCoverLetter(job, textarea, btn, btnText, btnIcon, hintE
             job.cover_letter = data.cover_letter;
             const found = currentJobs.find(j => String(j.id) === String(job.id));
             if (found) found.cover_letter = data.cover_letter;
-            showToast("✅ Сопроводительное письмо успешно составлено!", "success");
+            showToast("Сопроводительное письмо успешно составлено!", "success");
             if (hintElem) hintElem.classList.add("hide");
         } else {
             showToast("Ошибка генерации письма: " + (data.message || data.detail || "не удалось сгенерировать"), "error");
@@ -4312,7 +4559,7 @@ async function doGenerateCoverLetter(job, textarea, btn, btnText, btnIcon, hintE
         showToast("Сетевая ошибка при генерации письма.", "error");
     } finally {
         if (btn) btn.removeAttribute("disabled");
-        if (btnIcon) btnIcon.textContent = "✨";
+        if (btnIcon) btnIcon.innerHTML = ic("sparkles");
         if (btnText) btnText.textContent = textarea.value.trim() ? "Перегенерировать с ИИ" : "Сгенерировать письмо с ИИ";
     }
 }

@@ -145,7 +145,7 @@ class TestHHApplierComprehensive(unittest.TestCase):
         mock_hh_client.get_resume.return_value = None
         mock_hh_client.get_vacancy_questions.return_value = []
 
-        with patch("src.api.routes.vacancies.HHBrowserClient", return_value=mock_hh_client), \
+        with patch("src.api.routes.vacancies.create_client", return_value=mock_hh_client), \
              patch("src.pipeline.runner.load_resume_text", return_value="Senior Python Engineer"), \
              patch.object(LLMAnalyzer, "analyze_vacancy", return_value=mock_analysis):
             
@@ -562,7 +562,7 @@ class TestHHApplierComprehensive(unittest.TestCase):
         self.assertTrue(len(letter) > 20)
         self.assertIn("Backend Python Developer", letter)
 
-    @patch("src.api.routes.vacancies.HHBrowserClient")
+    @patch("src.api.routes.vacancies.create_client")
     def test_20_generate_cover_letter_endpoint(self, mock_hh_class):
         """Тестирование эндпоинта POST /api/generate-cover-letter/{vacancy_id} для отсеянной вакансии."""
         # Мокаем HHBrowserClient
@@ -720,7 +720,7 @@ class TestHHApplierComprehensive(unittest.TestCase):
             cover_letter=""
         )
 
-        with patch("src.pipeline.runner.HHBrowserClient", return_value=mock_browser), \
+        with patch("src.pipeline.runner.create_client", return_value=mock_browser), \
              patch("src.pipeline.runner.LLMAnalyzer", return_value=mock_analyzer):
             
             # Запуск с лимитом 1 обработанная вакансия

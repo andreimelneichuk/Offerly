@@ -208,7 +208,7 @@ class TestE2EComprehensive(unittest.TestCase):
         )
 
         # Запускаем конвейер в режиме dry-run с порогом 70%
-        with patch("src.pipeline.runner.HHBrowserClient") as mock_browser_cls, \
+        with patch("src.pipeline.runner.create_client") as mock_browser_cls, \
              patch("src.pipeline.runner.LLMAnalyzer") as mock_llm_cls:
 
             mock_browser = MagicMock()
@@ -340,15 +340,15 @@ class TestE2EComprehensive(unittest.TestCase):
                 page.click("#modal-close-btn")
                 page.locator("#vacancy-modal").wait_for(state="hidden", timeout=5000)
 
-                # 5. Тестируем модалку условий автоостановки (кнопка в системных настройках)
+                # 5. Тестируем вкладку «Лимиты» в окне настроек ИИ
                 page.click("#open-system-settings-btn")
                 page.locator("#system-settings-modal").wait_for(state="visible", timeout=5000)
 
-                open_limits_btn = page.locator("#sys-open-limits-modal-btn")
-                self.assertTrue(open_limits_btn.is_visible())
-                open_limits_btn.click()
-
-                page.locator("#limits-settings-modal").wait_for(state="visible", timeout=5000)
+                limits_tab = page.locator('#settings-tabs button[data-tab="limits"]')
+                self.assertTrue(limits_tab.is_visible())
+                limits_tab.click()
+                page.locator('.settings-pane[data-pane="limits"]').wait_for(state="visible", timeout=5000)
+                self.assertFalse(page.locator('.settings-pane[data-pane="providers"]').is_visible())
 
                 apps_wrapper = page.locator("#limit-applications-wrapper")
                 proc_wrapper = page.locator("#limit-processed-wrapper")
@@ -374,13 +374,12 @@ class TestE2EComprehensive(unittest.TestCase):
                 self.assertNotIn("collapsed", proc_wrapper.get_attribute("class"))
                 self.assertNotIn("collapsed", apps_wrapper.get_attribute("class"))
 
-                # Сохраняем модалку лимитов
-                page.click("#limits-settings-save-btn")
-                page.locator("#limits-settings-modal").wait_for(state="hidden", timeout=5000)
+                summary_text = page.locator("#modal-limit-summary-text").inner_text()
+                self.assertIn("что наступит раньше", summary_text)
 
-                # Проверяем обновление бейджа на кнопке лимитов
-                badge_text = page.locator("#sys-limits-badge").inner_text()
-                self.assertTrue(len(badge_text) > 0)
+                # Общая кнопка сохраняет настройки и закрывает окно
+                page.click("#system-settings-save-btn")
+                page.locator("#system-settings-modal").wait_for(state="hidden", timeout=5000)
 
                 browser.close()
         except Exception as e:

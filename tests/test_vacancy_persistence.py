@@ -69,7 +69,7 @@ class TestVacancyPersistence(unittest.TestCase):
     def test_apply_persists_answers_and_already_applied(self):
         mock_hh = MagicMock()
         mock_hh.apply_to_vacancy.return_value = (True, "ALREADY_APPLIED")
-        with patch("src.api.routes.vacancies.HHBrowserClient", return_value=mock_hh):
+        with patch("src.api.routes.vacancies.create_client", return_value=mock_hh):
             res = self.client.post("/api/apply", json={
                 "vacancy_id": "700", "resume_id": "res_42",
                 "cover_letter": "Итоговое письмо", "answers": {"q_salary": "180 000 ₽"}
@@ -112,7 +112,7 @@ class TestLegacyColumnOrder(unittest.TestCase):
         client = TestClient(app, base_url="http://127.0.0.1", headers={TOKEN_HEADER: API_TOKEN})
         mock_hh = MagicMock()
         mock_hh.get_vacancy_details.return_value = {"title": "Go Dev", "company": "Corp", "description": "Go"}
-        with patch("src.api.routes.vacancies.HHBrowserClient", return_value=mock_hh), \
+        with patch("src.api.routes.vacancies.create_client", return_value=mock_hh), \
              patch("src.api.routes.vacancies.load_candidate_resumes",
                    return_value=[{"id": "res_legacy", "title": "Go", "text": "Go developer"}]) as load_resumes, \
              patch.object(LLMAnalyzer, "generate_cover_letter", return_value="Письмо"):

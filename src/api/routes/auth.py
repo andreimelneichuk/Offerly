@@ -1,7 +1,7 @@
 import time
 import logging
 from fastapi import APIRouter, BackgroundTasks
-from src.clients.browser import HHBrowserClient
+from src.clients.factory import create_client, client_class, get_platform
 from src.api.state import (
     pipeline_status,
     login_browser_active,
@@ -17,8 +17,9 @@ router = APIRouter(tags=["Auth"])
 def run_login_browser_task():
     """Фоновая задача для запуска браузера авторизации."""
     state.login_browser_active = True
+    state.login_error = None
     try:
-        hh_client = HHBrowserClient()
+        hh_client = create_client()
         hh_client.open_login_browser()
         # Сразу после закрытия окна проверяем сессию и заполняем кэш
         try:
@@ -31,8 +32,13 @@ def run_login_browser_task():
             state.last_login_check_time = 0.0
         finally:
             hh_client.stop()
+    except RuntimeError as e:
+        logger.error(f"Окно входа не открылось: {e}")
+        state.login_error = str(e)
+        state.last_login_check_time = 0.0
     except Exception as e:
         logger.exception(f"Error in login browser task: {e}")
+        state.login_error = "Не удалось открыть окно входа — подробности в логе приложения."
         state.last_login_check_time = 0.0
     finally:
         state.login_browser_active = False
@@ -57,12 +63,12 @@ def get_status():
         not state.cached_login_status
         and not state.login_browser_active
         and not state.pipeline_status.get("is_running")
-        and not HHBrowserClient.is_busy()
+        and not client_class().is_busy()
         and (now - state.last_login_check_time > 45)
     )
         
     if should_probe:
-        hh_client = HHBrowserClient()
+        hh_client = create_client()
         try:
             is_auth, u_info = hh_client.check_session_and_get_info()
             state.cached_login_status = is_auth
@@ -74,9 +80,12 @@ def get_status():
             hh_client.stop()
         
     if not state.cached_login_status:
+        login_error, state.login_error = state.login_error, None
         return {
             "authorized": False,
             "login_active": state.login_browser_active,
+            "login_error": login_error,
+            "platform": get_platform(),
             "user": None,
             "pipeline": state.pipeline_snapshot()
         }
@@ -84,6 +93,7 @@ def get_status():
     return {
         "authorized": True,
         "login_active": state.login_browser_active,
+        "platform": get_platform(),
         "user": state.cached_user_info,
         "pipeline": state.pipeline_snapshot()
     }

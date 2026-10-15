@@ -63,6 +63,8 @@ def pipeline_snapshot() -> Dict[str, Any]:
 
 # Флаг открытия браузера для входа
 login_browser_active = False
+# Почему окно входа не открылось — отдаётся в /api/status один раз, чтобы показать пользователю
+login_error = None
 
 # Кэширование статуса входа
 last_login_check_time = 0.0

@@ -109,7 +109,7 @@ class TestFreshFirstPipeline(unittest.TestCase):
         analyzer.analyze_vacancy.return_value = VacancyAnalysis(
             match_score=90, is_match=True, reasoning="ok", cover_letter="Письмо"
         )
-        with patch("src.pipeline.runner.HHBrowserClient", return_value=browser), \
+        with patch("src.pipeline.runner.create_client", return_value=browser), \
              patch("src.pipeline.runner.LLMAnalyzer", return_value=analyzer):
             result = run_pipeline(queries=[], area_id="113", threshold=80, resume_id="r1", dry_run=True,
                                   stop_condition="applications", limit_processed=100,
