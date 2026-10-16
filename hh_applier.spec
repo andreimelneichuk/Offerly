@@ -145,8 +145,8 @@ if sys.platform == 'darwin':
         info_plist={
             'CFBundleName': 'HH AI Applier',
             'CFBundleDisplayName': 'HH.ru AI Job Applier',
-            'CFBundleVersion': '2.0.0',
-            'CFBundleShortVersionString': '2.0.0',
+            'CFBundleVersion': '2.0.1',
+            'CFBundleShortVersionString': '2.0.1',
             'NSHighResolutionCapable': 'True',
             'NSRequiresAquaSystemAppearance': 'False',
         }
