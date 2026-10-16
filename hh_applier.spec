@@ -143,10 +143,10 @@ if sys.platform == 'darwin':
         icon=os.path.join(project_dir, 'assets', 'icon.icns') if os.path.exists(os.path.join(project_dir, 'assets', 'icon.icns')) else None,
         bundle_identifier='com.hh.jobapplier',
         info_plist={
-            'CFBundleName': 'HH AI Applier',
-            'CFBundleDisplayName': 'HH.ru AI Job Applier',
-            'CFBundleVersion': '2.0.1',
-            'CFBundleShortVersionString': '2.0.1',
+            'CFBundleName': 'Offerly',
+            'CFBundleDisplayName': 'Offerly',
+            'CFBundleVersion': '2.0.2',
+            'CFBundleShortVersionString': '2.0.2',
             'NSHighResolutionCapable': 'True',
             'NSRequiresAquaSystemAppearance': 'False',
         }
