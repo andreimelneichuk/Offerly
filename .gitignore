@@ -36,6 +36,8 @@ dist/
 *.html
 *.png
 !static/*.html
+!assets/*.png
+!static/*.png
 
 # OS specific
 .DS_Store
@@ -51,3 +53,4 @@ Thumbs.db
 .idea/
 .pytest_cache/
 .deepeval/
+scratch/

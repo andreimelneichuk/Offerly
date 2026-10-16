@@ -80,7 +80,7 @@ def main():
     # Если на Windows возникают проблемы с .NET / pythonnet / webview, делаем fallback в браузер
     try:
         window = webview.create_window(
-            title="HH.ru AI Job Applier",
+            title="Offerly",
             url=server_url,
             width=1280,
             height=850,
