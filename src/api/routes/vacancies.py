@@ -8,7 +8,7 @@ from src.clients.factory import create_client, get_platform
 from src.clients.habr import HabrCareerClient
 from src.clients.llm import LLMAnalyzer, QuotaExceededError
 from src.pipeline.runner import load_candidate_resumes
-from src.pipeline.processing import decide_and_apply
+from src.pipeline.processing import decide_and_apply, listing_info
 from src.api.state import (
     ApplyPayload,
     QuickApplyPayload,
@@ -85,7 +85,9 @@ def get_jobs(status: str = "all", limit: int = 50, offset: int = 0):
             "processed_at": r[10] if len(r) > 10 else "",
             "scores_data": r[11] if len(r) > 11 else None,
             "analyzed_by_provider": r[12] if len(r) > 12 else None,
-            "analyzed_by_model": r[13] if len(r) > 13 else None
+            "analyzed_by_model": r[13] if len(r) > 13 else None,
+            "salary": r[14] if len(r) > 14 else None,
+            "logo_url": r[15] if len(r) > 15 else None
         })
         
     stats = database.get_all_counts(platform)
@@ -207,7 +209,7 @@ async def quick_apply(payload: QuickApplyPayload):
                 force=payload.force or is_dry_run,
                 allow_local_resume=True
             )
-            decision.save(vacancy_id, title, company)
+            decision.save(vacancy_id, title, company, **listing_info(details))
 
             response = {
                 "vacancy_id": vacancy_id,
@@ -288,7 +290,8 @@ async def reanalyze_vacancy(vacancy_id: str):
                 threshold=threshold,
                 dry_run=_is_dry_run()
             )
-            decision.save(vacancy_id, vacancy_details.get("title", "Без названия"), vacancy_details.get("company", ""))
+            decision.save(vacancy_id, vacancy_details.get("title", "Без названия"), vacancy_details.get("company", ""),
+                          **listing_info(vacancy_details))
             logger.info(f"Переоценка вакансии {vacancy_id}: статус={decision.status}, score={analysis.match_score}, резюме={decision.resume_title}")
             return {"status": "ok", "new_status": decision.status, "score": analysis.match_score, "resume": decision.resume_title}
         finally:
@@ -450,7 +453,8 @@ def reanalyze_all_failed(background_tasks: BackgroundTasks):
                         logger.info("Переоценка ошибок остановлена перед откликом.")
                         stopped_by_user = True
                         break
-                    decision.save(vacancy_id, vacancy_details.get("title", "Без названия"), vacancy_details.get("company", ""))
+                    decision.save(vacancy_id, vacancy_details.get("title", "Без названия"), vacancy_details.get("company", ""),
+                                  **listing_info(vacancy_details))
 
                     stats["processed"] += 1
                     if decision.is_eligible:

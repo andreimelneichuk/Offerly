@@ -6,6 +6,7 @@
 
 Поверхность методов совпадает с ``HHBrowserClient``, поэтому пайплайн и роуты работают с любым из них.
 """
+import base64
 import html as html_lib
 import json
 import logging
@@ -69,6 +70,8 @@ class HabrCareerClient:
     REQUEST_DELAY_SEC = 0.4
     REQUEST_TIMEOUT_SEC = 20
     PAGE_SIZE = 25
+    MAX_PROFILE_SKILL_QUERIES = 8
+    SUITABLE_MAX_PAGES = 20
 
     _lock = threading.RLock()
     _busy = False
@@ -145,6 +148,29 @@ class HabrCareerClient:
             return None, 401
         return resp.text, resp.status_code
 
+    @staticmethod
+    def _error_message(resp: requests.Response) -> str:
+        """Текст ошибки из JSON-ответа API: сайт показывает его пользователю как есть (data.message / errors)."""
+        try:
+            data = resp.json()
+        except ValueError:
+            return ""
+        if not isinstance(data, dict):
+            return ""
+        parts = []
+        for source in (data, data.get("data") if isinstance(data.get("data"), dict) else {}):
+            message = source.get("message") or source.get("error")
+            if isinstance(message, str) and message.strip():
+                parts.append(message.strip())
+            errors = source.get("errors")
+            if isinstance(errors, dict):
+                for value in errors.values():
+                    items = value if isinstance(value, list) else [value]
+                    parts.extend(str(i).strip() for i in items if str(i).strip())
+            elif isinstance(errors, list):
+                parts.extend(str(i).strip() for i in errors if str(i).strip())
+        return "; ".join(dict.fromkeys(_strip_html(p) for p in parts))[:300]
+
     @classmethod
     def _bare_id(cls, vacancy_id: str) -> str:
         return str(vacancy_id).replace(cls.ID_PREFIX, "", 1)
@@ -174,11 +200,30 @@ class HabrCareerClient:
                 "last_name": last,
                 "middle_name": fields.get("user[middle_name]", ""),
                 "email": "",
-                "avatar": None,
+                "avatar": self._read_user_avatar(page),
                 "login": login,
                 "platform": self.PLATFORM,
             }
         return False, None
+
+    def _read_user_avatar(self, page_html: str) -> Optional[str]:
+        """Аватар из шапки страницы профиля в виде data-URI (как у hh: фронтенд принимает только data:image/)."""
+        match = re.search(r'<img[^>]*class="user_panel__avatar-image"[^>]*src="([^"]+)"', page_html) or \
+            re.search(r'<img[^>]*src="([^"]+)"[^>]*class="user_panel__avatar-image"', page_html)
+        if not match:
+            return None
+        url = html_lib.unescape(match.group(1))
+        if url.startswith("/"):
+            url = f"{self.BASE_URL}{url}"
+        try:
+            resp = self._request("GET", url, timeout=10)
+        except requests.RequestException as e:
+            logger.debug(f"Не удалось скачать аватар Хабр Карьеры: {e}")
+            return None
+        content_type = (resp.headers.get("content-type") or "").split(";")[0].strip()
+        if resp.status_code != 200 or not content_type.startswith("image/"):
+            return None
+        return f"data:{content_type};base64,{base64.b64encode(resp.content).decode()}"
 
     def is_logged_in(self) -> bool:
         return self.check_session_and_get_info()[0]
@@ -346,15 +391,21 @@ class HabrCareerClient:
             "published_at": published,
             "created_at": published,
             "responses_count": None,
+            "salary": ((item.get("salary") or {}).get("formatted") or "").strip() or None,
+            "logo_url": (company.get("logo") or {}).get("src") or None,
         }
 
-    def _search(self, query: str, period_days: Optional[int], max_pages: int, order_by: Optional[str]) -> List[Dict[str, Any]]:
+    def _search(self, query: Optional[str], period_days: Optional[int], max_pages: int, order_by: Optional[str],
+                list_type: str = "all") -> List[Dict[str, Any]]:
+        """Выдача /api/frontend/vacancies. list_type="suitable" — вкладка «Подходящие» с главной (без запроса)."""
         remote_only = (database.get_config_value(REMOTE_ONLY_CONFIG_KEY) or "1").lower() in ("1", "true", "yes")
         cutoff = datetime.now(timezone.utc) - timedelta(days=period_days) if period_days else None
         sort = "date" if order_by in ("publication_time", "date") else "relevance"
         found: Dict[str, Dict[str, Any]] = {}
         for page in range(1, max(1, max_pages) + 1):
-            params = {"q": query, "type": "all", "sort": sort, "page": page}
+            params = {"type": list_type, "sort": sort, "page": page}
+            if query:
+                params["q"] = query
             if remote_only:
                 params["remote"] = "true"
             try:
@@ -363,14 +414,18 @@ class HabrCareerClient:
                 logger.warning(f"Поиск на Хабр Карьере (стр. {page}) не удался: {e}")
                 break
             items = data.get("list") or []
+            fresh_on_page = 0
             for raw in items:
                 vac = self._vacancy_list_item(raw)
                 if cutoff and vac["published_at"] and vac["published_at"] < cutoff:
                     continue
+                fresh_on_page += 1
                 found[vac["id"]] = vac
             total_pages = (data.get("meta") or {}).get("totalPages") or 1
             if page >= total_pages or not items:
                 break
+            if sort == "date" and cutoff and not fresh_on_page:
+                break  # выдача по дате: дальше только вакансии старше периода
         return list(found.values())
 
     def search_vacancies(self, query: str, area_id: str = "113", period_days: int = 3, max_pages: int = 2,
@@ -382,13 +437,29 @@ class HabrCareerClient:
 
     def get_recommended_vacancies(self, resume_id: str, area_id: str = "113", period_days: int = 3, max_pages: int = 3,
                                   order_by: Optional[str] = None) -> List[Dict[str, Any]]:
-        """У Хабра нет рекомендаций по резюме: ищем по главным навыкам профиля."""
+        """Рекомендации Хабра — вкладка «Подходящие» на главной странице вакансий (подбор по профилю).
+
+        Выдача небольшая (обычно до десятка страниц), поэтому берём её целиком, а раннер отсекает по периоду.
+        Если вкладка пуста (профиль не заполнен), ищем по заголовку профиля и главным навыкам.
+        """
+        found = {v["id"]: v for v in self._search(None, period_days, self.SUITABLE_MAX_PAGES, order_by,
+                                                   list_type="suitable")}
+        logger.info(f"Хабр Карьера, «Подходящие»: {len(found)} вакансий (период {period_days or '∞'} дн.)")
+        if found:
+            return list(found.values())
+
         profile = self.get_resume(resume_id)
-        skills = [s["name"] for s in profile.get("key_skills", [])][:3]
-        found: Dict[str, Dict[str, Any]] = {}
-        for skill in skills:
-            for vac in self._search(skill, period_days, max(1, max_pages // 2), order_by):
+        skills = [s["name"] for s in profile.get("key_skills", [])]
+        # Заголовок вида «Python Backend / LLM Engineer: агенты, RAG…» — ищем по части до двоеточия
+        headline = (profile.get("title") or "").split(":")[0].strip()
+        queries = []
+        if headline and headline != "Профиль на Хабр Карьере":
+            queries.append(headline)
+        queries.extend(skills[:min(self.MAX_PROFILE_SKILL_QUERIES, max(3, max_pages))])
+        for query in dict.fromkeys(queries):
+            for vac in self._search(query, period_days, max(1, max_pages), order_by):
                 found[vac["id"]] = vac
+        logger.info(f"Хабр Карьера: «Подходящие» пусты, по {len(queries)} запросам профиля найдено {len(found)}")
         return list(found.values())
 
     # ---- детали вакансии ---------------------------------------------------------------------
@@ -406,8 +477,9 @@ class HabrCareerClient:
         vac = state.get("vacancy") or {}
         if not vac:
             return {}
-        company = (vac.get("company") or {}).get("title") or "Не указано"
-        salary = (vac.get("salary") or {}).get("formatted") or "Не указана"
+        company_info = vac.get("company") or {}
+        company = company_info.get("title") or "Не указано"
+        salary = ((vac.get("salary") or {}).get("formatted") or "").strip() or "Не указана"
         locations = ", ".join(l.get("title", "") for l in (vac.get("locations") or []) if l.get("title"))
         response = (state.get("createResponse") or {}).get("response")
         employment = {"full_time": "Полная занятость", "part_time": "Частичная занятость"}.get(
@@ -419,6 +491,7 @@ class HabrCareerClient:
             "description": _strip_html(vac.get("description") or ""),
             "skills": [s.get("title") for s in (vac.get("skills") or []) if s.get("title")],
             "salary": salary,
+            "logo_url": (company_info.get("logo") or {}).get("src") or None,
             "experience": vac.get("qualification") or "Не указан",
             "employment": employment,
             "schedule": "Удалённая работа" if vac.get("remoteWork") else "Не указан",
@@ -465,7 +538,11 @@ class HabrCareerClient:
             }
             created = self._request("POST", f"/api/frontend/vacancies/{bare}/responses", headers=headers, files={"_": (None, "")})
             if created.status_code != 200:
-                return False, f"Хабр Карьера отклонила отклик ({created.status_code})"
+                reason = self._error_message(created)
+                logger.warning(f"Хабр Карьера отклонила отклик на {vacancy_id} ({created.status_code}): "
+                               f"{reason or created.text[:300]}")
+                suffix = f": {reason}" if reason else ""
+                return False, f"Хабр Карьера отклонила отклик ({created.status_code}){suffix}"
             response = (created.json() or {}).get("response") or {}
             response_id = response.get("id")
             if not response_id:

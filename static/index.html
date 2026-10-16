@@ -7,8 +7,8 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&family=Plus+Jakarta+Sans:wght@300;400;500;600;700&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="/static/index.css?v=48">
-    <link rel="stylesheet" href="/static/theme.css?v=17">
+    <link rel="stylesheet" href="/static/index.css?v=49">
+    <link rel="stylesheet" href="/static/theme.css?v=18">
     <script>
         // Тема и площадка выставляются до отрисовки, чтобы не мигали цвета
         (function () {
@@ -151,6 +151,20 @@
             <!-- Кнопка запуска закреплена внизу -->
             <div class="control-actions">
                 <p class="settings-saved-hint" id="settings-saved-hint">Настройки сохраняются автоматически</p>
+                <!-- Статус текущего анализа: виден только во время сканирования или переоценки -->
+                <div id="processing-status-panel" class="processing-card hide" role="status" aria-live="polite">
+                    <div class="processing-head">
+                        <span class="processing-spinner" aria-hidden="true"></span>
+                        <span class="processing-badge">Анализ</span>
+                        <span id="processing-counter" class="processing-counter"></span>
+                    </div>
+                    <h4 id="processing-job-title" class="processing-title">Обработка...</h4>
+                    <p id="processing-job-company" class="processing-company"></p>
+                    <div id="processing-progress" class="processing-progress">
+                        <div id="processing-progress-fill" class="processing-progress-fill"></div>
+                    </div>
+                    <p id="processing-limits" class="processing-limits"></p>
+                </div>
                 <button id="start-scan-btn" class="btn btn-primary btn-glow btn-large">
                     <span class="btn-text">Запустить сканирование</span>
                     <span class="loader hide"></span>
@@ -165,26 +179,6 @@
         <!-- Основная панель дашборда -->
         <main class="main-content">
             <!-- Панель статуса текущей обработки (реал-тайм) -->
-            <div id="processing-status-panel" class="processing-banner hide">
-                <div class="processing-left">
-                    <div class="processing-spinner"></div>
-                    <div class="processing-details">
-                        <div class="processing-badge">
-                            <span class="pulse-dot active" style="width: 6px; height: 6px;"></span>
-                            <span>Анализ в реальном времени</span>
-                        </div>
-                        <h4 id="processing-job-title" class="processing-title">Python Developer</h4>
-                        <p id="processing-job-company" class="processing-company"><svg class="ic" aria-hidden="true"><use href="#i-building"/></svg> Яндекс</p>
-                    </div>
-                </div>
-                <div class="processing-right">
-                    <button id="quick-stop-btn" class="btn-quick-stop" title="Остановить текущий анализ">
-                        <span style="font-size: 10px;"><svg class="ic" aria-hidden="true"><use href="#i-stop"/></svg></span>
-                        <span>Остановить</span>
-                    </button>
-                </div>
-            </div>
-
             <!-- Секция статистики и интерактивных фильтров -->
             <header class="dashboard-header">
                 <div class="stats-grid">
@@ -260,6 +254,7 @@
                 <div class="vm-heading">
                     <h2 id="modal-vacancy-title">Python Developer</h2>
                     <p id="modal-vacancy-company" class="vm-company"></p>
+                    <p id="modal-vacancy-salary" class="vm-salary hide"></p>
                 </div>
                 <div id="modal-vacancy-meta" class="vm-meta"></div>
                 <div class="vm-actions">
@@ -755,6 +750,6 @@
     <!-- Контейнер для Toast-уведомлений -->
     <div id="toast-container" class="toast-container"></div>
 
-    <script src="/static/index.js?v=74"></script>
+    <script src="/static/index.js?v=75"></script>
 </body>
 </html>

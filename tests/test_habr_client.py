@@ -98,6 +98,24 @@ class HabrClientTests(unittest.TestCase):
         self.assertEqual(len(calls), 2)
         self.assertEqual(calls[0][2]["params"]["remote"], "true")
 
+    def test_recommended_takes_whole_suitable_tab_without_query(self):
+        pages = {1: {"list": [vacancy_item(1), vacancy_item(2)], "meta": {"totalPages": 2}},
+                 2: {"list": [vacancy_item(3)], "meta": {"totalPages": 2}}}
+        calls = self._patch_http([("GET", "/api/frontend/vacancies", lambda kw: response(data=pages[kw["params"]["page"]]))])
+        found = self.client.get_recommended_vacancies("habr_profile", period_days=3, max_pages=1)
+        self.assertEqual(sorted(v["id"] for v in found), ["habr_1", "habr_2", "habr_3"])
+        self.assertEqual(len(calls), 2)  # обе страницы, хотя max_pages=1
+        self.assertTrue(all(c[2]["params"]["type"] == "suitable" and "q" not in c[2]["params"] for c in calls))
+
+    def test_recommended_falls_back_to_profile_skills_when_suitable_empty(self):
+        HabrCareerClient._profile_cache = {"title": "Python Developer: LLM", "key_skills": [{"name": "FastAPI"}]}
+        calls = self._patch_http([("GET", "/api/frontend/vacancies", lambda kw: response(data=(
+            {"list": [], "meta": {"totalPages": 1}} if kw["params"]["type"] == "suitable"
+            else {"list": [vacancy_item(7)], "meta": {"totalPages": 1}})))])
+        found = self.client.get_recommended_vacancies("habr_profile", period_days=3, max_pages=1)
+        self.assertEqual([v["id"] for v in found], ["habr_7"])
+        self.assertEqual([c[2]["params"].get("q") for c in calls[1:]], ["Python Developer", "FastAPI"])
+
     def test_search_without_remote_filter_when_disabled(self):
         database.set_config_value("habr_remote_only", "0")
         calls = self._patch_http([("GET", "/api/frontend/vacancies", response(data={"list": [], "meta": {"totalPages": 1}}))])
@@ -113,6 +131,38 @@ class HabrClientTests(unittest.TestCase):
         self.assertIn("• MCP", details["description"])
         self.assertEqual(details["schedule"], "Удалённая работа")
         self.assertFalse(details["already_applied"])
+
+    def test_search_reads_salary_and_company_logo(self):
+        item = vacancy_item(5)
+        item["salary"] = {"from": 200000, "to": None, "currency": "rur", "formatted": "от 200 000 ₽"}
+        item["company"]["logo"] = {"src": "https://habrastorage.org/logo.png"}
+        self._patch_http([("GET", "/api/frontend/vacancies",
+                           response(data={"list": [item, vacancy_item(6)], "meta": {"totalPages": 1}}))])
+        found = {v["id"]: v for v in self.client.search_vacancies("python", period_days=30)}
+        self.assertEqual(found["habr_5"]["salary"], "от 200 000 ₽")
+        self.assertEqual(found["habr_5"]["logo_url"], "https://habrastorage.org/logo.png")
+        self.assertIsNone(found["habr_6"]["salary"])
+        self.assertIsNone(found["habr_6"]["logo_url"])
+
+    def test_vacancy_details_salary_placeholder_and_logo(self):
+        self._patch_http([("GET", "/vacancies/42", response(text=vacancy_page(42)))])
+        details = self.client.get_vacancy_details("habr_42")
+        self.assertEqual(details["salary"], "Не указана")
+        self.assertIsNone(details["logo_url"])
+
+    def test_session_check_reads_avatar_as_data_uri(self):
+        page = ('<img alt="Ваш аватар" class="user_panel__avatar-image" src="https://habrastorage.org/a.jpg" />'
+                '<form class="js-personal-form"><input name="user[login]" value="dev" />'
+                '<input name="user[first_name]" value="Иван" /></form>')
+        image = response(data=None)
+        image.headers = {"content-type": "image/jpeg"}
+        image.content = b"\xff\xd8jpeg"
+        self._patch_http([("GET", "/profile/personal/edit", response(text=page, url="https://career.habr.com/profile/personal/edit")),
+                          ("GET", "habrastorage.org/a.jpg", image)])
+        ok, info = self.client.check_session_and_get_info(attempts=1)
+        self.assertTrue(ok)
+        self.assertEqual(info["first_name"], "Иван")
+        self.assertTrue(info["avatar"].startswith("data:image/jpeg;base64,"))
 
     def test_vacancy_details_detects_existing_response(self):
         self._patch_http([("GET", "/vacancies/42", response(text=vacancy_page(42, response_id=7)))])
@@ -153,6 +203,17 @@ class HabrClientTests(unittest.TestCase):
         ok, msg = self.client.apply_to_vacancy("habr_42", "x", "Привет")
         self.assertFalse(ok)
         self.assertEqual(len(calls), 1)
+
+    def test_apply_reports_habr_rejection_reason(self):
+        self._patch_http([
+            ("GET", "/vacancies/42", response(text=vacancy_page(42))),
+            ("POST", "/vacancies/42/responses",
+             response(status=400, data={"message": "Работодатель принимает отклики только от специалистов уровня Senior"})),
+        ])
+        ok, msg = self.client.apply_to_vacancy("habr_42", "habr_profile", "Привет")
+        self.assertFalse(ok)
+        self.assertIn("(400)", msg)
+        self.assertIn("уровня Senior", msg)
 
     def test_no_employer_questions(self):
         self.assertEqual(self.client.get_vacancy_questions("habr_42"), [])

@@ -37,6 +37,49 @@ RESUME_READY_SELECTOR = f'[data-qa="resume-block-title-position"], [data-qa="res
 
 READ_INITIAL_STATE_JS = "() => { const t = document.querySelector('template#HH-Lux-InitialState'); return t ? t.content.textContent : null; }"
 
+HH_CURRENCY_SIGNS = {"RUR": "₽", "RUB": "₽", "USD": "$", "EUR": "€", "KZT": "₸", "BYR": "Br", "BYN": "Br",
+                     "UAH": "₴", "UZS": "сум", "KGS": "сом", "AZN": "₼", "GEL": "₾"}
+HH_COMPENSATION_MODES = {"HOUR": "в час", "SHIFT": "за смену", "FLY_IN_FLY_OUT": "за вахту"}
+
+
+def format_hh_compensation(compensation: Any) -> Optional[str]:
+    """Зарплата из состояния страницы hh ({"from", "to", "currencyCode", "gross", "mode"}) строкой."""
+    if not isinstance(compensation, dict) or compensation.get("noCompensation") is not None:
+        return None
+    low, high = compensation.get("from"), compensation.get("to")
+    if not low and not high:
+        return None
+    num = lambda v: f"{int(v):,}".replace(",", " ")
+    if low and high:
+        amount = f"{num(low)} – {num(high)}" if low != high else num(low)
+    else:
+        amount = f"от {num(low)}" if low else f"до {num(high)}"
+    code = compensation.get("currencyCode") or ""
+    parts = [amount, HH_CURRENCY_SIGNS.get(code, code)]
+    if compensation.get("mode") in HH_COMPENSATION_MODES:
+        parts.append(HH_COMPENSATION_MODES[compensation["mode"]])
+    if compensation.get("gross") is not None:
+        parts.append("до вычета налогов" if compensation["gross"] else "на руки")
+    return " ".join(p for p in parts if p)
+
+
+def pick_hh_logo(logos: Any) -> Optional[str]:
+    """Ссылка на маленький логотип работодателя.
+
+    Выдача отдаёт {"logo": [{"@type", "@url"}]}, страница вакансии — [{"type", "url"}].
+    """
+    items = logos.get("logo") if isinstance(logos, dict) else logos
+    if not isinstance(items, list):
+        return None
+    by_type = {}
+    for item in items:
+        if isinstance(item, dict):
+            by_type[item.get("@type") or item.get("type")] = item.get("@url") or item.get("url")
+    url = next((by_type[t] for t in ("searchResultsPage", "small", "vacancyPage", "ORIGINAL") if by_type.get(t)), None)
+    if not url:
+        return None
+    return url if url.startswith("http") else f"https://hh.ru{url}"
+
 
 class BrowserBusyError(RuntimeError):
     """Профиль браузера уже используется другой задачей (пайплайн, окно входа и т.п.)."""
@@ -820,6 +863,8 @@ class HHBrowserClient:
                 "published_at": cls._parse_hh_time(item.get("publicationTime")),
                 "created_at": cls._parse_hh_time(item.get("creationTime")),
                 "responses_count": item.get("responsesCount"),
+                "salary": format_hh_compensation(item.get("compensation")),
+                "logo_url": pick_hh_logo(company.get("logos")),
             })
         return vacancies
 
@@ -939,9 +984,14 @@ class HHBrowserClient:
                 comp_elem = page.query_selector('[data-qa="vacancy-company-name"]')
                 company = comp_elem.text_content().strip() if comp_elem else "Не указано"
                 
-                salary_elem = page.query_selector('[data-qa="vacancy-salary"]')
-                salary = salary_elem.text_content().strip() if salary_elem else "Не указана"
-                
+                state_vacancy = self._read_vacancy_state(page)
+                salary = format_hh_compensation(state_vacancy.get("compensation"))
+                if not salary:
+                    salary_elem = page.query_selector('[data-qa="vacancy-salary"]')
+                    salary = " ".join(salary_elem.text_content().split()) if salary_elem else ""
+                salary = salary or "Не указана"
+                logo_url = pick_hh_logo((state_vacancy.get("company") or {}).get("logos"))
+
                 desc_elem = page.query_selector('[data-qa="vacancy-description"]')
                 description = desc_elem.text_content().strip() if desc_elem else ""
 
@@ -979,6 +1029,7 @@ class HHBrowserClient:
                     "description": description,
                     "skills": skills,
                     "salary": salary,
+                    "logo_url": logo_url,
                     "experience": experience,
                     "employment": employment,
                     "schedule": schedule,
@@ -990,6 +1041,17 @@ class HHBrowserClient:
             logger.error(f"Не удалось получить детали вакансии {vacancy_id}: {e}")
             if 'page' in locals() and not page.is_closed():
                 page.close()
+            return {}
+
+    @staticmethod
+    def _read_vacancy_state(page) -> Dict[str, Any]:
+        """Вакансия из HH-Lux-InitialState страницы вакансии (пустой dict, если состояния нет)."""
+        try:
+            raw = page.evaluate(READ_INITIAL_STATE_JS)
+            state = json.loads(raw) if raw else {}
+            return ((state.get("vacancyView") or {}).get("vacancyFull") or {}).get("vacancy") or {}
+        except Exception as e:
+            logger.debug(f"Не удалось разобрать состояние страницы вакансии: {e}")
             return {}
 
     def _read_user_avatar(self, page) -> Optional[str]:

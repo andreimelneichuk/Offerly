@@ -109,11 +109,11 @@ class TestFreshFirstPipeline(unittest.TestCase):
         analyzer.analyze_vacancy.return_value = VacancyAnalysis(
             match_score=90, is_match=True, reasoning="ok", cover_letter="Письмо"
         )
+        kwargs.setdefault("freshness_mode", "fresh_first")
         with patch("src.pipeline.runner.create_client", return_value=browser), \
              patch("src.pipeline.runner.LLMAnalyzer", return_value=analyzer):
             result = run_pipeline(queries=[], area_id="113", threshold=80, resume_id="r1", dry_run=True,
-                                  stop_condition="applications", limit_processed=100,
-                                  freshness_mode="fresh_first", **kwargs)
+                                  stop_condition="applications", limit_processed=100, **kwargs)
         processed = [c.args[0] for c in browser.get_vacancy_details.call_args_list]
         return result, processed, browser
 
@@ -132,6 +132,26 @@ class TestFreshFirstPipeline(unittest.TestCase):
         self.assertEqual(periods, [1, 3])
         self.assertTrue(all(c.kwargs["order_by"] == "publication_time"
                             for c in browser.get_recommended_vacancies.call_args_list))
+
+    def test_regular_mode_widens_search_until_limit(self):
+        serp = {
+            3: [vac("a", 2), vac("b", 30)],
+            7: [vac("a", 2), vac("b", 30), vac("c", 24 * 5)],
+            30: [vac("a", 2), vac("c", 24 * 5), vac("d", 24 * 20), vac("e", 24 * 25)],
+        }
+        result, processed, browser = self._run(serp, limit_applications=4, freshness_mode="off")
+        self.assertEqual(processed, ["a", "b", "c", "d"])
+        self.assertEqual(result["stats"]["stopped_reason"], "limit_applications")
+        periods = [c.kwargs["period_days"] for c in browser.get_recommended_vacancies.call_args_list]
+        self.assertEqual(periods, [3, 7, 30])
+        pages = [c.kwargs["max_pages"] for c in browser.get_recommended_vacancies.call_args_list]
+        self.assertEqual(pages, sorted(pages))
+
+    def test_regular_mode_single_pass_without_limits(self):
+        serp = {3: [vac("a", 2)], 7: [vac("b", 24 * 5)], 30: [vac("c", 24 * 20)]}
+        result, processed, browser = self._run(serp, limit_applications=0, freshness_mode="off")
+        self.assertEqual(processed, ["a"])
+        self.assertEqual(browser.get_recommended_vacancies.call_count, 1)
 
     def test_stops_at_max_depth_and_drops_older_raised(self):
         serp = {

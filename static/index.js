@@ -58,6 +58,7 @@ const ICON_PATHS = {
     grip: '<path d="M9 5h.01M9 12h.01M9 19h.01M15 5h.01M15 12h.01M15 19h.01"/>',
     chevron: '<path d="m6 9 6 6 6-6"/>',
     external: '<path d="M15 3h6v6M10 14 21 3M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>',
+    wallet: '<path d="M19 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0 0 4h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5"/><path d="M17 14h.01"/>',
 };
 
 function ic(name, cls = "") {
@@ -471,10 +472,6 @@ function setupEventListeners() {
     const stopBtn = document.getElementById("stop-scan-btn");
     if (stopBtn) {
         stopBtn.addEventListener("click", stopScanning);
-    }
-    const quickStopBtn = document.getElementById("quick-stop-btn");
-    if (quickStopBtn) {
-        quickStopBtn.addEventListener("click", stopScanning);
     }
 
     // Карточки статистики как интерактивные вкладки фильтрации вакансий
@@ -2918,7 +2915,6 @@ async function startScanning() {
 // Остановка сканирования
 async function stopScanning() {
     const stopBtn = document.getElementById("stop-scan-btn");
-    const quickStopBtn = document.getElementById("quick-stop-btn");
     
     if (stopBtn) {
         stopBtn.setAttribute("disabled", "true");
@@ -2926,10 +2922,6 @@ async function stopScanning() {
         const text = stopBtn.querySelector(".btn-text");
         if (loader) loader.classList.remove("hide");
         if (text) text.textContent = "Останавливаем...";
-    }
-    if (quickStopBtn) {
-        quickStopBtn.setAttribute("disabled", "true");
-        quickStopBtn.textContent = "Остановка...";
     }
     
     showToast("Запрос на остановку отправлен. Завершаем текущий шаг...", "info");
@@ -2950,7 +2942,6 @@ async function stopScanning() {
 function setScanningState(running) {
     const startBtn = document.getElementById("start-scan-btn");
     const stopBtn = document.getElementById("stop-scan-btn");
-    const quickStopBtn = document.getElementById("quick-stop-btn");
     const reanalyzeAllBtn = document.getElementById("reanalyze-all-failed-btn");
     const startLoader = startBtn ? startBtn.querySelector(".loader") : null;
     const startText = startBtn ? startBtn.querySelector(".btn-text") : null;
@@ -2964,10 +2955,6 @@ function setScanningState(running) {
             stopBtn.removeAttribute("disabled");
             if (stopLoader) stopLoader.classList.add("hide");
             if (stopText) stopText.innerHTML = `${ic("stop")} Остановить анализ`;
-        }
-        if (quickStopBtn) {
-            quickStopBtn.removeAttribute("disabled");
-            quickStopBtn.innerHTML = `${ic("stop")}<span>Остановить</span>`;
         }
         if (reanalyzeAllBtn) {
             reanalyzeAllBtn.setAttribute("disabled", "true");
@@ -2985,10 +2972,6 @@ function setScanningState(running) {
             startBtn.removeAttribute("disabled");
             if (startLoader) startLoader.classList.add("hide");
             if (startText) startText.textContent = "Запустить сканирование";
-        }
-        if (quickStopBtn) {
-            quickStopBtn.removeAttribute("disabled");
-            quickStopBtn.innerHTML = `${ic("stop")}<span>Остановить</span>`;
         }
         if (reanalyzeAllBtn) {
             reanalyzeAllBtn.removeAttribute("disabled");
@@ -3229,8 +3212,8 @@ function renderStatsDom(stats) {
     });
 }
 
-// Функция генерации заглушки логотипа на CSS-градиенте
-function getCompanyLogoHtml(companyName) {
+// Логотип компании: картинка с площадки поверх заглушки-градиента с первой буквой (если картинка не загрузится — останется буква)
+function getCompanyLogoHtml(companyName, logoUrl) {
     if (!companyName) return `<div class="company-logo-placeholder">${ic("building")}</div>`;
     const firstLetter = companyName.trim().charAt(0).toUpperCase();
     
@@ -3245,8 +3228,11 @@ function getCompanyLogoHtml(companyName) {
     ];
     const idx = firstLetter.charCodeAt(0) % colors.length;
     const grad = colors[idx];
+    const img = /^https:\/\//.test(logoUrl || "")
+        ? `<img class="company-logo-img" src="${escapeHtml(logoUrl)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">`
+        : "";
     
-    return `<div class="company-logo-placeholder" style="background: linear-gradient(135deg, ${grad[0]}, ${grad[1]});">${escapeHtml(firstLetter)}</div>`;
+    return `<div class="company-logo-placeholder" style="background: linear-gradient(135deg, ${grad[0]}, ${grad[1]});">${escapeHtml(firstLetter)}${img}</div>`;
 }
 
 // Определение временной группы вакансии
@@ -3400,7 +3386,10 @@ function renderJobsList(append = false) {
             else if (job.match_score >= 60) scoreClass = "score-mid";
             
             let statusLabel = getStatusLabel(job.status);
-            const logoHtml = getCompanyLogoHtml(job.company);
+            const logoHtml = getCompanyLogoHtml(job.company, job.logo_url);
+            const salaryHtml = job.salary
+                ? `<span class="v-salary" title="${escapeHtml(job.salary)}">${ic("wallet")}${escapeHtml(job.salary)}</span>`
+                : "";
             
             let scoreTooltip = `${job.match_score}% Match`;
             if (job.scores_data) {
@@ -3418,7 +3407,7 @@ function renderJobsList(append = false) {
                     ${logoHtml}
                     <div class="v-info" style="flex: 1; min-width: 0;">
                         <h4 class="v-title" style="margin-bottom: 3px; font-weight: 600; line-height: 1.3; color: white;">${escapeHtml(job.title)}</h4>
-                        <span class="v-company-salary">${escapeHtml(job.company)}</span>
+                        <span class="v-company-salary"><span class="v-company">${escapeHtml(job.company)}</span>${salaryHtml}</span>
                     </div>
                 </div>
                 <div class="v-actions">
@@ -3471,7 +3460,10 @@ function openModal(job) {
     
     document.getElementById("modal-vacancy-title").textContent = job.title;
     document.getElementById("modal-vacancy-company").textContent = job.company || "";
-    document.getElementById("modal-vacancy-logo").innerHTML = getCompanyLogoHtml(job.company);
+    const salaryEl = document.getElementById("modal-vacancy-salary");
+    salaryEl.innerHTML = job.salary ? `${ic("wallet")}${escapeHtml(job.salary)}` : "";
+    salaryEl.classList.toggle("hide", !job.salary);
+    document.getElementById("modal-vacancy-logo").innerHTML = getCompanyLogoHtml(job.company, job.logo_url);
     // Резюме и модель — чипами в блоке «ключ — значение»; полное значение в подсказке
     const metaRows = [];
     const metaRow = (icon, label, value) =>
@@ -3938,25 +3930,42 @@ function applyAnswersToJob(job, answers) {
 
 function updateProcessingStatus(pipeline) {
     const panel = document.getElementById("processing-status-panel");
-    const titleEl = document.getElementById("processing-job-title");
-    const companyEl = document.getElementById("processing-job-company");
-    
-    if (pipeline && pipeline.currently_processing) {
-        if (panel && titleEl && companyEl) {
-            panel.classList.remove("hide");
-            titleEl.textContent = pipeline.currently_processing.title || "Обработка...";
-            const comp = pipeline.currently_processing.company;
-            if (comp) {
-                companyEl.innerHTML = `${ic("building")} ${escapeHtml(comp)}`;
-                companyEl.style.display = "block";
-            } else {
-                companyEl.textContent = "";
-                companyEl.style.display = "none";
-            }
-        }
-    } else {
-        if (panel) panel.classList.add("hide");
+    if (!panel) return;
+    const job = pipeline && pipeline.currently_processing;
+    if (!job) {
+        panel.classList.add("hide");
+        return;
     }
+    panel.classList.remove("hide");
+    document.getElementById("processing-job-title").textContent = job.title || "Обработка...";
+    const companyEl = document.getElementById("processing-job-company");
+    companyEl.innerHTML = job.company ? `${ic("building")} ${escapeHtml(job.company)}` : "";
+    companyEl.style.display = job.company ? "" : "none";
+
+    // Прогресс по лимитам автоостановки (есть только у сканирования, у переоценки — нет)
+    const p = job.progress;
+    const counterEl = document.getElementById("processing-counter");
+    const limitsEl = document.getElementById("processing-limits");
+    const progressEl = document.getElementById("processing-progress");
+    const fillEl = document.getElementById("processing-progress-fill");
+    const parts = [];
+    let ratio = 0;
+    if (p && p.limit_processed > 0) {
+        parts.push(`Оценено ${p.processed} из ${p.limit_processed}`);
+        ratio = Math.max(ratio, p.processed / p.limit_processed);
+    } else if (p) {
+        parts.push(`Оценено ${p.processed}`);
+    }
+    if (p && p.limit_applications > 0) {
+        parts.push(`откликов ${p.applied} из ${p.limit_applications}`);
+        ratio = Math.max(ratio, p.applied / p.limit_applications);
+    }
+    counterEl.textContent = p ? `№ ${p.processed}` : "";
+    limitsEl.textContent = parts.join(" · ");
+    limitsEl.style.display = parts.length ? "" : "none";
+    const hasLimit = p && (p.limit_processed > 0 || p.limit_applications > 0);
+    progressEl.classList.toggle("indeterminate", !hasLimit);
+    fillEl.style.width = hasLimit ? `${Math.min(100, Math.round(ratio * 100))}%` : "";
 }
 
 // Утилита для защиты от XSS

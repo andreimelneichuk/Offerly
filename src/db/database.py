@@ -341,6 +341,8 @@ def init_db():
             scores_data TEXT,
             analyzed_by_provider TEXT,
             analyzed_by_model TEXT,
+            salary TEXT,
+            logo_url TEXT,
             processed_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         )
     """)
@@ -359,6 +361,10 @@ def init_db():
         cursor.execute("ALTER TABLE processed_vacancies ADD COLUMN analyzed_by_provider TEXT")
     if "analyzed_by_model" not in columns:
         cursor.execute("ALTER TABLE processed_vacancies ADD COLUMN analyzed_by_model TEXT")
+    if "salary" not in columns:
+        cursor.execute("ALTER TABLE processed_vacancies ADD COLUMN salary TEXT")
+    if "logo_url" not in columns:
+        cursor.execute("ALTER TABLE processed_vacancies ADD COLUMN logo_url TEXT")
 
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS app_config (
@@ -506,8 +512,8 @@ def merge_from_db(source_db_path: str, target_db_path: str = None) -> int:
                         INSERT INTO processed_vacancies (
                             id, title, company, status, match_score, analysis_reason, 
                             cover_letter, questions_data, applied_resume_id, applied_resume_title, 
-                            scores_data, analyzed_by_provider, analyzed_by_model, processed_at
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            scores_data, analyzed_by_provider, analyzed_by_model, salary, logo_url, processed_at
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """, (
                         row_dict.get("id"),
                         row_dict.get("title", ""),
@@ -522,6 +528,8 @@ def merge_from_db(source_db_path: str, target_db_path: str = None) -> int:
                         row_dict.get("scores_data"),
                         row_dict.get("analyzed_by_provider"),
                         row_dict.get("analyzed_by_model"),
+                        row_dict.get("salary"),
+                        row_dict.get("logo_url"),
                         row_dict.get("processed_at") or datetime.now().strftime("%Y-%m-%d %H:%M:%S")
                     ))
                     added_vacancies += 1
@@ -572,22 +580,41 @@ def is_vacancy_processed(vacancy_id: str) -> bool:
     conn.close()
     return row is not None
 
+# Заглушки клиентов, когда зарплата не указана: в БД такие не пишем
+_NO_SALARY = {"", "не указана", "не указано", "з/п не указана", "уровень дохода не указан"}
+
+
+def clean_salary(value: Any) -> Optional[str]:
+    """Зарплата строкой без лишних пробелов; None, если её нет."""
+    text = " ".join(str(value or "").split())
+    return None if text.lower() in _NO_SALARY else text
+
+
 def save_vacancy(vacancy_id: str, title: str, company: str, status: str, 
                  match_score: int = None, analysis_reason: str = None, 
                  cover_letter: str = None, questions_data: str = None,
                  applied_resume_id: str = None, applied_resume_title: str = None,
                  scores_data: str = None,
                  analyzed_by_provider: str = None,
-                 analyzed_by_model: str = None):
-    """Сохраняет или обновляет информацию о вакансии в базе данных."""
+                 analyzed_by_model: str = None,
+                 salary: str = None,
+                 logo_url: str = None):
+    """Сохраняет или обновляет информацию о вакансии в базе данных.
+
+    Зарплата и логотип, если не переданы, остаются от прошлой записи (переоценка их не теряет).
+    """
     conn = _connect()
     cursor = conn.cursor()
     now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     cursor.execute("""
         INSERT OR REPLACE INTO processed_vacancies 
-        (id, title, company, status, match_score, analysis_reason, cover_letter, questions_data, applied_resume_id, applied_resume_title, scores_data, analyzed_by_provider, analyzed_by_model, processed_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    """, (vacancy_id, title, company, status, match_score, analysis_reason, cover_letter, questions_data, applied_resume_id, applied_resume_title, scores_data, analyzed_by_provider, analyzed_by_model, now))
+        (id, title, company, status, match_score, analysis_reason, cover_letter, questions_data, applied_resume_id, applied_resume_title, scores_data, analyzed_by_provider, analyzed_by_model, salary, logo_url, processed_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+                COALESCE(?, (SELECT salary FROM processed_vacancies WHERE id = ?)),
+                COALESCE(?, (SELECT logo_url FROM processed_vacancies WHERE id = ?)),
+                ?)
+    """, (vacancy_id, title, company, status, match_score, analysis_reason, cover_letter, questions_data, applied_resume_id, applied_resume_title, scores_data, analyzed_by_provider, analyzed_by_model,
+          clean_salary(salary), vacancy_id, logo_url or None, vacancy_id, now))
     conn.commit()
     conn.close()
 
@@ -634,7 +661,7 @@ def get_processed_paginated(status: Optional[str] = None, limit: int = 20, offse
     conn = _connect()
     cursor = conn.cursor()
     
-    query = "SELECT id, title, company, status, match_score, analysis_reason, cover_letter, questions_data, applied_resume_id, applied_resume_title, processed_at, scores_data, analyzed_by_provider, analyzed_by_model FROM processed_vacancies"
+    query = "SELECT id, title, company, status, match_score, analysis_reason, cover_letter, questions_data, applied_resume_id, applied_resume_title, processed_at, scores_data, analyzed_by_provider, analyzed_by_model, salary, logo_url FROM processed_vacancies"
     where, params = _filter_clause(status, platform)
     query += where
         

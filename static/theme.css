@@ -242,6 +242,136 @@ button.tb-chip-danger:hover { background: color-mix(in srgb, var(--pf) 20%, tran
 :root[data-theme="light"] .seg-thumb { box-shadow: none; }
 
 /* ==========================================================================
+   Карточка текущего анализа в левой панели (над кнопкой «Остановить анализ»)
+   ========================================================================== */
+.processing-card {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin-bottom: 10px;
+    padding: 12px 14px;
+    border-radius: 12px;
+    background: color-mix(in srgb, var(--pf) 6%, var(--fill));
+    border: 1px solid color-mix(in srgb, var(--pf) 28%, transparent);
+    animation: processingIn .25s ease-out;
+}
+.processing-card.hide { display: none; }
+@keyframes processingIn {
+    from { opacity: 0; transform: translateY(6px); }
+    to   { opacity: 1; transform: none; }
+}
+.processing-head { display: flex; align-items: center; gap: 8px; }
+.processing-spinner {
+    width: 14px;
+    height: 14px;
+    flex-shrink: 0;
+    border-radius: 50%;
+    border: 2px solid color-mix(in srgb, var(--pf) 20%, transparent);
+    border-top-color: var(--pf);
+    animation: spin .85s linear infinite;
+}
+.processing-badge {
+    font-size: 10.5px;
+    font-weight: 700;
+    letter-spacing: .06em;
+    text-transform: uppercase;
+    color: var(--pf-soft);
+}
+.processing-counter {
+    margin-left: auto;
+    font-size: 11px;
+    color: var(--text-secondary);
+    font-variant-numeric: tabular-nums;
+}
+.processing-title {
+    margin: 2px 0 0;
+    font-size: 13.5px;
+    font-weight: 600;
+    line-height: 1.3;
+    color: var(--text-primary);
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+}
+.processing-company {
+    margin: 0;
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 12px;
+    color: var(--text-secondary);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.processing-progress {
+    position: relative;
+    height: 4px;
+    margin-top: 6px;
+    border-radius: 2px;
+    background: var(--fill-strong);
+    overflow: hidden;
+}
+.processing-progress-fill {
+    height: 100%;
+    width: 0;
+    border-radius: 2px;
+    background: var(--pf);
+    transition: width .35s ease;
+}
+/* Без лимита — неопределённый прогресс */
+.processing-progress.indeterminate .processing-progress-fill {
+    width: 35%;
+    animation: processingSweep 1.4s ease-in-out infinite;
+}
+@keyframes processingSweep {
+    from { transform: translateX(-100%); }
+    to   { transform: translateX(300%); }
+}
+.processing-limits {
+    margin: 2px 0 0;
+    font-size: 11.5px;
+    color: var(--text-secondary);
+    font-variant-numeric: tabular-nums;
+}
+
+/* ==========================================================================
+   Бейджи карточки: фиксированная ширина, чтобы статусы стояли ровной колонкой
+   ========================================================================== */
+.v-actions .score-badge {
+    min-width: 92px;
+    box-sizing: border-box;
+    font-variant-numeric: tabular-nums;
+}
+.v-actions .status-badge {
+    min-width: 124px;
+    box-sizing: border-box;
+    justify-content: center;
+    line-height: 1.2;
+}
+
+/* ==========================================================================
+   Модалка вакансии: шкалы оценки (подписи были зашиты светлыми — на светлой теме не видно)
+   ========================================================================== */
+.scores-breakdown-card { background: var(--fill); border-color: var(--line); }
+.score-scale-name {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--text-primary);
+}
+.score-scale-name .ic { color: var(--text-secondary); }
+.score-scale-value { color: var(--text-primary); font-variant-numeric: tabular-nums; }
+.score-scale-track { background: var(--fill-strong); }
+#modal-scores-total-pill {
+    background: color-mix(in srgb, var(--pf) 13%, transparent) !important;
+    color: var(--pf-soft) !important;
+    border: 1px solid color-mix(in srgb, var(--pf) 35%, transparent);
+    font-variant-numeric: tabular-nums;
+}
+
+/* ==========================================================================
    Сегментные переключатели (площадка, тема): бегунок переезжает под выбранную кнопку
    ========================================================================== */
 .seg {
@@ -333,8 +463,6 @@ button.tb-chip-danger:hover { background: color-mix(in srgb, var(--pf) 20%, tran
     border-color: var(--line);
     box-shadow: none;
 }
-:root[data-theme="light"] #processing-status-panel { background: rgba(255, 255, 255, 0.96) !important; }
-:root[data-theme="light"] .processing-title,
 :root[data-theme="light"] .limit-mode-title,
 :root[data-theme="light"] .provider-chip-title,
 :root[data-theme="light"] .model-card-name,
@@ -349,8 +477,7 @@ button.tb-chip-danger:hover { background: color-mix(in srgb, var(--pf) 20%, tran
 :root[data-theme="light"] .preset-pill:hover,
 :root[data-theme="light"] .glass-select-option:hover,
 :root[data-theme="light"] .provider-filter-pill:hover,
-:root[data-theme="light"] .provider-filter-pill.active,
-:root[data-theme="light"] .btn-quick-stop:hover { color: var(--text-primary); }
+:root[data-theme="light"] .provider-filter-pill.active { color: var(--text-primary); }
 :root[data-theme="light"] .toast { background: rgba(255, 255, 255, 0.97); color: var(--text-primary); border-color: var(--line); }
 :root[data-theme="light"] .glass-select-dropdown,
 :root[data-theme="light"] .ai-popover { background: #fff; border-color: var(--line); }
@@ -956,3 +1083,7 @@ button.tb-chip-danger:hover { background: color-mix(in srgb, var(--pf) 20%, tran
     .catalog-filters, .faq-templates { padding: 2px 18px 10px; }
     .acp-row { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* Зарплата в списке и модалке: на светлом фоне светло-зелёный нечитаем */
+:root[data-theme="light"] .v-salary,
+:root[data-theme="light"] .vm-salary { color: #047857; }

@@ -28,7 +28,7 @@ class VacancyDecision:
     question_answers: List[Dict[str, Any]] = field(default_factory=list)
     # Причина отказа, которая сохраняется в БД вместо обоснования ИИ
     error: Optional[str] = None
-    # Ответ hh.ru при неудачном отклике (в БД остаётся обоснование анализа)
+    # Ответ площадки при неудачном отклике (в БД пишется перед обоснованием анализа)
     apply_error: Optional[str] = None
     # Пользователь нажал «Стоп» до отклика — решение не принято и не должно сохраняться
     stopped: bool = False
@@ -46,7 +46,14 @@ class VacancyDecision:
         scores["blocker_reason"] = self.analysis.blocker_reason
         return scores
 
-    def save(self, vacancy_id: str, title: str, company: str):
+    def _reason_with_apply_error(self) -> str:
+        reasoning = self.analysis.reasoning or ""
+        if not self.apply_error:
+            return reasoning
+        return f"Отклик не отправлен — {self.apply_error}\n\n{reasoning}".strip()
+
+    def save(self, vacancy_id: str, title: str, company: str, salary: Optional[str] = None,
+             logo_url: Optional[str] = None):
         scores = self.scores
         database.save_vacancy(
             vacancy_id=vacancy_id,
@@ -54,15 +61,26 @@ class VacancyDecision:
             company=company,
             status=self.status,
             match_score=self.analysis.match_score,
-            analysis_reason=self.error or self.analysis.reasoning,
+            analysis_reason=self.error or self._reason_with_apply_error(),
             cover_letter=self.cover_letter,
             questions_data=self.questions_data,
             applied_resume_id=self.resume_id,
             applied_resume_title=self.resume_title,
             scores_data=json.dumps(scores, ensure_ascii=False) if scores else None,
             analyzed_by_provider=getattr(self.analysis, "analyzed_by_provider", None),
-            analyzed_by_model=getattr(self.analysis, "analyzed_by_model", None)
+            analyzed_by_model=getattr(self.analysis, "analyzed_by_model", None),
+            salary=salary,
+            logo_url=logo_url
         )
+
+
+def listing_info(details: Dict[str, Any], base_info: Optional[Dict[str, Any]] = None) -> Dict[str, Optional[str]]:
+    """Зарплата и логотип для списка: со страницы вакансии, иначе из карточки выдачи."""
+    base_info = base_info or {}
+    return {
+        "salary": database.clean_salary((details or {}).get("salary")) or database.clean_salary(base_info.get("salary")),
+        "logo_url": (details or {}).get("logo_url") or base_info.get("logo_url"),
+    }
 
 
 def is_eligible(analysis, threshold: int) -> bool:

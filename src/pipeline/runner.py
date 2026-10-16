@@ -8,7 +8,7 @@ from src.core.paths import get_app_data_dir, get_bundle_dir
 from src.db import database
 from src.clients.factory import create_client
 from src.clients.llm import LLMAnalyzer, QuotaExceededError
-from src.pipeline.processing import decide_and_apply
+from src.pipeline.processing import decide_and_apply, listing_info
 
 # Настройка логирования
 log_handlers = [logging.StreamHandler(sys.stdout)]
@@ -253,6 +253,8 @@ def load_candidate_resumes(hh_client, target_resume_id: str = None) -> List[Dict
 FRESHNESS_TIERS = [1, 3, 7, 30]
 TIER_MAX_PAGES = {1: 5, 3: 8, 7: 10, 30: 10}
 FRESHNESS_MODES = ("off", "fresh_first")
+# Обычный режим: проходы (период поиска в днях, множитель глубины страниц), пока не набран лимит
+SEARCH_EXPANSION = [(3, 1), (7, 2), (30, 3)]
 
 
 def freshness_tiers(max_days: int) -> List[int]:
@@ -471,13 +473,24 @@ def run_pipeline(queries: List[str] = None, area_id: str = None,
                 logger.info(f"\n--- Обработка вакансии [{stats['processed']}]: {title} ({company}) [ID: {vacancy_id}] ---")
 
                 if on_step_change:
-                    on_step_change({"id": vacancy_id, "title": title, "company": company})
+                    on_step_change({
+                        "id": vacancy_id, "title": title, "company": company,
+                        # Прогресс для плашки анализа: лимит 0 или выключенный критерий — без ограничения
+                        "progress": {
+                            "processed": stats["processed"],
+                            "limit_processed": target_limit_proc if target_stop_condition in ("processed", "both") else 0,
+                            "applied": stats["applied"] if not target_dry_run else stats["matched"],
+                            "limit_applications": target_limit_apps if target_stop_condition in ("applications", "both") else 0,
+                        },
+                    })
 
                 # Получаем полные детали вакансии через браузер
                 details = hh_client.get_vacancy_details(vacancy_id)
                 if not details:
                     logger.warning(f"Не удалось получить детали для вакансии {vacancy_id}, пропускаем.")
                     continue
+
+                extras = listing_info(details, base_info)
 
                 # Мгновенная проверка остановки перед запросом к LLM
                 if should_stop and should_stop():
@@ -494,7 +507,8 @@ def run_pipeline(queries: List[str] = None, area_id: str = None,
                         status="already_applied",
                         match_score=100,
                         analysis_reason="Уже откликнулись ранее (обнаружено на странице вакансии)",
-                        cover_letter=""
+                        cover_letter="",
+                        **extras
                     )
                     continue
 
@@ -514,7 +528,8 @@ def run_pipeline(queries: List[str] = None, area_id: str = None,
                         status="failed",
                         match_score=0,
                         analysis_reason="Превышена квота запросов к Gemini API (429 Quota Exceeded)",
-                        cover_letter=""
+                        cover_letter="",
+                        **extras
                     )
                     stats["failed"] += 1
                     return "quota"
@@ -527,7 +542,8 @@ def run_pipeline(queries: List[str] = None, area_id: str = None,
                         status="failed",
                         match_score=0,
                         analysis_reason=f"Ошибка LLM: {str(llm_err)}",
-                        cover_letter=""
+                        cover_letter="",
+                        **extras
                     )
                     stats["failed"] += 1
                     continue
@@ -567,7 +583,7 @@ def run_pipeline(queries: List[str] = None, area_id: str = None,
                     # Письмо для неподходящей вакансии не нужно
                     decision.cover_letter = ""
 
-                decision.save(vacancy_id, title, company)
+                decision.save(vacancy_id, title, company, **extras)
 
                 # Проверка достижения лимитов сразу после завершения обработки вакансии
                 effective_applied = stats["applied"] if not target_dry_run else stats["matched"]
@@ -621,13 +637,27 @@ def run_pipeline(queries: List[str] = None, area_id: str = None,
                 else:
                     logger.info(f"Ярус ≤{tier_days} дн. исчерпан — это максимальная глубина свежести.")
         else:
-            rec_pages = 2 if len(candidate_resumes) > 1 else 3
-            found = collect(3, None, rec_pages, 1)
-            if found is None:
-                stop_reason = "user"
-            else:
-                logger.info(f"Всего уникальных вакансий для анализа: {len(found)}")
-                stop_reason = process_batch(list(found.values()))
+            # Выдача исчерпана, а лимит не набран — расширяем поиск: глубже по страницам и шире по периоду
+            base_pages = 2 if len(candidate_resumes) > 1 else 3
+            has_limit = (
+                (target_stop_condition in ("processed", "both") and target_limit_proc > 0)
+                or (target_stop_condition in ("applications", "both") and target_limit_apps > 0)
+            )
+            rounds = SEARCH_EXPANSION if has_limit else SEARCH_EXPANSION[:1]
+            seen_ids = set()
+            for round_no, (period_days, depth) in enumerate(rounds, start=1):
+                found = collect(period_days, None, base_pages * depth, depth)
+                if found is None:
+                    stop_reason = "user"
+                    break
+                batch = [v for vid, v in found.items() if vid not in seen_ids]
+                seen_ids.update(found)
+                logger.info(f"Всего уникальных вакансий для анализа: {len(found)}, новых в этом проходе: {len(batch)}")
+                stop_reason = process_batch(batch)
+                if stop_reason:
+                    break
+                if round_no < len(rounds):
+                    logger.info("Выдача исчерпана, лимит не достигнут — расширяем поиск.")
 
         if stop_reason == "quota":
             return {
