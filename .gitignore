@@ -37,6 +37,7 @@ dist/
 *.html
 *.png
 !static/*.html
+static/preview_*.html
 !assets/*.png
 !static/*.png
 !static/logos/*.png
@@ -53,6 +54,9 @@ Thumbs.db
 # IDE & Testing
 .vscode/
 .idea/
+.claude/*
+!.claude/launch.json
+.gigacode/
 .pytest_cache/
 .deepeval/
 scratch/

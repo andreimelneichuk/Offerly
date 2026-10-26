@@ -162,6 +162,9 @@ class SaveDraftPayload(BaseModel):
     cover_letter: str
     answers: Optional[Dict[str, Any]] = None
 
+class MarkAppliedPayload(BaseModel):
+    cover_letter: Optional[str] = None
+
 async def run_in_clean_thread(func, *args, **kwargs):
     """Выполняет синхронную функцию в чистом потоке без asyncio-окружения."""
     q = queue.Queue()

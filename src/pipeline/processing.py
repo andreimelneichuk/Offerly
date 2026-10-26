@@ -53,7 +53,7 @@ class VacancyDecision:
         return f"Отклик не отправлен — {self.apply_error}\n\n{reasoning}".strip()
 
     def save(self, vacancy_id: str, title: str, company: str, salary: Optional[str] = None,
-             logo_url: Optional[str] = None):
+             logo_url: Optional[str] = None, source: Optional[str] = None, contacts: Optional[str] = None):
         scores = self.scores
         database.save_vacancy(
             vacancy_id=vacancy_id,
@@ -70,17 +70,31 @@ class VacancyDecision:
             analyzed_by_provider=getattr(self.analysis, "analyzed_by_provider", None),
             analyzed_by_model=getattr(self.analysis, "analyzed_by_model", None),
             salary=salary,
-            logo_url=logo_url
+            logo_url=logo_url,
+            source=source,
+            contacts=contacts
         )
 
 
 def listing_info(details: Dict[str, Any], base_info: Optional[Dict[str, Any]] = None) -> Dict[str, Optional[str]]:
-    """Зарплата и логотип для списка: со страницы вакансии, иначе из карточки выдачи."""
+    """Зарплата, логотип, источник и контакты для списка: со страницы вакансии, иначе из карточки выдачи."""
     base_info = base_info or {}
-    return {
+    contacts_val = (details or {}).get("contacts") or base_info.get("contacts")
+    if isinstance(contacts_val, (dict, list)):
+        contacts_str = json.dumps(contacts_val, ensure_ascii=False)
+    else:
+        contacts_str = str(contacts_val) if contacts_val else None
+
+    info: Dict[str, Optional[str]] = {
         "salary": database.clean_salary((details or {}).get("salary")) or database.clean_salary(base_info.get("salary")),
         "logo_url": (details or {}).get("logo_url") or base_info.get("logo_url"),
     }
+    src = (details or {}).get("source") or base_info.get("source")
+    if src is not None:
+        info["source"] = src
+    if contacts_str is not None:
+        info["contacts"] = contacts_str
+    return info
 
 
 def is_eligible(analysis, threshold: int) -> bool:
@@ -138,6 +152,11 @@ def decide_and_apply(
 
     if should_stop and should_stop():
         decision.stopped = True
+        return decision
+
+    # can_apply вычисляет клиент площадки; вакансия без прямого отклика остаётся для ручной связи
+    if not details.get("can_apply", True):
+        decision.status = "new"
         return decision
 
     answers_dict = None

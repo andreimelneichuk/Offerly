@@ -7,9 +7,11 @@
 Отклик (``platform``, ``can_apply_directly=true``) пока не подключён: эндпоинт отправки
 отклика не найден в публичном фронтенде, его нужно снять с сетевых запросов реального аккаунта.
 """
+import html
 import json
 import logging
 import os
+import re
 import threading
 import time
 import urllib.parse
@@ -34,9 +36,100 @@ SOURCE_MODES = ("off", "eval", "apply")
 DEFAULT_SOURCE_MODES = {"hh": "apply", "hirify": "apply", "telegram": "off", "ru_global": "off", "global": "off", "ru": "off"}
 # Значение source_secondary в карточке вакансии → ключ источника в настройках
 ORIGIN_KEYS = {"hh": "hh", "telegram": "telegram", "ru-global": "ru_global", "global": "global", "ru": "ru", "hirify_recruiter": "hirify"}
+SOURCE_TITLES = {
+    "hh": "HeadHunter",
+    "telegram": "Telegram",
+    "ru_global": "Ru-global",
+    "global": "Global",
+    "ru": "Российские",
+    "hirify": "Hirify",
+}
+APPLYABLE_SOURCES = ("hh", "hirify")
+# Отправка отклика через Hirify ещё не подключена (см. apply_to_vacancy) — пока все вакансии только вручную
+APPLY_SUPPORTED = False
+IMAGE_EXT_RE = re.compile(r'\.(png|jpe?g|gif|svg|webp|ico|bmp)(?:[?#].*)?$', re.I)
 COOKIE_DOMAINS = ("hirify.me", "api.hirify.me")
 # Вакансии без работодателя и со скам-признаками не показываем
 EXCLUDED_FLAGS = ("is_archived", "is_scam", "is_potential_scam")
+
+IGNORED_TG_WORDS = {
+    "context", "param", "return", "returns", "author", "decorator", "staticmethod",
+    "classmethod", "type", "pytest", "override", "gmail", "mail", "yandex", "here",
+    "channel", "all", "everyone", "media", "2x", "3x", "rub", "usd", "eur",
+    "property", "dataclass", "abstractmethod", "router", "fixture", "validator",
+    "task", "model", "deprecated", "final", "abstract", "field", "schema",
+    "endpoint", "route", "require", "required", "see", "example", "patch", "mock"
+}
+
+
+def apply_flags(item: Dict[str, Any]) -> Dict[str, Any]:
+    """Источник вакансии и возможность прямого отклика — единственное место, где это решается."""
+    source_key = ORIGIN_KEYS.get(item.get("source_secondary")) or "hirify"
+    can_apply_directly = bool(item.get("can_apply_directly", source_key == "hh"))
+    return {
+        "source": source_key,
+        "source_key": source_key,
+        "source_title": SOURCE_TITLES.get(source_key, source_key),
+        "can_apply_directly": can_apply_directly,
+        "can_apply": APPLY_SUPPORTED and source_key in APPLYABLE_SOURCES and can_apply_directly,
+    }
+
+
+def parse_hirify_contacts(text: str, extra_data: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """Извлекает Telegram, Email и внешние ссылки для отклика из текста и полей вакансии."""
+    extra = extra_data or {}
+    combined = html.unescape(text or "")
+    for field in ("contact", "contacts", "telegram", "email", "application_channel", "external_url", "url", "link"):
+        val = str(extra.get(field) or "")
+        if val:
+            combined += f" {html.unescape(val)}"
+
+    # 1. Telegram (@username, t.me/username)
+    tgs = []
+    tgs_url = re.findall(r'(?:https?://)?t(?:elegram)?\.me/(?!joinchat/|share/|\+)([a-zA-Z0-9_]{4,32})', combined, re.I)
+    tgs_handle = re.findall(r'(?<![\w.-])@([a-zA-Z0-9_]{4,32})(?![\w]|\.[a-zA-Z0-9])', combined)
+    for t in tgs_url + tgs_handle:
+        tl = t.lower()
+        if tl not in IGNORED_TG_WORDS and not tl.endswith("channel"):
+            formatted = f"@{t}"
+            if formatted not in [x["value"] for x in tgs]:
+                tgs.append({"value": formatted, "url": f"https://t.me/{t}"})
+
+    # 2. Email
+    emails = []
+    raw_emails = re.findall(r'\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,7}\b', combined)
+    for em in raw_emails:
+        if not IMAGE_EXT_RE.search(em):
+            if em not in [x["value"] for x in emails]:
+                emails.append({"value": em, "url": f"mailto:{em}"})
+
+    # 3. Внешние ссылки для отклика (forms, notion, ats)
+    links = []
+    all_links = re.findall(r'https?://[^\s<>\"\'\)]+', combined)
+    for l in all_links:
+        clean_l = l.rstrip(".,;:!?")
+        if IMAGE_EXT_RE.search(clean_l):
+            continue
+        if not re.search(r'(?:t(?:elegram)?\.me|api\.hirify\.me|hirify\.me)', clean_l, re.I):
+            domain_m = re.search(r'https?://([^/]+)', clean_l)
+            domain = domain_m.group(1) if domain_m else clean_l
+            if clean_l not in [x["url"] for x in links]:
+                links.append({"value": domain, "url": clean_l})
+
+    primary = ""
+    if tgs:
+        primary = tgs[0]["value"]
+    elif emails:
+        primary = emails[0]["value"]
+    elif links:
+        primary = links[0]["value"]
+
+    return {
+        "telegram": tgs,
+        "emails": emails,
+        "links": links,
+        "primary_snippet": primary,
+    }
 
 
 class HirifyAuthError(RuntimeError):
@@ -242,6 +335,9 @@ class HirifyClient:
         # %hirify_global% — компания скрыта, в интерфейсе показываем заглушку
         if not company or company == "%hirify_global%":
             company = "Не указано"
+        flags = apply_flags(item)
+        contacts = parse_hirify_contacts(item.get("text") or item.get("snippet") or "", item)
+        contacts.update(can_apply=flags["can_apply"], can_apply_directly=flags["can_apply_directly"])
         return {
             "id": f"{self.ID_PREFIX}{item.get('id')}",
             "title": (item.get("title") or "").strip(),
@@ -252,6 +348,8 @@ class HirifyClient:
             "responses_count": None,
             "salary": self._salary_text(item.get("salary")),
             "logo_url": None,
+            **flags,
+            "contacts": contacts,
         }
 
     def get_specialization_tree(self) -> Dict[str, Any]:
@@ -353,11 +451,15 @@ class HirifyClient:
         if not company or company == "%hirify_global%":
             company = "Не указано"
         locations = ", ".join(vac.get("allowed_locations") or []) or "Не указана"
+        flags = apply_flags(vac)
+        description = _strip_html(vac.get("text") or "")
+        contacts = parse_hirify_contacts(vac.get("text") or description, vac)
+        contacts.update(can_apply=flags["can_apply"], can_apply_directly=flags["can_apply_directly"])
         return {
             "id": vacancy_id,
             "title": (vac.get("title") or "").strip(),
             "company": company,
-            "description": _strip_html(vac.get("text") or ""),
+            "description": description,
             "skills": [s for s in (vac.get("main_stack") or []) if isinstance(s, str)],
             "salary": self._salary_text(vac.get("salary")) or "Не указана",
             "logo_url": None,
@@ -368,9 +470,10 @@ class HirifyClient:
             "alternate_url": f"{self.SITE_URL}/jobs/{vac.get('slug') or self._bare_id(vacancy_id)}",
             "already_applied": bool(vac.get("has_applied")),
             "responses_left": None,
-            "can_apply_directly": bool(vac.get("can_apply_directly")),
+            **flags,
             "application_channel": vac.get("application_channel"),
             "contacts_type": vac.get("contacts_type") or [],
+            "contacts": contacts,
             # eval — вакансию оцениваем, но не откликаемся (режим источника, с которого она пришла)
             "origin_mode": self.source_modes().get(ORIGIN_KEYS.get(vac.get("source_secondary")), "apply"),
         }

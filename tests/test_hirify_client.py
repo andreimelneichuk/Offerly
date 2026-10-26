@@ -1,7 +1,9 @@
 """Клиент Hirify: публичная лента, детали, сессия из cookie, разделение вакансий по площадке."""
 import json
 import os
+import secrets
 import sys
+import tempfile
 import unittest
 from unittest.mock import MagicMock, patch
 
@@ -67,10 +69,11 @@ class HirifyClientTests(unittest.TestCase):
     def test_details_map_text_and_apply_channel(self):
         detail = {
             "id": 7, "title": "Backend Engineer", "slug": "7-backend-engineer",
-            "company_title": "Acme", "text": "<p>Python &amp; <b>FastAPI</b></p>",
+            "company_title": "Acme", "text": "<p>Python &amp; <b>FastAPI</b>. Писать @acme_hr или jobs@acme.com</p>",
             "main_stack": ["Python", "FastAPI"], "salary": None, "grades": [{"name": "senior"}],
             "work_type": "fulltime", "work_format": ["remote"], "allowed_locations": ["turkey"],
             "can_apply_directly": True, "application_channel": "platform", "contacts_type": [],
+            "source_secondary": "telegram",
             "has_applied": False,
         }
         with patch.object(self.client, "_get_json", return_value=detail):
@@ -78,8 +81,57 @@ class HirifyClientTests(unittest.TestCase):
         self.assertEqual(info["id"], "hirify_7")
         self.assertIn("Python & FastAPI", info["description"])
         self.assertEqual(info["skills"], ["Python", "FastAPI"])
-        self.assertTrue(info["can_apply_directly"])
+        self.assertEqual(info["source"], "telegram")
+        self.assertEqual(info["source_title"], "Telegram")
+        # Telegram не поддерживает автоотклик даже при can_apply_directly = True
+        self.assertFalse(info["can_apply"])
+        self.assertEqual(info["contacts"]["telegram"][0]["value"], "@acme_hr")
+        self.assertEqual(info["contacts"]["emails"][0]["value"], "jobs@acme.com")
         self.assertEqual(info["salary"], "Не указана")
+
+    def test_hh_source_not_applyable_while_hirify_apply_missing(self):
+        # Отправка отклика через Hirify не подключена — даже hh-вакансии только вручную
+        from src.clients import hirify
+        flags = hirify.apply_flags({"source_secondary": "hh", "can_apply_directly": True})
+        self.assertEqual(flags["source"], "hh")
+        self.assertFalse(flags["can_apply"])
+        with patch.object(hirify, "APPLY_SUPPORTED", True):
+            self.assertTrue(hirify.apply_flags({"source_secondary": "hh", "can_apply_directly": True})["can_apply"])
+            self.assertFalse(hirify.apply_flags({"source_secondary": "telegram", "can_apply_directly": True})["can_apply"])
+
+    def test_apply_flags_casts_can_apply_directly_to_bool(self):
+        from src.clients.hirify import apply_flags
+        self.assertIs(apply_flags({"source_secondary": "hh", "can_apply_directly": None})["can_apply_directly"], False)
+        self.assertIs(apply_flags({"source_secondary": "hh"})["can_apply_directly"], True)
+
+    def test_details_expose_can_apply_in_contacts(self):
+        detail = {"id": 8, "title": "Dev", "text": "Пишите @acme_hr", "source_secondary": "hh",
+                  "can_apply_directly": None}
+        with patch.object(self.client, "_get_json", return_value=detail):
+            info = self.client.get_vacancy_details("hirify_8")
+        self.assertIs(info["can_apply_directly"], False)
+        self.assertFalse(info["contacts"]["can_apply"])
+        self.assertNotIn("telegrams", info["contacts"])
+
+    def test_contacts_parser_ignores_decorators(self):
+        from src.clients.hirify import parse_hirify_contacts
+        parsed = parse_hirify_contacts("Stack: @pytest.fixture, @dataclasses.field и @functools_wraps.cache")
+        self.assertEqual(parsed["telegram"], [])
+
+    def test_contacts_parser_skips_image_links(self):
+        from src.clients.hirify import parse_hirify_contacts
+        parsed = parse_hirify_contacts("Лого https://cdn.x.com/logo.png и https://cdn.x.com/a.JPG?v=2, анкета https://forms.gle/abc).")
+        self.assertEqual([l["url"] for l in parsed["links"]], ["https://forms.gle/abc"])
+
+    def test_contacts_parser_telegram_email_links(self):
+        from src.clients.hirify import parse_hirify_contacts
+        text = "Резюме присылать @lead_recruiter или t.me/lead_recruiter, на почту hr@tech.io. Анкета: https://forms.gle/xyz"
+        parsed = parse_hirify_contacts(text)
+        self.assertEqual(len(parsed["telegram"]), 1)
+        self.assertEqual(parsed["telegram"][0]["value"], "@lead_recruiter")
+        self.assertEqual(parsed["emails"][0]["value"], "hr@tech.io")
+        self.assertEqual(parsed["links"][0]["value"], "forms.gle")
+        self.assertEqual(parsed["primary_snippet"], "@lead_recruiter")
 
     def test_details_empty_on_error(self):
         with patch.object(self.client, "_get_json", side_effect=RuntimeError("404")):
@@ -135,6 +187,20 @@ class HirifyClientTests(unittest.TestCase):
 
 
 class HirifyPlatformTests(unittest.TestCase):
+    def setUp(self):
+        self._orig_db = database.DB_PATH
+        self._test_db = os.path.join(tempfile.gettempdir(), f"test_hirify_{secrets.token_hex(4)}.db")
+        database.DB_PATH = self._test_db
+        database.init_db()
+
+    def tearDown(self):
+        database.DB_PATH = self._orig_db
+        if os.path.exists(self._test_db):
+            try:
+                os.remove(self._test_db)
+            except OSError:
+                pass
+
     def test_factory_returns_hirify_client(self):
         self.assertIs(client_class("hirify"), HirifyClient)
 
@@ -149,6 +215,115 @@ class HirifyPlatformTests(unittest.TestCase):
         self.assertEqual(params, ["hirify\\_%"])
         where, params = database._filter_clause(None, "hh")
         self.assertEqual(params, ["habr\\_%", "hirify\\_%"])
+
+    def test_database_stores_and_returns_source_and_contacts(self):
+        vid = "hirify_test_db_1"
+        database.save_vacancy(
+            vacancy_id=vid,
+            title="Senior Python",
+            company="Startup",
+            status="new",
+            source="telegram",
+            contacts=json.dumps({"telegram": ["@recruiter"], "primary_snippet": "@recruiter"}),
+        )
+        row = database.get_vacancy(vid)
+        self.assertEqual(row["source"], "telegram")
+        self.assertIn("@recruiter", row["contacts"])
+
+        items = database.get_processed_paginated(limit=10, offset=0, platform="hirify")
+        found = next((item for item in items if item[0] == vid), None)
+        self.assertIsNotNone(found)
+        self.assertEqual(found[16], "telegram")  # source
+        self.assertIn("@recruiter", found[17])  # contacts
+
+
+class HirifyPipelineTests(unittest.TestCase):
+    def test_decide_and_apply_marks_manual_when_unapplicable(self):
+        from src.pipeline.processing import decide_and_apply
+        from src.clients.llm import VacancyAnalysis
+
+        analysis = VacancyAnalysis(
+            match_score=90,
+            reasoning="Отличный кандидат",
+            stack_skills=["Python"],
+            experience_matches=True,
+            cover_letter="Привет! Откликаюсь."
+        )
+        details = {
+            "id": "hirify_88",
+            "title": "Backend Python",
+            "company": "TG Startup",
+            "source": "telegram",
+            "source_title": "Telegram",
+            "can_apply": False,
+            "contacts": {"telegram": ["@lead_hr"], "primary_snippet": "@lead_hr"}
+        }
+        resumes = [{"id": "hirify_profile_1", "title": "Main Resume"}]
+
+        # Even with dry_run=False, it should NOT apply and instead set status="new"
+        with patch.object(HirifyClient, "apply_to_vacancy") as mock_apply:
+            decision = decide_and_apply(
+                hh_client=HirifyClient(session_cookies=[]),
+                analyzer=MagicMock(),
+                vacancy_id="hirify_88",
+                details=details,
+                analysis=analysis,
+                candidate_resumes=resumes,
+                threshold=70,
+                dry_run=False
+            )
+            self.assertFalse(mock_apply.called)
+            self.assertEqual(decision.status, "new")
+            self.assertTrue(decision.is_eligible)
+
+    def test_quick_apply_manual_status_returned(self):
+        from fastapi.testclient import TestClient
+        from src.api.app import create_app
+        from src.api import security
+        from src.clients.llm import VacancyAnalysis
+
+        app = create_app()
+        client = TestClient(app, base_url="http://127.0.0.1")
+        headers = {security.TOKEN_HEADER: security.API_TOKEN}
+
+        mock_analysis = VacancyAnalysis(
+            match_score=95,
+            reasoning="Отличный кандидат",
+            cover_letter="Письмо...",
+            stack_skills=["Python"],
+            experience_matches=True
+        )
+        mock_details = {
+            "id": "hirify_999",
+            "title": "Telegram Python Dev",
+            "company": "TG Corp",
+            "source": "telegram",
+            "source_title": "Telegram",
+            "can_apply": False,
+            "contacts": {"telegram": [{"value": "@tg_hr", "url": "https://t.me/tg_hr"}], "primary_snippet": "@tg_hr"},
+            "description": "Писать @tg_hr"
+        }
+
+        with patch("src.api.routes.vacancies.create_client") as mock_cc, \
+             patch("src.api.routes.vacancies.LLMAnalyzer") as mock_la, \
+             patch("src.api.routes.vacancies.get_platform", return_value="hirify"), \
+             patch("src.api.routes.vacancies.ensure_browser_available"):
+            mock_cl = MagicMock()
+            mock_cl.get_vacancy_details.return_value = mock_details
+            mock_cl.get_my_resumes.return_value = [{"id": "hirify_profile_1", "title": "Resume"}]
+            mock_cc.return_value = mock_cl
+
+            mock_analyzer = MagicMock()
+            mock_analyzer.analyze_vacancy.return_value = mock_analysis
+            mock_la.return_value = mock_analyzer
+
+            resp = client.post("/api/quick-apply", json={"url_or_id": "https://hirify.me/jobs/999"}, headers=headers)
+            self.assertEqual(resp.status_code, 200)
+            data = resp.json()
+            self.assertEqual(data.get("status"), "manual")
+            self.assertIn("Прямой отклик не поддерживается для источника Telegram", data.get("message"))
+            self.assertEqual(data.get("source"), "telegram")
+            self.assertFalse(data.get("can_apply"))
 
 
 if __name__ == "__main__":

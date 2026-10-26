@@ -1137,3 +1137,113 @@ button.tb-chip-danger:hover { background: color-mix(in srgb, var(--pf) 20%, tran
     .spec-group-btn { white-space: nowrap; }
     .source-row { grid-template-columns: 1fr; }
 }
+
+/* ==========================================================================
+   Стили источников вакансий (Source Tags & Badges) и контактов
+   ========================================================================== */
+.source-tag {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 11px;
+    font-weight: 600;
+    padding: 2.5px 8px;
+    border-radius: 6px;
+    letter-spacing: 0.02em;
+    text-transform: none;
+    white-space: nowrap;
+    flex-shrink: 0;
+    vertical-align: middle;
+}
+.source-tag svg {
+    width: 12px;
+    height: 12px;
+    flex-shrink: 0;
+}
+
+/* Telegram */
+.source-tag.source-telegram,
+.source-tag.source-tg {
+    background: rgba(14, 165, 233, 0.12);
+    color: #38bdf8;
+    border: 1px solid rgba(14, 165, 233, 0.3);
+}
+:root[data-theme="light"] .source-tag.source-telegram,
+:root[data-theme="light"] .source-tag.source-tg {
+    background: rgba(14, 165, 233, 0.1);
+    color: #0284c7;
+    border-color: rgba(14, 165, 233, 0.25);
+}
+
+/* HeadHunter */
+.source-tag.source-hh {
+    background: rgba(244, 63, 94, 0.12);
+    color: #fb7185;
+    border: 1px solid rgba(244, 63, 94, 0.3);
+}
+:root[data-theme="light"] .source-tag.source-hh {
+    background: rgba(244, 63, 94, 0.1);
+    color: #e11d48;
+    border-color: rgba(244, 63, 94, 0.25);
+}
+
+/* Ru-global */
+.source-tag.source-ru_global,
+.source-tag.source-ru-global {
+    background: rgba(168, 85, 247, 0.12);
+    color: #c084fc;
+    border: 1px solid rgba(168, 85, 247, 0.3);
+}
+:root[data-theme="light"] .source-tag.source-ru_global,
+:root[data-theme="light"] .source-tag.source-ru-global {
+    background: rgba(168, 85, 247, 0.1);
+    color: #9333ea;
+    border-color: rgba(168, 85, 247, 0.25);
+}
+
+/* Global */
+.source-tag.source-global {
+    background: rgba(20, 184, 166, 0.12);
+    color: #2dd4bf;
+    border: 1px solid rgba(20, 184, 166, 0.3);
+}
+:root[data-theme="light"] .source-tag.source-global {
+    background: rgba(20, 184, 166, 0.1);
+    color: #0d9488;
+    border-color: rgba(20, 184, 166, 0.25);
+}
+
+/* Российские */
+.source-tag.source-ru {
+    background: rgba(251, 146, 60, 0.12);
+    color: #fb923c;
+    border: 1px solid rgba(251, 146, 60, 0.3);
+}
+:root[data-theme="light"] .source-tag.source-ru {
+    background: rgba(251, 146, 60, 0.1);
+    color: #ea580c;
+    border-color: rgba(251, 146, 60, 0.25);
+}
+
+/* Hirify */
+.source-tag.source-hirify {
+    background: rgba(250, 204, 21, 0.14);
+    color: #facc15;
+    border: 1px solid rgba(250, 204, 21, 0.35);
+}
+:root[data-theme="light"] .source-tag.source-hirify {
+    background: rgba(234, 179, 8, 0.12);
+    color: #b45309;
+    border-color: rgba(234, 179, 8, 0.3);
+}
+
+/* Контакт рекрутера в шапке окна вакансии */
+.vm-contact-row { display: inline-flex; gap: 6px; min-width: 0; }
+.vm-contact { cursor: pointer; display: inline-flex; align-items: center; gap: 5px; font: inherit; }
+.vm-contact svg { width: 12px; height: 12px; flex-shrink: 0; }
+.vm-contact.telegram { color: #38bdf8; }
+.vm-contact.email { color: #c084fc; }
+:root[data-theme="light"] .vm-contact.telegram { color: #0284c7; }
+:root[data-theme="light"] .vm-contact.email { color: #7e22ce; }
+.vm-contact:hover { border-color: currentColor; }
+.vm-contact-more { cursor: help; }

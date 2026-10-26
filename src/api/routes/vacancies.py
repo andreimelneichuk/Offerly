@@ -1,5 +1,5 @@
 import logging
-from typing import List, Dict, Any
+from typing import List, Dict, Any, Optional
 from fastapi import APIRouter, HTTPException, BackgroundTasks
 from src.core.config import Config
 from src.db import database
@@ -12,6 +12,7 @@ from src.pipeline.runner import load_candidate_resumes
 from src.pipeline.processing import decide_and_apply, listing_info
 from src.api.state import (
     ApplyPayload,
+    MarkAppliedPayload,
     QuickApplyPayload,
     SaveDraftPayload,
     run_in_clean_thread,
@@ -93,7 +94,9 @@ def get_jobs(status: str = "all", limit: int = 50, offset: int = 0):
             "analyzed_by_provider": r[12] if len(r) > 12 else None,
             "analyzed_by_model": r[13] if len(r) > 13 else None,
             "salary": r[14] if len(r) > 14 else None,
-            "logo_url": r[15] if len(r) > 15 else None
+            "logo_url": r[15] if len(r) > 15 else None,
+            "source": r[16] if len(r) > 16 else None,
+            "contacts": r[17] if len(r) > 17 else None
         })
         
     stats = database.get_all_counts(platform)
@@ -165,6 +168,18 @@ def apply_vacancy(payload: ApplyPayload):
         
     return {"status": "ok", "vacancy_status": status}
 
+@router.post("/api/vacancies/{vacancy_id}/mark-applied")
+def mark_vacancy_applied(vacancy_id: str, payload: Optional[MarkAppliedPayload] = None):
+    """Отмечает вакансию как отправленную вручную (по контактам рекрутера), сохраняя отредактированное письмо."""
+    row = database.get_vacancy(vacancy_id)
+    if not row:
+        raise HTTPException(status_code=404, detail="Вакансия не найдена")
+    kwargs = {"status": "applied"}
+    if payload and payload.cover_letter is not None:
+        kwargs["cover_letter"] = payload.cover_letter.strip()
+    database.update_vacancy_user_data(vacancy_id, **kwargs)
+    return {"status": "ok", "vacancy_status": "applied"}
+
 @router.post("/api/quick-apply")
 async def quick_apply(payload: QuickApplyPayload):
     """Быстрый ИИ-отклик по ссылке/ID вакансии."""
@@ -228,6 +243,10 @@ async def quick_apply(payload: QuickApplyPayload):
                 "applied_resume_id": decision.resume_id,
                 "applied_resume_title": decision.resume_title,
                 "scores_data": decision.scores,
+                "source": details.get("source"),
+                "source_title": details.get("source_title"),
+                "can_apply": details.get("can_apply", True),
+                "contacts": details.get("contacts"),
             }
             if decision.status == "ignored":
                 # Не отправляем отклик на неподходящую вакансию без явного подтверждения пользователя
@@ -243,6 +262,10 @@ async def quick_apply(payload: QuickApplyPayload):
                 return {**response, "status": "needs_answers",
                         "message": f"ИИ выбрал резюме '{decision.resume_title}' и подготовил ответы, но некоторые требуют вашей проверки перед отправкой."}
             if decision.status == "new":
+                if not details.get("can_apply", True):
+                    src_title = details.get("source_title") or "этого источника"
+                    return {**response, "status": "manual",
+                            "message": f"Вакансия добавлена. Прямой отклик не поддерживается для источника {src_title} — свяжитесь с работодателем вручную по найденным контактам."}
                 return {**response, "status": "dry_run",
                         "message": f"[Тестовый режим Dry Run] Отклик сформирован для резюме '{decision.resume_title}' и сохранен."}
             if decision.status == "failed":

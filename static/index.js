@@ -59,6 +59,9 @@ const ICON_PATHS = {
     chevron: '<path d="m6 9 6 6 6-6"/>',
     external: '<path d="M15 3h6v6M10 14 21 3M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>',
     wallet: '<path d="M19 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0 0 4h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5"/><path d="M17 14h.01"/>',
+    telegram: '<path d="m21.5 3-19 8.2c-1.3.5-1.3 1.3-.2 1.6l4.9 1.5 1.7 5.3c.2.6.5.6.8.3l2.5-2.4 5.2 3.8c1 .5 1.6.3 1.9-.8l3.4-16c.3-1.4-.5-2-1.2-1.5zM8.8 13.9l9.6-6.1c.5-.3.9-.1.5.2l-8 7.3-.3 3.6-1.8-5z" fill="currentColor" stroke="none"/>',
+    globe: '<circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/>',
+    user: '<circle cx="12" cy="7" r="4"/><path d="M5 21v-2a7 7 0 0 1 14 0v2"/>',
 };
 
 function ic(name, cls = "") {
@@ -223,6 +226,71 @@ function pfUi(platform = currentPlatform) {
 function vacancyUrl(id) {
     const site = Object.keys(PLATFORM_UI).find(p => p !== "hh" && String(id).startsWith(`${p}_`)) || "hh";
     return pfUi(site).vacancyUrl(id);
+}
+
+// Источники агрегатора Hirify
+const HIRIFY_SOURCES = {
+    hh: { title: "HeadHunter", cls: "source-hh", icon: "building" },
+    telegram: { title: "Telegram", cls: "source-telegram", icon: "telegram" },
+    "ru-global": { title: "Ru-global", cls: "source-ru_global", icon: "globe" },
+    "ru_global": { title: "Ru-global", cls: "source-ru_global", icon: "globe" },
+    global: { title: "Global", cls: "source-global", icon: "globe" },
+    ru: { title: "Российские", cls: "source-ru", icon: "building" },
+    hirify_recruiter: { title: "Hirify", cls: "source-hirify", icon: "user" },
+    hirify: { title: "Hirify", cls: "source-hirify", icon: "sparkles" },
+};
+
+function getSourceMeta(source) {
+    if (!source) return null;
+    const raw = String(source).trim().toLowerCase();
+    if (HIRIFY_SOURCES[raw]) return HIRIFY_SOURCES[raw];
+    const norm = raw.replace(/_/g, "-");
+    if (HIRIFY_SOURCES[norm]) return HIRIFY_SOURCES[norm];
+    if (raw.includes("tg") || raw.includes("telegram")) return HIRIFY_SOURCES.telegram;
+    if (raw.includes("hh") || raw.includes("headhunter")) return HIRIFY_SOURCES.hh;
+    if (raw.includes("ru-global") || raw.includes("ru_global")) return HIRIFY_SOURCES["ru-global"];
+    if (raw.includes("global")) return HIRIFY_SOURCES.global;
+    if (raw.includes("hirify")) return HIRIFY_SOURCES.hirify;
+    return { title: source, cls: "source-ru", icon: "globe" };
+}
+
+// Решение о прямом отклике принимает сервер (can_apply); старые записи без флага — только вручную
+function canAutoApply(job, contactsObj) {
+    if (currentPlatform !== "hirify") return true;
+    const flag = contactsObj && contactsObj.can_apply !== undefined ? contactsObj.can_apply : job.can_apply;
+    return Boolean(flag);
+}
+
+function getSourceBadgeHtml(source) {
+    const meta = getSourceMeta(source);
+    if (!meta) return "";
+    return `<span class="source-tag ${meta.cls}" title="Источник: ${escapeHtml(meta.title)}">${ic(meta.icon)} ${escapeHtml(meta.title)}</span>`;
+}
+
+function parseContacts(raw) {
+    if (!raw) return null;
+    if (typeof raw === "object") return raw;
+    try {
+        return JSON.parse(raw);
+    } catch (e) {
+        return null;
+    }
+}
+
+const CONTACT_ICONS = { telegram: "telegram", email: "mail", link: "external" };
+
+// Контакты рекрутера одним списком: Telegram, затем почта, затем ссылки на анкеты
+function contactEntries(contactsObj) {
+    if (!contactsObj) return [];
+    const pick = (list, kind) => (Array.isArray(list) ? list : [])
+        .filter(c => c && c.value && c.url)
+        .filter(c => kind !== "link" || /^https?:\/\//i.test(c.url))
+        .map(c => ({ kind, value: c.value, url: c.url }));
+    return [
+        ...pick(contactsObj.telegram, "telegram"),
+        ...pick(contactsObj.emails, "email"),
+        ...pick(contactsObj.links, "link"),
+    ];
 }
 
 // Бегунок сегментного переключателя переезжает под активную кнопку
@@ -3666,6 +3734,7 @@ function renderJobsList(append = false) {
             const salaryHtml = job.salary
                 ? `<span class="v-salary" title="${escapeHtml(job.salary)}">${ic("wallet")}${escapeHtml(job.salary)}</span>`
                 : "";
+            const sourceBadgeHtml = job.source ? getSourceBadgeHtml(job.source) : "";
             
             let scoreTooltip = `${job.match_score}% Match`;
             if (job.scores_data) {
@@ -3683,7 +3752,7 @@ function renderJobsList(append = false) {
                     ${logoHtml}
                     <div class="v-info" style="flex: 1; min-width: 0;">
                         <h4 class="v-title" style="margin-bottom: 3px; font-weight: 600; line-height: 1.3; color: white;">${escapeHtml(job.title)}</h4>
-                        <span class="v-company-salary"><span class="v-company">${escapeHtml(job.company)}</span>${salaryHtml}</span>
+                        <span class="v-company-salary"><span class="v-company">${escapeHtml(job.company)}</span>${salaryHtml}${sourceBadgeHtml}</span>
                     </div>
                 </div>
                 <div class="v-actions">
@@ -3744,6 +3813,22 @@ function openModal(job) {
     const metaRows = [];
     const metaRow = (icon, label, value) =>
         `<span class="vm-meta-key">${icon}${label}</span><span class="vm-chip" title="${escapeHtml(value)}">${escapeHtml(value)}</span>`;
+    if (job.source) {
+        const sm = getSourceMeta(job.source);
+        if (sm) {
+            metaRows.push(`<span class="vm-meta-key">${ic(sm.icon)}Источник</span><span class="vm-chip source-tag ${sm.cls}">${escapeHtml(sm.title)}</span>`);
+        }
+    }
+    const contactsObj = parseContacts(job.contacts);
+    const autoApply = canAutoApply(job, contactsObj);
+    const contacts = contactEntries(contactsObj);
+    if (contacts.length) {
+        const [first, ...rest] = contacts;
+        const more = rest.length
+            ? `<span class="vm-chip vm-contact-more" title="${escapeHtml(rest.map(c => c.value).join("\n"))}">+${rest.length}</span>`
+            : "";
+        metaRows.push(`<span class="vm-meta-key">${ic("user")}Контакт</span><span class="vm-contact-row"><button type="button" class="vm-chip vm-contact ${first.kind}" data-copy="${escapeHtml(first.value)}" title="Скопировать ${escapeHtml(first.value)}">${ic(CONTACT_ICONS[first.kind])}${escapeHtml(first.value)}</button>${more}</span>`);
+    }
     if (job.applied_resume_title) metaRows.push(metaRow(ic("file"), "Резюме", job.applied_resume_title));
     if (job.analyzed_by_provider || job.analyzed_by_model) {
         const provStr = job.analyzed_by_provider
@@ -3752,8 +3837,13 @@ function openModal(job) {
         metaRows.push(metaRow(ic("cpu"), "Анализ", provStr));
     }
     const metaEl = document.getElementById("modal-vacancy-meta");
-    metaEl.innerHTML = metaRows.join("");
+    metaEl.innerHTML = metaRows.map(row => `<span class="vm-meta-item">${row}</span>`).join("");
     metaEl.classList.toggle("hide", metaRows.length === 0);
+    metaEl.querySelectorAll("[data-copy]").forEach(el => {
+        el.onclick = () => navigator.clipboard.writeText(el.dataset.copy)
+            .then(() => showToast(`Скопировано: ${el.dataset.copy}`, "success"))
+            .catch(() => showToast("Не удалось скопировать в буфер обмена", "error"));
+    });
     document.getElementById("modal-vacancy-link").setAttribute("href", vacancyUrl(job.id));
     document.getElementById("modal-reasoning-text").innerHTML = escapeHtml(job.reasoning || "Обоснование отсутствует.")
         .replace(/\*\*(.+?)\*\*/g, "<b>$1</b>")
@@ -3820,6 +3910,7 @@ function openModal(job) {
     const applyBtn = document.getElementById("modal-apply-btn");
     const ignoreBtn = document.getElementById("modal-ignore-btn");
     const reanalyzeBtn = document.getElementById("modal-reanalyze-btn");
+
     
     // Обработка вопросов работодателя
     const qContainer = document.getElementById("modal-questions-container");
@@ -4057,6 +4148,16 @@ function openModal(job) {
         else inp.removeAttribute("readonly");
     });
     
+    // Площадка без прямого отклика: главная кнопка пишет по контакту, затем отмечает отправку
+    const primaryContact = contacts[0] || { kind: "link", value: "", url: vacancyUrl(job.id) };
+    const writeLabel = { telegram: "Написать", email: "Написать на почту", link: "Открыть анкету" }[primaryContact.kind];
+    let contactOpened = false;
+    const setManualLabel = () => {
+        applyBtn.innerHTML = contactOpened
+            ? `${ic("check-circle")} Отметить как отправленный`
+            : `${ic(CONTACT_ICONS[primaryContact.kind])} ${contacts.length ? writeLabel : "Открыть вакансию"}`;
+    };
+
     if (job.status === "applied" || job.status === "already_applied") {
         applyBtn.setAttribute("disabled", "true");
         applyBtn.textContent = job.status === "already_applied" ? "Откликнут ранее" : "Уже отправлено";
@@ -4069,12 +4170,45 @@ function openModal(job) {
         textarea.removeAttribute("readonly");
     } else {
         applyBtn.removeAttribute("disabled");
-        applyBtn.textContent = defaultApplyText;
+        if (autoApply) applyBtn.textContent = defaultApplyText;
+        else setManualLabel();
         textarea.removeAttribute("readonly");
         ignoreBtn.classList.remove("hide");
     }
-    
+
+    const contactManually = async () => {
+        const letter = textarea.value.trim();
+        if (!contactOpened) {
+            // Письмо в буфер — вставить в чат/письмо рекрутеру
+            if (letter) await navigator.clipboard.writeText(letter).catch(() => {});
+            window.open(primaryContact.url, "_blank", "noopener,noreferrer");
+            showToast(letter ? "Письмо скопировано — вставьте его в сообщение" : "Контакт открыт", "info");
+            contactOpened = true;
+            setManualLabel();
+            return;
+        }
+        applyBtn.setAttribute("disabled", "true");
+        applyBtn.textContent = "Сохранение...";
+        try {
+            const response = await fetch(`/api/vacancies/${job.id}/mark-applied`, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ cover_letter: letter })
+            });
+            const result = await response.json().catch(() => ({}));
+            if (!response.ok) throw new Error(result.detail || "неизвестная ошибка");
+            modal.classList.add("hide");
+            showToast("Вакансия отмечена как отправленная", "success");
+            await loadJobs();
+        } catch (e) {
+            showToast("Ошибка при сохранении статуса: " + e.message, "error");
+            applyBtn.removeAttribute("disabled");
+            setManualLabel();
+        }
+    };
+
     applyBtn.onclick = async () => {
+        if (!autoApply) return contactManually();
         let coverLetter = textarea.value.trim();
         if (!coverLetter) {
             showToast("Сопроводительное письмо отсутствует. Запускаем генерацию с ИИ...", "info");
@@ -4786,6 +4920,26 @@ async function handleQuickApply(urlOrId) {
                 applied_resume_title: data.applied_resume_title
             };
             openModal(jobObj);
+        } else if (data.status === "manual") {
+            showToast(data.message || `Вакансия добавлена. Прямой отклик не поддерживается для этого источника.`, "info");
+            const jobObj = {
+                id: data.vacancy_id,
+                title: data.title,
+                company: data.company,
+                status: "new",
+                match_score: data.match_score,
+                reasoning: data.reasoning,
+                cover_letter: data.cover_letter,
+                questions_data: data.questions_data,
+                scores_data: data.scores_data,
+                applied_resume_id: data.applied_resume_id,
+                applied_resume_title: data.applied_resume_title,
+                source: data.source,
+                source_title: data.source_title,
+                can_apply: data.can_apply,
+                contacts: data.contacts
+            };
+            openModal(jobObj);
         } else if (data.status === "dry_run") {
             showToast(`[Dry Run] Вакансия сохранена: ${data.title}. Отклик не отправлялся.`, "info");
             const jobObj = {
@@ -4799,7 +4953,11 @@ async function handleQuickApply(urlOrId) {
                 questions_data: data.questions_data,
                 scores_data: data.scores_data,
                 applied_resume_id: data.applied_resume_id,
-                applied_resume_title: data.applied_resume_title
+                applied_resume_title: data.applied_resume_title,
+                source: data.source,
+                source_title: data.source_title,
+                can_apply: data.can_apply,
+                contacts: data.contacts
             };
             openModal(jobObj);
         }

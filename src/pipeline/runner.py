@@ -551,7 +551,7 @@ def run_pipeline(queries: List[str] = None, area_id: str = None,
                 decision = decide_and_apply(
                     hh_client, analyzer, vacancy_id, details, analysis, candidate_resumes,
                     threshold=target_threshold,
-                    dry_run=target_dry_run or details.get("origin_mode") == "eval",
+                    dry_run=target_dry_run or details.get("origin_mode") == "eval" or not details.get("can_apply", True),
                     user_saved_answers=user_saved_answers,
                     should_stop=should_stop
                 )
@@ -566,7 +566,11 @@ def run_pipeline(queries: List[str] = None, area_id: str = None,
                     if decision.status == "needs_answers":
                         logger.info(f"Вакансия {vacancy_id} сохранена со статусом 'needs_answers' (требуются ответы).")
                     elif decision.status == "new":
-                        logger.info("[Dry Run] Вакансия сохранена как релевантная (статус: new). Отклик не отправлялся.")
+                        if not details.get("can_apply", True):
+                            source_name = details.get("source_title") or details.get("source") or "Ручной отклик"
+                            logger.info(f"[{source_name}] Вакансия сохранена как релевантная (статус: new). Прямой отклик не поддерживается — контакты сохранены для связи.")
+                        else:
+                            logger.info("[Dry Run] Вакансия сохранена как релевантная (статус: new). Отклик не отправлялся.")
                     elif decision.status == "applied":
                         stats["applied"] += 1
                         logger.info(f"Успешный отклик отправлен с резюме '{decision.resume_title}'.")

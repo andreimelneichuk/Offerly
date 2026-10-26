@@ -1242,6 +1242,34 @@ class TestHHApplierComprehensive(unittest.TestCase):
             self.assertTrue(res_analysis.is_match)
             self.assertEqual(res_analysis.match_score, 90)
 
+    def test_37_mark_applied_endpoint(self):
+        # 1. POST /api/vacancies/{id}/mark-applied для существующей вакансии
+        database.save_vacancy(
+            vacancy_id="vac_mark_app_1",
+            title="Python Dev",
+            company="Startup",
+            status="new",
+            cover_letter="Старое письмо"
+        )
+        res = self.client.post(
+            "/api/vacancies/vac_mark_app_1/mark-applied",
+            json={"cover_letter": "Обновленное письмо для рекрутера"}
+        )
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(res.json(), {"status": "ok", "vacancy_status": "applied"})
+
+        row = database.get_vacancy("vac_mark_app_1")
+        self.assertEqual(row["status"], "applied")
+        self.assertEqual(row["cover_letter"], "Обновленное письмо для рекрутера")
+
+        # 2. POST /api/vacancies/{id}/mark-applied для несуществующей вакансии -> 404
+        res_404 = self.client.post("/api/vacancies/non_existent_vac_999/mark-applied", json={})
+        self.assertEqual(res_404.status_code, 404)
+
+        # 3. Флаг manual у /api/apply удалён — ручной отклик только через mark-applied
+        from src.api.state import ApplyPayload
+        self.assertNotIn("manual", ApplyPayload.model_fields)
+
 if __name__ == "__main__":
     unittest.main()
 

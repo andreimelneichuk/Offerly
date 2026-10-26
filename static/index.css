@@ -2719,6 +2719,12 @@ button:disabled:hover {
     transition: background var(--transition-fast), border-color var(--transition-fast);
 }
 .acc-head { display: flex; align-items: center; gap: 10px; padding: 10px 14px; }
+/* На узком экране кнопка генерации — одной иконкой, чтобы не наезжать на заголовок */
+@media (max-width: 600px) {
+    .acc-title { white-space: normal; }
+    #modal-generate-letter-text { display: none; }
+    .acc-action { padding: 6px; }
+}
 .acc-toggle {
     flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px;
     background: none; border: none; padding: 0; color: inherit; font: inherit; text-align: left; cursor: pointer;
@@ -2772,15 +2778,17 @@ button:disabled:hover {
 /* Шапка карточки вакансии: логотип, заголовок, «Резюме / Анализ» чипами, ссылка и закрытие */
 .vm-header { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
 .vm-logo .company-logo-placeholder { width: 52px; height: 52px; font-size: 21px; border-radius: 14px; }
-.vm-heading { flex: 1 1 260px; min-width: 0; }
+.vm-heading { flex: 0 1 auto; min-width: 200px; }
 .vm-heading h2 { margin: 0; line-height: 1.25; }
 .vm-company { margin: 3px 0 0; font-size: 14px; color: var(--text-secondary); }
 .vm-salary { margin: 4px 0 0; font-size: 14px; white-space: normal; }
 .vm-salary.hide { display: none; }
+/* Пары «ключ — значение» идут в строку и занимают всё свободное место шапки, переносясь по ширине */
 .vm-meta {
-    display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 7px 12px; align-items: center;
-    width: 340px; max-width: 100%; padding-left: 16px; border-left: 1px solid rgb(var(--ink) / 0.08);
+    display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 8px 20px;
+    flex: 1 1 340px; min-width: 0; padding-left: 16px; border-left: 1px solid rgb(var(--ink) / 0.08);
 }
+.vm-meta-item { display: inline-flex; align-items: center; gap: 8px; min-width: 0; max-width: 100%; }
 .vm-meta.hide { display: none; }
 .vm-meta-key { display: inline-flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--text-secondary); white-space: nowrap; }
 .vm-chip {
@@ -2788,13 +2796,20 @@ button:disabled:hover {
     font-size: 12px; padding: 3px 10px; border-radius: var(--radius-pill);
     background: rgb(var(--ink) / 0.06); border: 1px solid rgb(var(--ink) / 0.1); color: var(--text-primary);
 }
-.vm-actions { display: flex; gap: 8px; align-self: flex-start; }
+.vm-actions { display: flex; gap: 8px; }
+/* Все чипы шапки (источник, контакт, резюме) — одной высоты и кегля */
+.vm-meta .vm-chip {
+    display: inline-flex; align-items: center; gap: 5px; height: 24px; box-sizing: border-box;
+    margin: 0; padding: 0 10px; font-size: 12px; font-weight: 500; line-height: 1;
+    border-radius: var(--radius-pill); letter-spacing: normal;
+}
+.vm-meta .vm-chip svg { width: 12px; height: 12px; flex-shrink: 0; }
 .vm-link { text-decoration: none; }
 .vm-link:hover { color: var(--pf-soft); background: color-mix(in srgb, var(--pf) 22%, transparent); border-color: color-mix(in srgb, var(--pf) 45%, transparent); box-shadow: 0 4px 14px color-mix(in srgb, var(--pf) 30%, transparent); }
 @media (max-width: 900px) {
     .vm-header { gap: 12px; }
     .vm-logo .company-logo-placeholder { width: 42px; height: 42px; font-size: 17px; }
-    .vm-meta { order: 5; width: 100%; padding: 10px 0 0; border-left: none; border-top: 1px solid rgb(var(--ink) / 0.08); }
+    .vm-meta { order: 5; flex-basis: 100%; justify-content: flex-start; padding: 10px 0 0; border-left: none; border-top: 1px solid rgb(var(--ink) / 0.08); }
 }
 
 
