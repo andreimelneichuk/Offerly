@@ -6,7 +6,7 @@ from typing import List, Dict, Any, Optional
 from src.core.config import Config
 from src.core.paths import get_app_data_dir, get_bundle_dir
 from src.db import database
-from src.clients.factory import create_client
+from src.clients.factory import create_client, resume_config_key
 from src.clients.llm import LLMAnalyzer, QuotaExceededError
 from src.pipeline.processing import decide_and_apply, listing_info
 
@@ -388,7 +388,7 @@ def run_pipeline(queries: List[str] = None, area_id: str = None,
         # Определение ID резюме (берем переданный, или из БД, или из конфига/env)
         target_resume_id = resume_id
         if not target_resume_id:
-            target_resume_id = database.get_config_value("resume_id")
+            target_resume_id = database.get_config_value(resume_config_key())
         if not target_resume_id:
             target_resume_id = Config.HH_RESUME_ID
             
@@ -551,7 +551,7 @@ def run_pipeline(queries: List[str] = None, area_id: str = None,
                 decision = decide_and_apply(
                     hh_client, analyzer, vacancy_id, details, analysis, candidate_resumes,
                     threshold=target_threshold,
-                    dry_run=target_dry_run,
+                    dry_run=target_dry_run or details.get("origin_mode") == "eval",
                     user_saved_answers=user_saved_answers,
                     should_stop=should_stop
                 )

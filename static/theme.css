@@ -25,8 +25,10 @@
 /* --pf-soft — текст на подложке акцента: на тёмном светлее, на светлом темнее */
 :root[data-theme="dark"][data-platform="hh"]    { --pf: #ff3048; --pf-2: #d4142e; --pf-light: #ff6476; --pf-soft: #ff9aa6; }
 :root[data-theme="dark"][data-platform="habr"]  { --pf: #3f7dff; --pf-2: #1f5ef0; --pf-light: #73a0ff; --pf-soft: #a9c3ff; }
+:root[data-theme="dark"][data-platform="hirify"] { --pf: #fde048; --pf-2: #facc15; --pf-light: #fef08a; --pf-soft: #fef9c3; }
 :root[data-theme="light"][data-platform="hh"]   { --pf: #e5193a; --pf-2: #c0102c; --pf-light: #f0566c; --pf-soft: #b80f2a; }
 :root[data-theme="light"][data-platform="habr"] { --pf: #2563eb; --pf-2: #1d4ed8; --pf-light: #5b8cf5; --pf-soft: #1d4ed8; }
+:root[data-theme="light"][data-platform="hirify"] { --pf: #e5b800; --pf-2: #c99a00; --pf-light: #f5cf3a; --pf-soft: #8a6a00; }
 
 /* Поверхности и текст */
 :root[data-theme="dark"] {
@@ -418,15 +420,13 @@ button.tb-chip-danger:hover { background: color-mix(in srgb, var(--pf) 20%, tran
 .seg button:disabled { cursor: not-allowed; opacity: .5 !important; filter: none !important; }
 .pf-mark {
     width: 18px; height: 18px; min-width: 18px;
-    border-radius: 6px;
+    border-radius: 5px; overflow: hidden;
     display: inline-flex; align-items: center; justify-content: center;
-    font-size: 9.5px; font-weight: 700; color: #fff;
     opacity: .4;
     filter: grayscale(.6);
     transition: opacity .25s ease, filter .25s ease;
 }
-[data-p="hh"] .pf-mark { background: #d6001c; }
-[data-p="habr"] .pf-mark { background: #4f7cff; }
+.pf-mark img { width: 100%; height: 100%; object-fit: contain; display: block; }
 .seg button.active .pf-mark { opacity: 1; filter: none; }
 .theme-seg button { padding: 5px 8px; }
 .theme-seg svg { width: 14px; height: 14px; }
@@ -438,7 +438,9 @@ button.tb-chip-danger:hover { background: color-mix(in srgb, var(--pf) 20%, tran
 
 /* Видимость блоков по площадке */
 :root[data-platform="hh"] .only-habr,
-:root[data-platform="habr"] .only-hh { display: none !important; }
+:root[data-platform="hirify"] .only-habr,
+:root[data-platform="habr"] .only-hh,
+:root[data-platform="hirify"] .only-hh { display: none !important; }
 .platform-note { font-size: 11.5px; line-height: 1.45; color: var(--text-secondary); margin-top: 6px; }
 
 /* На Хабре нет вопросов работодателя — карточка «Вопросы» скрыта, сетка из пяти колонок */
@@ -1087,3 +1089,51 @@ button.tb-chip-danger:hover { background: color-mix(in srgb, var(--pf) 20%, tran
 /* Зарплата в списке и модалке: на светлом фоне светло-зелёный нечитаем */
 :root[data-theme="light"] .v-salary,
 :root[data-theme="light"] .vm-salary { color: #047857; }
+
+/* Фильтр специализаций Hirify (две колонки) — только на Hirify */
+:root[data-platform="hh"] .only-hirify,
+:root[data-platform="habr"] .only-hirify { display: none !important; }
+
+.filter-trigger { justify-content: flex-start; width: 100%; }
+.spec-split { display: grid; grid-template-columns: 240px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); height: min(56vh, 440px); }
+.spec-groups { border-right: 1px solid var(--line); padding: 8px; display: flex; flex-direction: column; gap: 2px; overflow: auto; min-height: 0; }
+.spec-group-btn { all: unset; cursor: pointer; display: flex; justify-content: space-between; align-items: center; gap: 8px;
+    padding: 9px 10px; border-radius: 9px; font-size: 13px; color: var(--text-secondary); }
+.spec-group-btn:hover { background: var(--fill); color: var(--text-primary); }
+.spec-group-btn.on { background: color-mix(in srgb, var(--pf) 10%, transparent); color: var(--text-primary); }
+.spec-group-btn b { font-size: 11px; font-weight: 600; color: var(--pf-soft); min-width: 14px; text-align: right; }
+.spec-list { padding: 10px 14px; overflow: auto; min-height: 0; }
+.spec-list-head { font-weight: 600; font-size: 13px; color: var(--text-primary); padding: 4px 4px 8px; }
+.spec-row { display: flex; gap: 10px; align-items: center; padding: 7px 6px; border-radius: 8px; cursor: pointer; font-size: 13.5px; color: var(--text-primary); }
+.spec-row:hover { background: var(--fill); }
+.spec-row input { accent-color: var(--pf); width: 16px; height: 16px; margin: 0; }
+
+/* Источники: строка с тремя режимами */
+.source-rows { display: flex; flex-direction: column; gap: 8px; }
+.source-row { display: grid; grid-template-columns: 1fr auto; gap: 12px; align-items: center; padding: 12px 14px;
+    border-radius: 12px; background: var(--fill); border: 1px solid var(--line-soft, var(--line));
+    transition: background-color .3s ease, border-color .3s ease, box-shadow .3s ease, opacity .3s ease; }
+.source-row strong { font-size: 13.5px; color: var(--text-primary); }
+.source-row small { display: block; font-size: 11px; color: var(--text-tertiary); margin-top: 2px; }
+.source-row.locked small { opacity: .8; }
+/* Активные (оценка/отклик) — подсвечены цветом площадки и стоят выше, выключенные — приглушены и внизу */
+.source-row[data-mode="off"] { order: 1; opacity: .6; }
+.source-row[data-mode="off"] strong { color: var(--text-secondary); }
+.source-row[data-mode="eval"] { background: color-mix(in srgb, var(--pf) 7%, var(--fill));
+    border-color: color-mix(in srgb, var(--pf) 30%, transparent); }
+.source-row[data-mode="apply"] { order: -1; background: color-mix(in srgb, var(--pf) 14%, var(--fill));
+    border-color: color-mix(in srgb, var(--pf) 55%, transparent); box-shadow: inset 3px 0 0 var(--pf); }
+.spec-chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 14px; border-bottom: 1px solid var(--line); max-height: 96px; overflow: auto; }
+.spec-chips:empty { display: none; }
+.spec-chip { display: inline-flex; align-items: center; gap: 6px; font: inherit; font-size: 12px; padding: 4px 6px 4px 10px; border-radius: 999px; cursor: pointer;
+    color: var(--text-primary); background: color-mix(in srgb, var(--pf) 14%, transparent); border: 1px solid color-mix(in srgb, var(--pf) 40%, transparent); }
+.spec-chip span { color: var(--text-tertiary); font-size: 14px; line-height: 1; }
+.spec-chip:hover span { color: var(--text-primary); }
+/* Режим источника — обычный сегментный переключатель .seg с бегунком */
+.mode-seg button { font-size: 12px; padding: 5px 11px; }
+@media (max-width: 640px) {
+    .spec-split { grid-template-columns: 1fr; }
+    .spec-groups { border-right: 0; border-bottom: 1px solid var(--line); flex-direction: row; overflow-x: auto; }
+    .spec-group-btn { white-space: nowrap; }
+    .source-row { grid-template-columns: 1fr; }
+}

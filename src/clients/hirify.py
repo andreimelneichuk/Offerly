@@ -1,0 +1,488 @@
+"""Клиент Hirify (hirify.me).
+
+Список и карточки вакансий отдаёт публичный JSON ``api.hirify.me/api/*`` без авторизации.
+Вход — через окно браузера: сессия Laravel Sanctum хранится в cookie, поэтому сохраняем
+все cookie домена hirify.me целиком (имя сессионной cookie заранее неизвестно).
+
+Отклик (``platform``, ``can_apply_directly=true``) пока не подключён: эндпоинт отправки
+отклика не найден в публичном фронтенде, его нужно снять с сетевых запросов реального аккаунта.
+"""
+import json
+import logging
+import os
+import threading
+import time
+import urllib.parse
+from datetime import datetime, timedelta, timezone
+from typing import Any, Dict, List, Optional, Tuple
+
+import requests
+
+from src.clients.habr import _parse_iso, _strip_html
+from src.core.paths import get_app_data_dir
+from src.db import database
+
+logger = logging.getLogger("HirifyClient")
+
+SESSION_CONFIG_KEY = "hirify_session_cookies"
+# Коды специализаций через запятую (фильтр specializations у API ленты); пусто — вся лента
+SPECIALIZATIONS_CONFIG_KEY = "hirify_specializations"
+# Источники ленты: в базе «ключ:режим» через запятую, режим — off / eval / apply
+SOURCES_CONFIG_KEY = "search_sources"
+ALL_SOURCE_KEYS = {"hh", "telegram", "ru_global", "global", "ru", "hirify"}
+SOURCE_MODES = ("off", "eval", "apply")
+DEFAULT_SOURCE_MODES = {"hh": "apply", "hirify": "apply", "telegram": "off", "ru_global": "off", "global": "off", "ru": "off"}
+# Значение source_secondary в карточке вакансии → ключ источника в настройках
+ORIGIN_KEYS = {"hh": "hh", "telegram": "telegram", "ru-global": "ru_global", "global": "global", "ru": "ru", "hirify_recruiter": "hirify"}
+COOKIE_DOMAINS = ("hirify.me", "api.hirify.me")
+# Вакансии без работодателя и со скам-признаками не показываем
+EXCLUDED_FLAGS = ("is_archived", "is_scam", "is_potential_scam")
+
+
+class HirifyAuthError(RuntimeError):
+    """Сессия Hirify отсутствует или истекла."""
+
+
+class HirifyClient:
+    PLATFORM = "hirify"
+    BASE_URL = "https://api.hirify.me"
+    SITE_URL = "https://hirify.me"
+    ID_PREFIX = "hirify_"
+    PROFILE_RESUME_ID = "hirify_profile"
+    USER_AGENT = (
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
+        "(KHTML, like Gecko) Chrome/124.0 Safari/537.36"
+    )
+    # Лимит API — 60 запросов в минуту
+    REQUEST_DELAY_SEC = 1.1
+    REQUEST_TIMEOUT_SEC = 20
+    LOGIN_POLL_SEC = 2
+    LOGIN_TIMEOUT_SEC = 15 * 60
+
+    _lock = threading.RLock()
+    _busy = False
+    _profile_cache: Optional[Dict[str, Any]] = None
+    _tree_cache: Optional[Dict[str, Any]] = None
+
+    @classmethod
+    def is_busy(cls) -> bool:
+        return cls._busy
+
+    def __init__(self, session_cookies: Optional[List[Dict[str, str]]] = None):
+        if session_cookies is None:
+            session_cookies = self._load_saved_cookies()
+        self._cookies = session_cookies
+        self._http: Optional[requests.Session] = None
+        self._last_request = 0.0
+        # Лента одна на все запросы и резюме: в рамках клиента обходим её один раз на каждый набор параметров
+        self._search_cache: Dict[Tuple, List[Dict[str, Any]]] = {}
+
+    # ---- жизненный цикл ---------------------------------------------------------------------
+
+    def start(self, headless: bool = True, args: List[str] = None):
+        self._session()
+
+    def stop(self):
+        if self._http:
+            self._http.close()
+            self._http = None
+
+    def _session(self) -> requests.Session:
+        if not self._http:
+            http = requests.Session()
+            # Sanctum пускает запросы с сессией только с Origin/Referer сайта и заголовком XSRF, как фронтенд
+            http.headers.update({
+                "User-Agent": self.USER_AGENT, "Accept-Language": "ru,en;q=0.8",
+                "Origin": self.SITE_URL, "Referer": f"{self.SITE_URL}/",
+            })
+            for cookie in self._cookies:
+                # Точка в начале домена — cookie уходят и на hirify.me, и на api.hirify.me
+                http.cookies.set(cookie["name"], cookie["value"], domain=f".{cookie.get('domain', 'hirify.me')}", path="/")
+                if cookie["name"] == "XSRF-TOKEN":
+                    http.headers["X-XSRF-TOKEN"] = urllib.parse.unquote(cookie["value"])
+            self._http = http
+        return self._http
+
+    def _request(self, method: str, url: str, **kwargs) -> requests.Response:
+        with self._lock:
+            wait = self.REQUEST_DELAY_SEC - (time.time() - self._last_request)
+            if wait > 0:
+                time.sleep(wait)
+            kwargs.setdefault("timeout", self.REQUEST_TIMEOUT_SEC)
+            if not url.startswith("http"):
+                url = f"{self.BASE_URL}{url}"
+            resp = self._session().request(method, url, **kwargs)
+            self._last_request = time.time()
+            return resp
+
+    def _get_json(self, path: str, params: Dict[str, Any] = None) -> Dict[str, Any]:
+        resp = self._request("GET", path, params=params, headers={"Accept": "application/json"})
+        if resp.status_code != 200:
+            raise RuntimeError(f"Hirify вернула {resp.status_code} для {path}")
+        return resp.json()
+
+    # ---- сессия ----------------------------------------------------------------------------
+
+    @staticmethod
+    def _load_saved_cookies() -> List[Dict[str, str]]:
+        raw = database.get_config_value(SESSION_CONFIG_KEY) or ""
+        try:
+            cookies = json.loads(raw) if raw else []
+        except ValueError:
+            return []
+        return [c for c in cookies if isinstance(c, dict) and c.get("name") and c.get("value")]
+
+    @property
+    def has_cookies(self) -> bool:
+        return bool(self._cookies)
+
+    def check_session_and_get_info(self, attempts: int = 2) -> Tuple[bool, Optional[Dict[str, Any]]]:
+        """Проверка через /auth/user: 401 — сессии нет, 200 — вход выполнен."""
+        if not self._cookies:
+            return False, None
+        for _ in range(max(1, attempts)):
+            try:
+                resp = self._request("GET", "/auth/user", headers={"Accept": "application/json"})
+            except requests.RequestException as e:
+                logger.warning(f"Не удалось проверить сессию Hirify: {e}")
+                continue
+            if resp.status_code == 401:
+                return False, None
+            if resp.status_code != 200:
+                continue
+            return True, self._user_info(resp.json())
+        return False, None
+
+    def _user_info(self, data: Any) -> Dict[str, Any]:
+        """Имя и аватар из ответа /auth/user. Структуру ответа точно не знаем, поэтому берём то, что есть."""
+        user = data.get("user", data) if isinstance(data, dict) else {}
+        if not isinstance(user, dict):
+            user = {}
+        name = (user.get("name") or user.get("first_name") or user.get("email") or "").strip()
+        return {
+            "first_name": name or "Пользователь Hirify",
+            "last_name": "",
+            "middle_name": "",
+            "email": user.get("email") or "",
+            "avatar": None,
+            "login": str(user.get("id") or ""),
+            "platform": self.PLATFORM,
+        }
+
+    def is_logged_in(self) -> bool:
+        return self.check_session_and_get_info()[0]
+
+    def open_login_browser(self):
+        """Окно входа на hirify.me. Все cookie домена сохраняются, как только сессия подтверждена через /auth/user.
+
+        Вход выполняет владелец аккаунта в окне браузера. Пароль и код из письма сюда не попадают.
+        """
+        from playwright.sync_api import sync_playwright
+        from src.clients.habr import HabrCareerClient
+
+        profile_dir = os.path.join(get_app_data_dir(), "hirify_session")
+        os.makedirs(profile_dir, exist_ok=True)
+        HirifyClient._busy = True
+        try:
+            with sync_playwright() as pw:
+                context = HabrCareerClient._launch_login_context(pw, profile_dir)
+                try:
+                    page = context.pages[0] if context.pages else context.new_page()
+                    try:
+                        page.goto(self.SITE_URL, wait_until="domcontentloaded", timeout=20000)
+                    except Exception as e:
+                        logger.warning(f"Навигация на hirify.me: {e}")
+                    logger.info("Окно входа в Hirify открыто. Войдите в аккаунт — окно закроется само.")
+                    deadline = time.time() + self.LOGIN_TIMEOUT_SEC
+                    while context.pages and not page.is_closed() and time.time() < deadline:
+                        cookies = self._collect_cookies(context)
+                        if any(c["name"] == "XSRF-TOKEN" for c in cookies) and self._probe(cookies):
+                            database.set_config_value(SESSION_CONFIG_KEY, json.dumps(cookies))
+                            self._cookies = cookies
+                            self.stop()
+                            logger.info("Сессия Hirify сохранена.")
+                            return
+                        time.sleep(self.LOGIN_POLL_SEC)
+                finally:
+                    context.close()
+        finally:
+            HirifyClient._busy = False
+
+    @staticmethod
+    def _collect_cookies(context) -> List[Dict[str, str]]:
+        return [
+            {"name": c["name"], "value": c["value"], "domain": c["domain"].lstrip(".")}
+            for c in context.cookies(f"https://{COOKIE_DOMAINS[0]}")
+            + context.cookies(f"https://{COOKIE_DOMAINS[1]}")
+        ]
+
+    def _probe(self, cookies: List[Dict[str, str]]) -> bool:
+        probe = HirifyClient(session_cookies=cookies)
+        try:
+            return probe.check_session_and_get_info(attempts=1)[0]
+        finally:
+            probe.stop()
+
+    # ---- поиск вакансий ----------------------------------------------------------------------
+
+    @staticmethod
+    def _salary_text(salary: Optional[Dict[str, Any]]) -> Optional[str]:
+        if not salary:
+            return None
+        low, high = salary.get("min"), salary.get("max")
+        if low is None and high is None:
+            return None
+        amount = f"{low}–{high}" if low is not None and high is not None else str(low if low is not None else high)
+        period = {"month": "в мес.", "year": "в год", "hour": "в час"}.get(salary.get("salary_period"), "")
+        return " ".join(p for p in (amount, salary.get("currency"), period) if p)
+
+    def _vacancy_list_item(self, item: Dict[str, Any]) -> Dict[str, Any]:
+        published = _parse_iso(item.get("created_at"))
+        company = (item.get("company_title") or "").strip()
+        # %hirify_global% — компания скрыта, в интерфейсе показываем заглушку
+        if not company or company == "%hirify_global%":
+            company = "Не указано"
+        return {
+            "id": f"{self.ID_PREFIX}{item.get('id')}",
+            "title": (item.get("title") or "").strip(),
+            "company": company,
+            "alternate_url": f"{self.SITE_URL}/jobs/{item.get('slug') or item.get('id')}",
+            "published_at": published,
+            "created_at": published,
+            "responses_count": None,
+            "salary": self._salary_text(item.get("salary")),
+            "logo_url": None,
+        }
+
+    def get_specialization_tree(self) -> Dict[str, Any]:
+        """Дерево специализаций для выбора фильтра. Публичный справочник, кэшируется на процесс."""
+        if HirifyClient._tree_cache is None:
+            HirifyClient._tree_cache = self._get_json("/api/dictionary/specializations/tree")
+        return HirifyClient._tree_cache
+
+    @staticmethod
+    def source_modes() -> Dict[str, str]:
+        """Режим каждого источника. Не сохранённые в базе — по умолчанию."""
+        modes = dict(DEFAULT_SOURCE_MODES)
+        raw = database.get_config_value(SOURCES_CONFIG_KEY)
+        if raw:
+            for part in raw.split(","):
+                key, _, mode = part.strip().partition(":")
+                if key in ALL_SOURCE_KEYS and mode in SOURCE_MODES:
+                    modes[key] = mode
+        return modes
+
+    @classmethod
+    def selected_sources(cls) -> List[str]:
+        """Источники для фильтра ленты — все, кроме выключенных. Если включены все — фильтр не передаём."""
+        active = sorted(key for key, mode in cls.source_modes().items() if mode != "off")
+        return [] if set(active) == ALL_SOURCE_KEYS else active
+
+    @staticmethod
+    def selected_specializations() -> List[str]:
+        raw = database.get_config_value(SPECIALIZATIONS_CONFIG_KEY) or ""
+        return [code.strip() for code in raw.split(",") if code.strip()]
+
+    def _search(self, period_days: Optional[int], max_pages: int) -> List[Dict[str, Any]]:
+        specializations = self.selected_specializations()
+        sources = self.selected_sources()
+        key = (period_days, max_pages, tuple(specializations), tuple(sources))
+        if key not in self._search_cache:
+            self._search_cache[key] = self._crawl_feed(period_days, max_pages, specializations, sources)
+        return list(self._search_cache[key])
+
+    def _crawl_feed(self, period_days: Optional[int], max_pages: int,
+                    specializations: List[str], sources: List[str]) -> List[Dict[str, Any]]:
+        cutoff = datetime.now(timezone.utc) - timedelta(days=period_days) if period_days else None
+        found: Dict[str, Dict[str, Any]] = {}
+        for page in range(1, max(1, max_pages) + 1):
+            params: Dict[str, Any] = {"page": page}
+            if specializations:
+                params["specializations"] = ",".join(specializations)
+            if sources:
+                params["sources"] = ",".join(sources)
+            try:
+                data = self._get_json("/api/vacancies", params)
+            except (RuntimeError, requests.RequestException, ValueError) as e:
+                logger.warning(f"Поиск на Hirify (стр. {page}) не удался: {e}")
+                break
+            items = data.get("data") or []
+            modes = self.source_modes()
+            for raw in items:
+                if any(raw.get(flag) for flag in EXCLUDED_FLAGS):
+                    continue
+                # Фильтр sources пропускает и вакансии с соседних источников; выключенный источник отбрасываем здесь
+                if modes.get(ORIGIN_KEYS.get(raw.get("source_secondary")), "apply") == "off":
+                    continue
+                vac = self._vacancy_list_item(raw)
+                if cutoff and vac["published_at"] and vac["published_at"] < cutoff:
+                    continue
+                found[vac["id"]] = vac
+            if not data.get("next_page_url") or not items:
+                break
+        return list(found.values())
+
+    def search_vacancies(self, query: str = None, area_id: str = None, period_days: int = 3, max_pages: int = 2,
+                         order_by: Optional[str] = None) -> List[Dict[str, Any]]:
+        """Параметр query API не фильтрует, поэтому поиск — это обход ленты с отсечкой по периоду."""
+        logger.info(f"Поиск на Hirify (период {period_days or '∞'} дн., страниц до {max_pages})...")
+        vacancies = self._search(period_days, max_pages)
+        logger.info(f"Найдено {len(vacancies)} вакансий на Hirify")
+        return vacancies
+
+    def get_recommended_vacancies(self, resume_id: str, area_id: str = None, period_days: int = 3, max_pages: int = 3,
+                                  order_by: Optional[str] = None) -> List[Dict[str, Any]]:
+        """Персональной выдачи пока нет: используем общую ленту. Подбор по профилю — отдельная задача."""
+        return self._search(period_days, max_pages)
+
+    # ---- детали вакансии ---------------------------------------------------------------------
+
+    @staticmethod
+    def _bare_id(vacancy_id: str) -> str:
+        return str(vacancy_id).replace(HirifyClient.ID_PREFIX, "", 1)
+
+    def get_vacancy_details(self, vacancy_id: str) -> Dict[str, Any]:
+        try:
+            vac = self._get_json(f"/api/vacancies/{self._bare_id(vacancy_id)}")
+        except (RuntimeError, requests.RequestException, ValueError) as e:
+            logger.error(f"Не удалось получить вакансию {vacancy_id}: {e}")
+            return {}
+        if not vac or not vac.get("id"):
+            return {}
+        company = (vac.get("company_title") or "").strip()
+        if not company or company == "%hirify_global%":
+            company = "Не указано"
+        locations = ", ".join(vac.get("allowed_locations") or []) or "Не указана"
+        return {
+            "id": vacancy_id,
+            "title": (vac.get("title") or "").strip(),
+            "company": company,
+            "description": _strip_html(vac.get("text") or ""),
+            "skills": [s for s in (vac.get("main_stack") or []) if isinstance(s, str)],
+            "salary": self._salary_text(vac.get("salary")) or "Не указана",
+            "logo_url": None,
+            "experience": ", ".join(g.get("name", "") for g in (vac.get("grades") or []) if isinstance(g, dict)) or "Не указан",
+            "employment": vac.get("work_type") or "Не указана",
+            "schedule": ", ".join(vac.get("work_format") or []) or "Не указан",
+            "location": locations,
+            "alternate_url": f"{self.SITE_URL}/jobs/{vac.get('slug') or self._bare_id(vacancy_id)}",
+            "already_applied": bool(vac.get("has_applied")),
+            "responses_left": None,
+            "can_apply_directly": bool(vac.get("can_apply_directly")),
+            "application_channel": vac.get("application_channel"),
+            "contacts_type": vac.get("contacts_type") or [],
+            # eval — вакансию оцениваем, но не откликаемся (режим источника, с которого она пришла)
+            "origin_mode": self.source_modes().get(ORIGIN_KEYS.get(vac.get("source_secondary")), "apply"),
+        }
+
+    def get_vacancy_questions(self, vacancy_id: str) -> List[Dict[str, Any]]:
+        """Анкеты работодателя на Hirify не видны в публичном API."""
+        return []
+
+    # ---- отклик ----------------------------------------------------------------------------
+
+    def apply_to_vacancy(self, vacancy_id: str, resume_title_or_id: str, cover_letter: str,
+                         answers: Dict[str, Any] = None, dry_run: bool = False) -> Tuple[bool, str]:
+        if dry_run:
+            return True, "DRY_RUN"
+        # TODO: эндпоинт отправки отклика ещё не найден — снимается с сетевых запросов реального аккаунта
+        return False, "Отклик на Hirify пока не подключён: эндпоинт отправки не проверен"
+
+    # ---- резюме (профиль Hirify) ------------------------------------------------------------
+
+    def _fetch_profile(self) -> Dict[str, Any]:
+        """Ответ /api/profile: аккаунт с полем profiles — список анкет (резюме). Без входа отдаёт 401."""
+        if HirifyClient._profile_cache is not None:
+            return HirifyClient._profile_cache
+        if not self._cookies:
+            return {}
+        try:
+            resp = self._request("GET", "/api/profile", headers={"Accept": "application/json"})
+        except requests.RequestException as e:
+            logger.error(f"Не удалось получить профиль Hirify: {e}")
+            return {}
+        if resp.status_code != 200:
+            return {}
+        HirifyClient._profile_cache = resp.json() or {}
+        return HirifyClient._profile_cache
+
+    @staticmethod
+    def _profiles(account: Dict[str, Any]) -> List[Dict[str, Any]]:
+        """Анкеты аккаунта: сначала заполненные, затем черновики."""
+        profiles = [p for p in account.get("profiles") or [] if isinstance(p, dict)]
+        return sorted(profiles, key=lambda p: p.get("status") != "completed")
+
+    @classmethod
+    def _main_profile(cls, account: Dict[str, Any]) -> Dict[str, Any]:
+        return (cls._profiles(account) or [{}])[0]
+
+    @classmethod
+    def _profile_resume_id(cls, profile: Dict[str, Any]) -> str:
+        return f"{cls.PROFILE_RESUME_ID}_{profile.get('id')}" if profile.get("id") is not None else cls.PROFILE_RESUME_ID
+
+    @classmethod
+    def _find_profile(cls, account: Dict[str, Any], resume_id: Optional[str]) -> Dict[str, Any]:
+        """Анкета по id резюме; неизвестный или старый общий id — основная анкета."""
+        for profile in cls._profiles(account):
+            if cls._profile_resume_id(profile) == resume_id:
+                return profile
+        return cls._main_profile(account)
+
+    @staticmethod
+    def _names(items: Any) -> List[str]:
+        return [i.get("name") or i.get("title") or "" for i in items or [] if isinstance(i, dict)]
+
+    def get_my_resumes(self) -> List[Dict[str, Any]]:
+        account = self._fetch_profile()
+        return [{
+            "id": self._profile_resume_id(profile),
+            "title": profile.get("title") or "Профиль Hirify",
+            "updated_at": "Профиль Hirify" if profile.get("status") == "completed" else "Черновик Hirify",
+        } for profile in self._profiles(account)]
+
+    def get_applicant_profile(self) -> Dict[str, str]:
+        account = self._fetch_profile()
+        first, _, last = (account.get("name") or "").partition(" ")
+        gender = self._main_profile(account).get("gender") or ""
+        return {
+            "first_name": first,
+            "last_name": last,
+            "gender": {"male": "Мужской", "female": "Женский"}.get(gender, gender),
+        }
+
+    def get_resume(self, resume_id: str = None) -> Dict[str, Any]:
+        """Анкета в формате, который понимает format_hh_resume_to_text."""
+        account = self._fetch_profile()
+        profile = self._find_profile(account, resume_id)
+        if not profile:
+            return {}
+        first, _, last = (account.get("name") or "").partition(" ")
+        gender = profile.get("gender") or ""
+        skills_text = "\n".join(t for t in (profile.get("summary"), profile.get("skills_description")) if t)
+        education = [
+            f"{e.get('title') or ''} — {e.get('institution_name') or ''}".strip(" —")
+            for e in profile.get("educations") or []
+        ]
+        languages = [f"{l.get('language')} ({l.get('level')})" for l in profile.get("languages") or [] if l.get("language")]
+        if education:
+            skills_text += "\nОбразование: " + "; ".join(education)
+        if languages:
+            skills_text += "\nЯзыки: " + ", ".join(languages)
+        return {
+            "title": profile.get("title") or "Профиль Hirify",
+            "first_name": first,
+            "last_name": last,
+            "gender": {"male": "Мужской", "female": "Женский"}.get(gender, gender),
+            "location": ", ".join(self._names(profile.get("cities")) or self._names(profile.get("regions"))),
+            "skills": skills_text,
+            "key_skills": [{"name": n} for n in self._names(profile.get("skills")) if n],
+            "experience": [
+                {
+                    "company": e.get("company_name") or "",
+                    "position": e.get("title") or "",
+                    "description": (e.get("description") or "")[:2500],
+                    "period": " — ".join(x for x in (e.get("start_date"), e.get("end_date") or "по наст. время") if x),
+                }
+                for e in (profile.get("experiences") or [])[:6]
+            ],
+        }

@@ -19,6 +19,7 @@ jobs.db
 *.db-journal
 playwright_session/
 habr_session/
+hirify_session/
 test_session*/
 test_*session*/
 
@@ -38,6 +39,7 @@ dist/
 !static/*.html
 !assets/*.png
 !static/*.png
+!static/logos/*.png
 
 # OS specific
 .DS_Store

@@ -9,6 +9,7 @@ from src.clients.factory import PLATFORMS, PLATFORM_CONFIG_KEY, get_platform
 from src.clients.habr import (
     HabrCareerClient, SESSION_CONFIG_KEY, REMOTE_ONLY_CONFIG_KEY, normalize_cookie
 )
+from src.clients.hirify import HirifyClient, SESSION_CONFIG_KEY as HIRIFY_SESSION_CONFIG_KEY
 from src.db import database
 
 logger = logging.getLogger("PlatformRoutes")
@@ -33,6 +34,7 @@ def _reset_login_cache():
     state.cached_user_info = None
     state.last_login_check_time = 0.0
     HabrCareerClient._profile_cache = None
+    HirifyClient._profile_cache = None
 
 
 @router.get("/api/platform")
@@ -44,6 +46,9 @@ def get_platform_info():
         "habr": {
             "session_saved": bool(database.get_config_value(SESSION_CONFIG_KEY)),
             "remote_only": (database.get_config_value(REMOTE_ONLY_CONFIG_KEY) or "1").lower() in ("1", "true", "yes"),
+        },
+        "hirify": {
+            "session_saved": bool(database.get_config_value(HIRIFY_SESSION_CONFIG_KEY)),
         },
     }
 
@@ -91,6 +96,26 @@ def clear_habr_session():
     if get_platform() == "habr":
         _reset_login_cache()
     return {"status": "ok"}
+
+
+@router.delete("/api/hirify/session")
+def clear_hirify_session():
+    """Выход из Hirify: сохранённые cookie удаляются, при активной площадке проверка входа начинается заново."""
+    database.set_config_value(HIRIFY_SESSION_CONFIG_KEY, "")
+    if get_platform() == "hirify":
+        _reset_login_cache()
+    return {"status": "ok"}
+
+
+@router.get("/api/hirify/specializations")
+def get_hirify_specializations():
+    """Дерево специализаций Hirify для фильтра и отмеченные коды. Публичный справочник, вход не нужен."""
+    try:
+        tree = HirifyClient().get_specialization_tree()
+    except Exception as e:
+        logger.warning(f"Не удалось загрузить дерево специализаций Hirify: {e}")
+        raise HTTPException(status_code=502, detail="Hirify не отдала список специализаций")
+    return {"tree": tree, "selected": HirifyClient.selected_specializations()}
 
 
 @router.post("/api/habr/options")

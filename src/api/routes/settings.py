@@ -2,8 +2,9 @@ from typing import Optional
 from fastapi import APIRouter, HTTPException
 from src.core.config import Config
 from src.db import database
-from src.clients.factory import create_client
+from src.clients.factory import create_client, resume_config_key
 from src.clients.llm import LLMAnalyzer, UNIFIED_PROVIDERS
+from src.clients.hirify import HirifyClient, SOURCES_CONFIG_KEY, SPECIALIZATIONS_CONFIG_KEY
 from src.pipeline.runner import FRESHNESS_MODES, FRESHNESS_TIERS
 from src.api.state import (
     SearchSettings, SystemSettingsPayload, UserProfileAnswerPayload,
@@ -21,6 +22,47 @@ def _mask_provider(cfg: dict) -> dict:
         masked["api_keys"] = [database.mask_api_key(k) for k in masked.get("api_keys") or []]
     return masked
 
+# Источники вакансий Hirify: ключ — значение параметра sources в API ленты, название — как в интерфейсе Hirify
+SOURCES = {
+    "hh": "HeadHunter",
+    "telegram": "Telegram",
+    "ru_global": "Ru-global",
+    "global": "Global",
+    "ru": "Российские",
+    "hirify": "Hirify",
+}
+# Откликаться пока умеем только на HeadHunter и Hirify; у остальных режим «Отклик» заблокирован
+APPLYABLE_SOURCES = ("hh", "hirify")
+SOURCE_MODES = ("off", "eval", "apply")
+
+
+def _read_source_modes() -> dict:
+    modes = dict(HirifyClient.source_modes())
+    return {key: (modes[key] if key in APPLYABLE_SOURCES or modes[key] != "apply" else "eval") for key in SOURCES}
+
+
+def _save_source_modes(modes: dict) -> None:
+    clean = {}
+    for key, mode in modes.items():
+        if key not in SOURCES or mode not in SOURCE_MODES:
+            continue
+        clean[key] = "eval" if mode == "apply" and key not in APPLYABLE_SOURCES else mode
+    if clean:
+        current = _read_source_modes()
+        current.update(clean)
+        database.set_config_value(SOURCES_CONFIG_KEY, ",".join(f"{k}:{v}" for k, v in current.items()))
+
+
+@router.get("/api/sources")
+def get_sources():
+    """Источники Hirify и режим каждого: off — не смотрим, eval — только оценка, apply — оценка и отклик."""
+    modes = _read_source_modes()
+    return {"sources": [
+        {"key": key, "title": title, "mode": modes[key], "applicable": key in APPLYABLE_SOURCES}
+        for key, title in SOURCES.items()
+    ]}
+
+
 @router.get("/api/settings")
 def get_settings():
     """Возвращает текущие настройки поиска из базы данных."""
@@ -35,7 +77,7 @@ def get_settings():
     threshold_str = database.get_config_value("match_threshold")
     threshold = int(threshold_str) if threshold_str else Config.MATCH_THRESHOLD
     
-    resume_id = database.get_config_value("resume_id") or Config.HH_RESUME_ID
+    resume_id = database.get_config_value(resume_config_key()) or Config.HH_RESUME_ID
     if resume_id.startswith("your_"):
         resume_id = ""
         
@@ -68,7 +110,12 @@ def get_settings():
     if freshness_max_days not in FRESHNESS_TIERS:
         freshness_max_days = 7
 
+    sources = _read_source_modes()
+    hirify_specializations = [c for c in (database.get_config_value(SPECIALIZATIONS_CONFIG_KEY) or "").split(",") if c]
+
     return {
+        "source_modes": sources,
+        "hirify_specializations": hirify_specializations,
         "queries": queries,
         "area_id": area_id,
         "threshold": threshold,
@@ -87,7 +134,7 @@ def save_settings(settings: SearchSettings):
     database.set_config_value("search_queries", ",".join(settings.queries))
     database.set_config_value("search_area", settings.area_id)
     database.set_config_value("match_threshold", str(settings.threshold))
-    database.set_config_value("resume_id", settings.resume_id)
+    database.set_config_value(resume_config_key(), settings.resume_id)
     database.set_config_value("dry_run", str(settings.dry_run))
     if settings.stop_condition is not None:
         database.set_config_value("stop_condition", settings.stop_condition)
@@ -99,6 +146,10 @@ def save_settings(settings: SearchSettings):
         database.set_config_value("freshness_mode", settings.freshness_mode)
     if settings.freshness_max_days in FRESHNESS_TIERS:
         database.set_config_value("freshness_max_days", str(settings.freshness_max_days))
+    if settings.source_modes is not None:
+        _save_source_modes(settings.source_modes)
+    if settings.hirify_specializations is not None:
+        database.set_config_value(SPECIALIZATIONS_CONFIG_KEY, ",".join(settings.hirify_specializations))
     return {"status": "ok"}
 
 @router.get("/api/system-settings")

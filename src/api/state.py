@@ -89,6 +89,9 @@ class SearchSettings(BaseModel):
     limit_processed: Optional[int] = 20
     freshness_mode: Optional[str] = None
     freshness_max_days: Optional[int] = None
+    # None — «не менять»: старые клиенты не должны сбрасывать эти поля
+    source_modes: Optional[Dict[str, str]] = None
+    hirify_specializations: Optional[List[str]] = None
 
 class SystemSettingsPayload(BaseModel):
     # None — «не менять»: частичное сохранение не должно сбрасывать остальные настройки

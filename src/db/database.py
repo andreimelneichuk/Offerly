@@ -632,8 +632,16 @@ def get_all_processed():
 
 get_all_vacancies = get_all_processed
 
-# Вакансии Хабр Карьеры хранятся с префиксом id «habr_», остальные — с hh.ru
-HABR_ID_PATTERN = "habr\\_%"
+# Вакансии других площадок хранятся с префиксом id; без префикса — hh.ru
+PLATFORM_ID_PREFIXES = {"habr": "habr_", "hirify": "hirify_"}
+
+
+def vacancy_platform(vacancy_id: str) -> str:
+    """Площадка вакансии по префиксу её id (без префикса — hh.ru)."""
+    for platform, prefix in PLATFORM_ID_PREFIXES.items():
+        if str(vacancy_id).startswith(prefix):
+            return platform
+    return "hh"
 
 
 def _filter_clause(status: Optional[str] = None, platform: Optional[str] = None):
@@ -646,12 +654,13 @@ def _filter_clause(status: Optional[str] = None, platform: Optional[str] = None)
     elif status and status != "all":
         conditions.append("status = ?")
         params.append(status)
-    if platform == "habr":
+    if platform in PLATFORM_ID_PREFIXES:
         conditions.append("id LIKE ? ESCAPE '\\'")
-        params.append(HABR_ID_PATTERN)
+        params.append(PLATFORM_ID_PREFIXES[platform].replace("_", "\\_") + "%")
     elif platform:
-        conditions.append("id NOT LIKE ? ESCAPE '\\'")
-        params.append(HABR_ID_PATTERN)
+        for prefix in PLATFORM_ID_PREFIXES.values():
+            conditions.append("id NOT LIKE ? ESCAPE '\\'")
+            params.append(prefix.replace("_", "\\_") + "%")
     return (" WHERE " + " AND ".join(conditions)) if conditions else "", params
 
 

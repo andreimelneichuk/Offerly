@@ -4,8 +4,9 @@ from fastapi import APIRouter, HTTPException, BackgroundTasks
 from src.core.config import Config
 from src.db import database
 from src.clients.browser import BrowserBusyError
-from src.clients.factory import create_client, get_platform
+from src.clients.factory import PLATFORMS, create_client, get_platform, resume_config_key
 from src.clients.habr import HabrCareerClient
+from src.clients.hirify import HirifyClient
 from src.clients.llm import LLMAnalyzer, QuotaExceededError
 from src.pipeline.runner import load_candidate_resumes
 from src.pipeline.processing import decide_and_apply, listing_info
@@ -22,7 +23,7 @@ logger = logging.getLogger("VacanciesRoutes")
 router = APIRouter(tags=["Vacancies"])
 
 def _target_resume_id(preferred: str = None) -> str:
-    target = preferred or database.get_config_value("resume_id") or Config.HH_RESUME_ID
+    target = preferred or database.get_config_value(resume_config_key()) or Config.HH_RESUME_ID
     return "" if target and target.startswith("your_") else target
 
 def _match_threshold() -> int:
@@ -48,10 +49,15 @@ def extract_vacancy_id_from_url(url_or_id: str) -> str:
     habr = re.search(r'career\.habr\.com/vacancies/(\d+)', url_or_id)
     if habr:
         return f"{HabrCareerClient.ID_PREFIX}{habr.group(1)}"
-    if url_or_id.startswith(HabrCareerClient.ID_PREFIX):
+    hirify = re.search(r'hirify\.me/jobs/(\d+)', url_or_id)
+    if hirify:
+        return f"{HirifyClient.ID_PREFIX}{hirify.group(1)}"
+    if url_or_id.startswith((HabrCareerClient.ID_PREFIX, HirifyClient.ID_PREFIX)):
         return url_or_id
     if get_platform() == "habr" and url_or_id.isdigit():
         return f"{HabrCareerClient.ID_PREFIX}{url_or_id}"
+    if get_platform() == "hirify" and url_or_id.isdigit():
+        return f"{HirifyClient.ID_PREFIX}{url_or_id}"
     if url_or_id.isdigit():
         return url_or_id
     m = re.search(r'(?:vacancy/|vacancyId=)(\d+)', url_or_id)
@@ -163,11 +169,11 @@ def apply_vacancy(payload: ApplyPayload):
 async def quick_apply(payload: QuickApplyPayload):
     """Быстрый ИИ-отклик по ссылке/ID вакансии."""
     vacancy_id = extract_vacancy_id_from_url(payload.url_or_id)
-    is_habr_id = vacancy_id.startswith(HabrCareerClient.ID_PREFIX)
-    if not vacancy_id or not vacancy_id.removeprefix(HabrCareerClient.ID_PREFIX).isdigit():
+    vacancy_site = database.vacancy_platform(vacancy_id)
+    if not vacancy_id or not vacancy_id.removeprefix(database.PLATFORM_ID_PREFIXES.get(vacancy_site, "")).isdigit():
         raise HTTPException(status_code=400, detail="Некорректная ссылка или ID вакансии")
-    if is_habr_id != (get_platform() == "habr"):
-        target = "Хабр Карьеру" if is_habr_id else "hh.ru"
+    if vacancy_site != get_platform():
+        target = PLATFORMS[vacancy_site]["title"] if vacancy_site != "hh" else "hh.ru"
         raise HTTPException(status_code=400, detail=f"Это вакансия с другой площадки — переключитесь на {target}")
     ensure_browser_available()
 

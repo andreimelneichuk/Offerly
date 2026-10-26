@@ -11,7 +11,7 @@
     <link rel="shortcut icon" href="/static/favicon.ico">
     <link rel="apple-touch-icon" href="/static/icon.png">
     <link rel="stylesheet" href="/static/index.css?v=49">
-    <link rel="stylesheet" href="/static/theme.css?v=18">
+    <link rel="stylesheet" href="/static/theme.css?v=19">
     <script>
         // Тема и площадка выставляются до отрисовки, чтобы не мигали цвета
         (function () {
@@ -19,7 +19,7 @@
             try { mode = localStorage.getItem('appearance') || 'system'; pf = localStorage.getItem('platform') || 'hh'; } catch (e) {}
             if (mode === 'system') mode = matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
             d.dataset.theme = mode;
-            d.dataset.platform = pf === 'habr' ? 'habr' : 'hh';
+            d.dataset.platform = ['habr', 'hirify'].includes(pf) ? pf : 'hh';
             d.classList.add('boot');
         })();
     </script>
@@ -40,8 +40,9 @@
 
             <div class="seg platform-switch no-anim" id="platform-switch" role="tablist" aria-label="Площадка">
                 <span class="seg-thumb" aria-hidden="true"></span>
-                <button type="button" data-p="hh" role="tab"><span class="pf-mark">hh</span>hh.ru</button>
-                <button type="button" data-p="habr" role="tab"><span class="pf-mark">Х</span>Хабр Карьера</button>
+                <button type="button" data-p="hh" role="tab"><span class="pf-mark"><img src="/static/logos/hh.svg" alt=""></span>hh.ru</button>
+                <button type="button" data-p="habr" role="tab"><span class="pf-mark"><img src="/static/logos/habr-mark-32.png" alt=""></span>Хабр Карьера</button>
+                <button type="button" data-p="hirify" role="tab"><span class="pf-mark"><img src="/static/logos/hirify-mark.png" alt=""></span>Hirify</button>
             </div>
             <span id="dryrun-badge" class="topbar-dryrun hide" title="Отклики не отправляются работодателям"><svg class="ic" aria-hidden="true"><use href="#i-flask"/></svg> Без отправки</span>
 
@@ -104,6 +105,22 @@
                     <div class="form-group">
                         <label for="queries-input">Ключевые слова</label>
                         <textarea id="queries-input" rows="1" placeholder="Пусто — все рекомендации hh.ru"></textarea>
+                    </div>
+
+                    <div class="form-group only-hirify">
+                        <label>Специализации</label>
+                        <button type="button" class="btn btn-secondary filter-trigger" id="open-spec-modal-btn">
+                            <svg class="ic" aria-hidden="true"><use href="#i-layers"/></svg>
+                            <span id="hirify-spec-summary">Вся лента</span>
+                        </button>
+                    </div>
+
+                    <div class="form-group only-hirify">
+                        <label>Источники</label>
+                        <button type="button" class="btn btn-secondary filter-trigger" id="open-sources-modal-btn">
+                            <svg class="ic" aria-hidden="true"><use href="#i-layers"/></svg>
+                            <span id="sources-count">Все</span>
+                        </button>
                     </div>
 
                     <div class="form-group only-hh">
@@ -705,6 +722,54 @@
     </div>
 
 
+    <!-- Фильтр специализаций Hirify (дерево) -->
+    <div id="hirify-spec-modal" class="modal hide" style="z-index: 1700;">
+        <div class="modal-content glass-panel settings-modal filter-modal" role="dialog" aria-labelledby="spec-title">
+            <header class="settings-head">
+                <div class="faq-title-wrap">
+                    <h2 class="settings-title" id="spec-title">Специализации Hirify</h2>
+                    <span class="faq-subtitle">Пусто — вся лента. Выбранные специализации сужают поиск на Hirify</span>
+                </div>
+                <button type="button" class="close-btn" id="spec-modal-close-btn" aria-label="Закрыть">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+                </button>
+            </header>
+            <div id="hirify-spec-chips" class="spec-chips" aria-label="Выбранные специализации"></div>
+            <div class="spec-split">
+                <div id="hirify-spec-groups" class="spec-groups"></div>
+                <div id="hirify-spec-list" class="spec-list"></div>
+            </div>
+            <footer class="settings-foot">
+                <button type="button" id="spec-modal-reset-btn" class="btn btn-secondary">Сбросить</button>
+                <button type="button" id="spec-modal-done-btn" class="btn btn-primary">Готово</button>
+            </footer>
+        </div>
+    </div>
+
+    <!-- Источники вакансий Hirify -->
+    <div id="sources-modal" class="modal hide" style="z-index: 1700;">
+        <div class="modal-content glass-panel settings-modal filter-modal" role="dialog" aria-labelledby="sources-title">
+            <header class="settings-head">
+                <div class="faq-title-wrap">
+                    <h2 class="settings-title" id="sources-title">Источники вакансий</h2>
+                    <span class="faq-subtitle">Откуда Hirify берёт вакансии для ленты. Отклики пока работают на HeadHunter, Хабр Карьере и Hirify</span>
+                </div>
+                <button type="button" class="close-btn" id="sources-modal-close-btn" aria-label="Закрыть">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+                </button>
+            </header>
+            <div class="settings-body">
+                <div id="sources-grid" class="source-rows"></div>
+                <p class="platform-note">Выкл — не смотрим источник. Оценка — ИИ оценивает вакансию, но не откликается. Отклик — оценка и отклик.</p>
+            </div>
+            <footer class="settings-foot">
+                <span class="faq-status"><svg class="ic" aria-hidden="true"><use href="#i-check-circle"/></svg><span>Сохраняется автоматически</span></span>
+                <button type="button" id="sources-modal-done-btn" class="btn btn-primary">Готово</button>
+            </footer>
+        </div>
+    </div>
+
+
     <!-- Модальное окно подтверждения (кастомный confirm) -->
     <div id="confirm-modal" class="modal hide" style="z-index: 2000;">
         <div class="modal-content glass-panel settings-modal confirm-modal" role="alertdialog" aria-labelledby="confirm-title" aria-describedby="confirm-message">
@@ -753,6 +818,6 @@
     <!-- Контейнер для Toast-уведомлений -->
     <div id="toast-container" class="toast-container"></div>
 
-    <script src="/static/index.js?v=75"></script>
+    <script src="/static/index.js?v=76"></script>
 </body>
 </html>

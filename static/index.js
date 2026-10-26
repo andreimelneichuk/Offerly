@@ -193,6 +193,15 @@ const PLATFORM_UI = {
         quick: "Вставьте ссылку на вакансию hh.ru — ИИ разберёт её и напишет письмо",
         vacancyUrl: id => `https://hh.ru/vacancy/${id}`,
     },
+    hirify: {
+        name: "Hirify",
+        login: "Войти в Hirify",
+        user: "Пользователь Hirify",
+        resumeLabel: "Профиль",
+        queries: "Пусто — общая лента Hirify",
+        quick: "Вставьте ссылку на вакансию hirify.me — ИИ разберёт её и напишет письмо",
+        vacancyUrl: id => `https://hirify.me/jobs/${String(id).replace(/^hirify_/, "")}`,
+    },
     habr: {
         name: "Хабр Карьера",
         login: "Войти через Хабр",
@@ -203,7 +212,7 @@ const PLATFORM_UI = {
         vacancyUrl: id => `https://career.habr.com/vacancies/${String(id).replace(/^habr_/, "")}`,
     },
 };
-let currentPlatform = document.documentElement.dataset.platform === "habr" ? "habr" : "hh";
+let currentPlatform = ["habr", "hirify"].includes(document.documentElement.dataset.platform) ? document.documentElement.dataset.platform : "hh";
 let platformSwitching = false;
 
 function pfUi(platform = currentPlatform) {
@@ -212,7 +221,8 @@ function pfUi(platform = currentPlatform) {
 
 // Ссылка на вакансию по её id: у вакансий Хабра id с префиксом habr_
 function vacancyUrl(id) {
-    return pfUi(String(id).startsWith("habr_") ? "habr" : "hh").vacancyUrl(id);
+    const site = Object.keys(PLATFORM_UI).find(p => p !== "hh" && String(id).startsWith(`${p}_`)) || "hh";
+    return pfUi(site).vacancyUrl(id);
 }
 
 // Бегунок сегментного переключателя переезжает под активную кнопку
@@ -229,7 +239,7 @@ function allSegs() {
 }
 
 function applyPlatform(platform) {
-    currentPlatform = platform === "habr" ? "habr" : "hh";
+    currentPlatform = PLATFORM_UI[platform] ? platform : "hh";
     document.documentElement.dataset.platform = currentPlatform;
     try { localStorage.setItem("platform", currentPlatform); } catch (e) {}
     const ui = pfUi();
@@ -240,12 +250,13 @@ function applyPlatform(platform) {
     });
     moveSegThumb(document.getElementById("platform-switch"));
     document.getElementById("queries-input").placeholder = ui.queries;
+    if (currentPlatform === "hirify") loadHirifySpecializations();
     document.getElementById("quick-apply-url-input").placeholder = ui.quick;
     document.getElementById("resume-label").textContent = ui.resumeLabel;
     const loginBtn = document.getElementById("login-btn");
     if (!loginBtn.hasAttribute("disabled")) loginBtn.textContent = ui.login;
     // На Хабре нет вопросов работодателя — уходим со скрытой вкладки «Вопросы»
-    if (currentPlatform === "habr" && currentFilter === "needs_answers") {
+    if (currentPlatform !== "hh" && currentFilter === "needs_answers") {
         document.querySelector('.stat-filter-btn[data-filter="all"]')?.click();
     }
 }
@@ -316,7 +327,7 @@ async function switchPlatform(platform) {
         await Promise.all([
             checkStatus(),
             loadJobs(!hasCache),
-            loadResumesDropdown(userSettings.resume_id),
+            refreshResumeSetting().then(() => loadResumesDropdown(userSettings.resume_id)),
         ]);
     } catch (e) {
         console.error("Error switching platform:", e);
@@ -876,6 +887,8 @@ function setupEventListeners() {
         probeAllProvidersBtn.addEventListener("click", () => probeAllProviders());
     }
 
+    wireFilterModals();
+
     // База ответов профиля (FAQ)
     const openProfileAnswersBtn = document.getElementById("open-profile-answers-btn");
     const profileAnswersModal = document.getElementById("profile-answers-modal");
@@ -1094,6 +1107,7 @@ async function loadSettingsImpl() {
     try {
         const response = await fetch("/api/settings");
         userSettings = await response.json();
+        renderSourcesGrid();
         
         document.getElementById("queries-input").value = userSettings.queries.join(", ");
         // Подгоняем высоту после раскладки, иначе поле меряется в нулевой ширине
@@ -2542,7 +2556,7 @@ async function loadResumesDropdown(selectedResumeId) {
         select.innerHTML = "";
         select.disabled = currentPlatform === "habr";
         
-        // На Хабр Карьере резюме одно — профиль аккаунта
+        // На Хабр Карьере резюме одно — профиль аккаунта; у Hirify анкет может быть несколько
         if (currentPlatform === "habr") {
             const profile = (data.resumes || [])[0];
             const opt = document.createElement("option");
@@ -2599,6 +2613,16 @@ async function loadResumesDropdown(selectedResumeId) {
     }
 }
 
+// Выбранное резюме сервер хранит отдельно для hh.ru и Hirify — после смены площадки берём её значение
+async function refreshResumeSetting() {
+    try {
+        const response = await fetch("/api/settings");
+        if (response.ok) userSettings.resume_id = (await response.json()).resume_id;
+    } catch (e) {
+        console.error("Error loading resume setting:", e);
+    }
+}
+
 function keepSavedResumeOption(select, selectedResumeId) {
     if (!selectedResumeId || selectedResumeId === "all") {
         select.value = "all";
@@ -2631,6 +2655,8 @@ async function saveSettings() {
 
     const payload = {
         queries: queries,
+        source_modes: currentSourceModes(),
+        hirify_specializations: hirifyTreeLoaded ? [...hirifySpecSelected] : null,
         area_id: document.getElementById("area-select").value,
         threshold: parseInt(document.getElementById("threshold-range").value, 10),
         // На Хабре в списке один профиль аккаунта — выбор резюме hh.ru не трогаем
@@ -2652,12 +2678,262 @@ async function saveSettings() {
         
         if (response.ok) {
             flashSettingsSaved();
-            userSettings = { ...userSettings, ...payload };
+            // null — поле не трогали (дерево или источники ещё не отрисованы), в настройках оставляем прежнее
+            userSettings = { ...userSettings, ...Object.fromEntries(Object.entries(payload).filter(([, v]) => v !== null)) };
             updateLimitsModalUIFromSettings();
         }
     } catch (e) {
         console.error("Error saving settings:", e);
     }
+}
+
+// ==========================================================================
+// Источники вакансий и фильтр специализаций Hirify
+// ==========================================================================
+let hirifyTreeLoaded = false;
+const hirifySpecSelected = new Set();
+let hirifyActiveGroup = null;
+const SOURCE_MODE_LABELS = { off: "Выкл", eval: "Оценка", apply: "Отклик" };
+
+// Источники Hirify: три режима на каждый — выкл / только оценка / оценка и отклик
+function renderSourcesGrid() {
+    const grid = document.getElementById("sources-grid");
+    if (!grid) return;
+    fetch("/api/sources").then(r => r.json()).then(({ sources }) => {
+        grid.innerHTML = "";
+        sources.forEach(src => {
+            const row = document.createElement("div");
+            row.className = "source-row" + (src.applicable ? "" : " locked");
+            row.dataset.source = src.key;
+            row.dataset.mode = src.mode;
+            const info = document.createElement("div");
+            const title = document.createElement("strong");
+            title.textContent = src.title;
+            const note = document.createElement("small");
+            note.textContent = src.applicable ? "Оценка и отклик доступны" : "Пока только оценка — отклик скоро";
+            info.append(title, note);
+            const seg = document.createElement("div");
+            seg.className = "seg mode-seg no-anim";
+            const thumb = document.createElement("span");
+            thumb.className = "seg-thumb";
+            thumb.setAttribute("aria-hidden", "true");
+            seg.appendChild(thumb);
+            ["off", "eval", "apply"].forEach(mode => {
+                const btn = document.createElement("button");
+                btn.type = "button";
+                btn.dataset.mode = mode;
+                btn.textContent = mode === "apply" && !src.applicable ? "Отклик · скоро" : SOURCE_MODE_LABELS[mode];
+                btn.classList.toggle("active", src.mode === mode);
+                btn.disabled = mode === "apply" && !src.applicable;
+                btn.addEventListener("click", () => {
+                    if (row.dataset.mode === mode) return;
+                    seg.querySelectorAll("button").forEach(b => b.classList.toggle("active", b === btn));
+                    moveSegThumb(seg);
+                    reorderSourceRows(grid, () => { row.dataset.mode = mode; });
+                    updateSourcesCount();
+                    scheduleSettingsSave(400);
+                });
+                seg.appendChild(btn);
+            });
+            row.append(info, seg);
+            grid.appendChild(row);
+        });
+        updateSourcesCount();
+        syncSourceThumbs();
+    }).catch(e => console.error("Не удалось загрузить источники:", e));
+}
+
+// Бегунки ставим без анимации: пока окно скрыто, у кнопок нет размеров
+function syncSourceThumbs() {
+    const segs = document.querySelectorAll("#sources-grid .mode-seg");
+    segs.forEach(seg => { seg.classList.add("no-anim"); moveSegThumb(seg); });
+    requestAnimationFrame(() => segs.forEach(seg => seg.classList.remove("no-anim")));
+}
+
+// Смена режима переставляет строку (CSS order) — плавно переносим строки со старых мест на новые (FLIP)
+function reorderSourceRows(grid, change) {
+    const rows = [...grid.querySelectorAll(".source-row")];
+    const before = new Map(rows.map(r => [r, r.getBoundingClientRect().top]));
+    change();
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    rows.forEach(r => {
+        const dy = before.get(r) - r.getBoundingClientRect().top;
+        if (!dy) return;
+        r.animate([{ transform: `translateY(${dy}px)` }, { transform: "translateY(0)" }],
+            { duration: 420, easing: "cubic-bezier(.2, .8, .2, 1)" });
+    });
+}
+
+// null — строки ещё не отрисованы; тогда сохранение не трогает режимы
+function currentSourceModes() {
+    const rows = document.querySelectorAll("#sources-grid .source-row");
+    if (!rows.length) return null;
+    return Object.fromEntries([...rows].map(r => [r.dataset.source, r.dataset.mode]));
+}
+
+function updateSourcesCount() {
+    const modes = currentSourceModes();
+    const label = document.getElementById("sources-count");
+    if (!label || !modes) return;
+    const values = Object.values(modes);
+    const active = values.filter(m => m !== "off").length;
+    label.textContent = active === values.length ? "Все" : `${active} из ${values.length}`;
+}
+
+// Специализации: слева группы с числом выбранных, справа — специализации выбранной группы
+function specializationCodes(spec) {
+    return [spec.code, ...(spec.children || []).flatMap(specializationCodes)];
+}
+
+async function loadHirifySpecializations() {
+    if (hirifyTreeLoaded) return;
+    const groupsEl = document.getElementById("hirify-spec-groups");
+    try {
+        const response = await fetch("/api/hirify/specializations");
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        const data = await response.json();
+        hirifySpecSelected.clear();
+        data.selected.forEach(code => hirifySpecSelected.add(code));
+        hirifyTreeLoaded = true;
+        hirifyGroups = data.tree.groups;
+        hirifyActiveGroup = hirifyGroups[0]?.code || null;
+        renderSpecializationGroups();
+    } catch (e) {
+        groupsEl.textContent = "Не удалось загрузить специализации Hirify.";
+        console.error("Не удалось загрузить специализации Hirify:", e);
+    }
+    updateHirifySpecSummary();
+}
+
+let hirifyGroups = [];
+
+function renderSpecializationGroups() {
+    const groupsEl = document.getElementById("hirify-spec-groups");
+    groupsEl.innerHTML = "";
+    hirifyGroups.forEach(group => {
+        const codes = group.specializations.flatMap(specializationCodes);
+        const count = codes.filter(c => hirifySpecSelected.has(c)).length;
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "spec-group-btn" + (group.code === hirifyActiveGroup ? " on" : "");
+        const name = document.createElement("span");
+        name.textContent = group.header;
+        const badge = document.createElement("b");
+        badge.textContent = count ? String(count) : "";
+        btn.append(name, badge);
+        btn.addEventListener("click", () => {
+            hirifyActiveGroup = group.code;
+            renderSpecializationGroups();
+        });
+        groupsEl.appendChild(btn);
+    });
+    renderSpecializationList();
+}
+
+function renderSpecializationList() {
+    const list = document.getElementById("hirify-spec-list");
+    list.innerHTML = "";
+    const group = hirifyGroups.find(g => g.code === hirifyActiveGroup);
+    if (!group) return;
+    const head = document.createElement("div");
+    head.className = "spec-list-head";
+    head.textContent = group.header;
+    list.appendChild(head);
+    group.specializations.forEach(spec => list.appendChild(specializationNode(spec, 0)));
+}
+
+function specializationNode(spec, depth) {
+    const wrap = document.createElement("div");
+    wrap.className = "spec-node";
+    wrap.style.paddingLeft = `${depth * 18}px`;
+    const label = document.createElement("label");
+    label.className = "spec-row";
+    const input = document.createElement("input");
+    input.type = "checkbox";
+    input.dataset.code = spec.code;
+    input.checked = hirifySpecSelected.has(spec.code);
+    input.addEventListener("change", () => {
+        if (input.checked) hirifySpecSelected.add(spec.code);
+        else hirifySpecSelected.delete(spec.code);
+        updateHirifySpecSummary();
+        renderSpecializationGroups();
+        scheduleSettingsSave(400);
+    });
+    const text = document.createElement("span");
+    text.textContent = spec.name;
+    label.append(input, text);
+    wrap.appendChild(label);
+    (spec.children || []).forEach(child => wrap.appendChild(specializationNode(child, depth + 1)));
+    return wrap;
+}
+
+function specializationNames() {
+    const names = new Map();
+    const walk = spec => { names.set(spec.code, spec.name); (spec.children || []).forEach(walk); };
+    hirifyGroups.forEach(group => group.specializations.forEach(walk));
+    return names;
+}
+
+function updateHirifySpecSummary() {
+    const names = specializationNames();
+    const selected = [...hirifySpecSelected].map(code => [code, names.get(code) || code]);
+    const summary = document.getElementById("hirify-spec-summary");
+    if (summary) {
+        summary.textContent = !selected.length ? "Вся лента"
+            : selected.length <= 2 ? selected.map(([, name]) => name).join(", ") : `Выбрано: ${selected.length}`;
+    }
+    // Над деревом — выбранные специализации; клик по метке снимает выбор
+    const chips = document.getElementById("hirify-spec-chips");
+    if (!chips) return;
+    chips.innerHTML = "";
+    selected.forEach(([code, name]) => {
+        const chip = document.createElement("button");
+        chip.type = "button";
+        chip.className = "spec-chip";
+        chip.title = "Убрать";
+        const x = document.createElement("span");
+        x.textContent = "×";
+        chip.append(name, x);
+        chip.addEventListener("click", () => {
+            hirifySpecSelected.delete(code);
+            renderSpecializationGroups();
+            updateHirifySpecSummary();
+            scheduleSettingsSave(400);
+        });
+        chips.appendChild(chip);
+    });
+}
+
+// Окна фильтров Hirify открываются и закрываются так же, как остальные окна настроек
+function openFilterModal(id) {
+    document.getElementById(id)?.classList.remove("hide");
+}
+
+function closeFilterModal(id) {
+    document.getElementById(id)?.classList.add("hide");
+}
+
+function wireFilterModals() {
+    document.getElementById("open-spec-modal-btn")?.addEventListener("click", () => {
+        openFilterModal("hirify-spec-modal");
+        loadHirifySpecializations();
+    });
+    document.getElementById("open-sources-modal-btn")?.addEventListener("click", () => {
+        openFilterModal("sources-modal");
+        syncSourceThumbs();
+    });
+    ["spec-modal-close-btn", "spec-modal-done-btn"].forEach(id => {
+        document.getElementById(id)?.addEventListener("click", () => closeFilterModal("hirify-spec-modal"));
+    });
+    ["sources-modal-close-btn", "sources-modal-done-btn"].forEach(id => {
+        document.getElementById(id)?.addEventListener("click", () => closeFilterModal("sources-modal"));
+    });
+    document.getElementById("spec-modal-reset-btn")?.addEventListener("click", () => {
+        hirifySpecSelected.clear();
+        renderSpecializationGroups();
+        updateHirifySpecSummary();
+        scheduleSettingsSave(400);
+    });
 }
 
 function flashSettingsSaved() {
@@ -3802,7 +4078,7 @@ function openModal(job) {
         let coverLetter = textarea.value.trim();
         if (!coverLetter) {
             showToast("Сопроводительное письмо отсутствует. Запускаем генерацию с ИИ...", "info");
-            await doGenerateCoverLetter(job, textarea, genLetterBtn, genLetterText, genLetterIcon, letterHint);
+            await doGenerateCoverLetter(job, textarea, genLetterBtn, genLetterText, genLetterIcon, null);
             coverLetter = textarea.value.trim();
             if (!coverLetter) {
                 showToast("Пожалуйста, напишите сопроводительное письмо перед отправкой.", "error");
