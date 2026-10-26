@@ -1,3 +1,4 @@
+import json
 import logging
 from typing import List, Dict, Any, Optional
 from fastapi import APIRouter, HTTPException, BackgroundTasks
@@ -6,7 +7,7 @@ from src.db import database
 from src.clients.browser import BrowserBusyError
 from src.clients.factory import PLATFORMS, create_client, get_platform, resume_config_key
 from src.clients.habr import HabrCareerClient
-from src.clients.hirify import HirifyClient
+from src.clients.hirify import HirifyClient, HirifyAuthError
 from src.clients.llm import LLMAnalyzer, QuotaExceededError
 from src.pipeline.runner import load_candidate_resumes
 from src.pipeline.processing import decide_and_apply, listing_info
@@ -167,6 +168,22 @@ def apply_vacancy(payload: ApplyPayload):
         raise HTTPException(status_code=400, detail=err_msg)
         
     return {"status": "ok", "vacancy_status": status}
+
+@router.post("/api/vacancies/{vacancy_id}/reveal-contacts")
+def reveal_vacancy_contacts(vacancy_id: str):
+    """Раскрывает скрытый Hirify контакт рекрутера по клику пользователя и сохраняет его в БД."""
+    if not vacancy_id.startswith(HirifyClient.ID_PREFIX):
+        raise HTTPException(status_code=400, detail="Раскрытие контактов есть только у Hirify")
+    if not database.get_vacancy(vacancy_id):
+        raise HTTPException(status_code=404, detail="Вакансия не найдена")
+    try:
+        contacts = HirifyClient().reveal_contacts(vacancy_id)
+    except HirifyAuthError as e:
+        raise HTTPException(status_code=401, detail=str(e))
+    except RuntimeError as e:
+        raise HTTPException(status_code=502, detail=str(e))
+    database.update_vacancy_contacts(vacancy_id, json.dumps(contacts, ensure_ascii=False))
+    return {"status": "ok", "contacts": contacts}
 
 @router.post("/api/vacancies/{vacancy_id}/mark-applied")
 def mark_vacancy_applied(vacancy_id: str, payload: Optional[MarkAppliedPayload] = None):

@@ -75,6 +75,30 @@ def apply_flags(item: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
+def merge_revealed_contacts(contacts: Optional[Dict[str, Any]], revealed: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """Добавляет раскрытые Hirify контакты ({type, value}) к уже извлечённым из текста."""
+    merged = dict(contacts or {})
+    tgs, emails, links = (list(merged.get(k) or []) for k in ("telegram", "emails", "links"))
+    for c in revealed or []:
+        kind, value = (c.get("type") or "").lower(), (c.get("value") or "").strip()
+        if not value:
+            continue
+        if kind == "telegram":
+            handle = value.lstrip("@").split("/")[-1]
+            entry, bucket = {"value": f"@{handle}", "url": f"https://t.me/{handle}"}, tgs
+        elif kind == "email" or "@" in value and "." in value.split("@")[-1]:
+            entry, bucket = {"value": value, "url": f"mailto:{value}"}, emails
+        elif value.startswith("http"):
+            entry, bucket = {"value": urllib.parse.urlparse(value).netloc or value, "url": value}, links
+        else:
+            continue
+        if entry["value"] not in [x["value"] for x in bucket]:
+            bucket.append(entry)
+    merged.update(telegram=tgs, emails=emails, links=links, hidden=False, revealed=True)
+    merged["primary_snippet"] = next((b[0]["value"] for b in (tgs, emails, links) if b), "")
+    return merged
+
+
 def parse_hirify_contacts(text: str, extra_data: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """Извлекает Telegram, Email и внешние ссылки для отклика из текста и полей вакансии."""
     extra = extra_data or {}
@@ -125,6 +149,8 @@ def parse_hirify_contacts(text: str, extra_data: Optional[Dict[str, Any]] = None
         primary = links[0]["value"]
 
     return {
+        # Hirify прячет контакт за %contact_placeholder% — раскрывается отдельным запросом (reveal_contacts)
+        "hidden": "%contact_placeholder%" in combined and not (tgs or emails),
         "telegram": tgs,
         "emails": emails,
         "links": links,
@@ -490,6 +516,30 @@ class HirifyClient:
             return True, "DRY_RUN"
         # TODO: эндпоинт отправки отклика ещё не найден — снимается с сетевых запросов реального аккаунта
         return False, "Отклик на Hirify пока не подключён: эндпоинт отправки не проверен"
+
+    def reveal_contacts(self, vacancy_id: str) -> Dict[str, Any]:
+        """Раскрывает скрытый контакт вакансии, как кнопка «Показать контакты» на сайте.
+
+        Hirify считает раскрытия (access_type, remaining_attempts) и отличает автоматизацию,
+        поэтому вызываем только по явному действию пользователя, по одной вакансии.
+        """
+        vac = self._get_json(f"/api/vacancies/{self._bare_id(vacancy_id)}")
+        vac = vac.get("data", vac) if isinstance(vac, dict) else {}
+        slug = vac.get("slug") or self._bare_id(vacancy_id)
+        resp = self._request("POST", f"/api/vacancies/{slug}/contacts", headers={"Accept": "application/json"})
+        if resp.status_code in (401, 419):
+            raise HirifyAuthError("Сессия Hirify истекла — войдите заново")
+        try:
+            data = resp.json()
+        except ValueError:
+            data = {}
+        if resp.status_code != 200 or not isinstance(data.get("contacts"), list):
+            raise RuntimeError(data.get("message") or f"Hirify вернула {resp.status_code} при раскрытии контакта")
+        base = parse_hirify_contacts(vac.get("text") or "", vac)
+        base.update(apply_flags(vac))
+        contacts = merge_revealed_contacts(base, data["contacts"])
+        contacts["remaining_attempts"] = data.get("remaining_attempts")
+        return contacts
 
     # ---- резюме (профиль Hirify) ------------------------------------------------------------
 

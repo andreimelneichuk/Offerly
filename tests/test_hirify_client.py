@@ -113,6 +113,46 @@ class HirifyClientTests(unittest.TestCase):
         self.assertFalse(info["contacts"]["can_apply"])
         self.assertNotIn("telegrams", info["contacts"])
 
+    def test_contacts_parser_marks_hidden_placeholder(self):
+        from src.clients.hirify import parse_hirify_contacts
+        self.assertTrue(parse_hirify_contacts("Контакты<br />- Telegram: %contact_placeholder%")["hidden"])
+        self.assertFalse(parse_hirify_contacts("Пишите @acme_hr")["hidden"])
+
+    def test_merge_revealed_contacts(self):
+        from src.clients.hirify import merge_revealed_contacts
+        merged = merge_revealed_contacts({"hidden": True, "telegram": [], "emails": [], "links": []}, [
+            {"type": "telegram", "value": "polinaindevworld"},
+            {"type": "email", "value": "hr@acme.io"},
+            {"type": "link", "value": "https://forms.gle/x"},
+            {"type": "telegram", "value": "@polinaindevworld"},
+        ])
+        self.assertEqual(merged["telegram"], [{"value": "@polinaindevworld", "url": "https://t.me/polinaindevworld"}])
+        self.assertEqual(merged["emails"][0]["url"], "mailto:hr@acme.io")
+        self.assertEqual(merged["links"][0]["value"], "forms.gle")
+        self.assertFalse(merged["hidden"])
+        self.assertEqual(merged["primary_snippet"], "@polinaindevworld")
+
+    def test_reveal_contacts_posts_by_slug(self):
+        detail = {"id": 9, "slug": "9-python-dev", "text": "Telegram: %contact_placeholder%", "source_secondary": "telegram"}
+        resp = MagicMock(status_code=200)
+        resp.json.return_value = {"contacts": [{"type": "telegram", "value": "hr_bob"}], "remaining_attempts": 3}
+        with patch.object(self.client, "_get_json", return_value=detail), \
+                patch.object(self.client, "_request", return_value=resp) as req:
+            contacts = self.client.reveal_contacts("hirify_9")
+        req.assert_called_once()
+        self.assertEqual(req.call_args.args[:2], ("POST", "/api/vacancies/9-python-dev/contacts"))
+        self.assertEqual(contacts["telegram"][0]["value"], "@hr_bob")
+        self.assertEqual(contacts["remaining_attempts"], 3)
+        self.assertFalse(contacts["can_apply"])
+
+    def test_reveal_contacts_raises_on_refusal(self):
+        resp = MagicMock(status_code=403)
+        resp.json.return_value = {"message": "Лимит исчерпан"}
+        with patch.object(self.client, "_get_json", return_value={"slug": "9-x"}), \
+                patch.object(self.client, "_request", return_value=resp):
+            with self.assertRaisesRegex(RuntimeError, "Лимит исчерпан"):
+                self.client.reveal_contacts("hirify_9")
+
     def test_contacts_parser_ignores_decorators(self):
         from src.clients.hirify import parse_hirify_contacts
         parsed = parse_hirify_contacts("Stack: @pytest.fixture, @dataclasses.field и @functools_wraps.cache")

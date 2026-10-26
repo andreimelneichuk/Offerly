@@ -3822,7 +3822,25 @@ function openModal(job) {
     const contactsObj = parseContacts(job.contacts);
     const autoApply = canAutoApply(job, contactsObj);
     const contacts = contactEntries(contactsObj);
-    if (contacts.length) {
+    // Hirify скрыл контакт — раскрываем только по клику пользователя (сайт считает раскрытия)
+    const contactHidden = !contacts.length && Boolean(contactsObj && contactsObj.hidden);
+    const revealContacts = async (btn) => {
+        btn.setAttribute("disabled", "true");
+        try {
+            const response = await fetch(`/api/vacancies/${job.id}/reveal-contacts`, { method: "POST" });
+            const result = await response.json().catch(() => ({}));
+            if (!response.ok) throw new Error(result.detail || "неизвестная ошибка");
+            job.contacts = result.contacts;
+            if (!contactEntries(result.contacts).length) showToast("Hirify не вернула контакт для этой вакансии", "info");
+            openModal(job);
+        } catch (e) {
+            showToast("Не удалось показать контакт: " + e.message, "error");
+            btn.removeAttribute("disabled");
+        }
+    };
+    if (contactHidden) {
+        metaRows.push(`<span class="vm-meta-key">${ic("user")}Контакт</span><button type="button" class="vm-chip vm-contact" data-reveal>${ic("eye")}Показать</button>`);
+    } else if (contacts.length) {
         const [first, ...rest] = contacts;
         const more = rest.length
             ? `<span class="vm-chip vm-contact-more" title="${escapeHtml(rest.map(c => c.value).join("\n"))}">+${rest.length}</span>`
@@ -3839,6 +3857,7 @@ function openModal(job) {
     const metaEl = document.getElementById("modal-vacancy-meta");
     metaEl.innerHTML = metaRows.map(row => `<span class="vm-meta-item">${row}</span>`).join("");
     metaEl.classList.toggle("hide", metaRows.length === 0);
+    metaEl.querySelectorAll("[data-reveal]").forEach(el => { el.onclick = () => revealContacts(el); });
     metaEl.querySelectorAll("[data-copy]").forEach(el => {
         el.onclick = () => navigator.clipboard.writeText(el.dataset.copy)
             .then(() => showToast(`Скопировано: ${el.dataset.copy}`, "success"))
@@ -4153,6 +4172,10 @@ function openModal(job) {
     const writeLabel = { telegram: "Написать", email: "Написать на почту", link: "Открыть анкету" }[primaryContact.kind];
     let contactOpened = false;
     const setManualLabel = () => {
+        if (contactHidden) {
+            applyBtn.innerHTML = `${ic("eye")} Показать контакт`;
+            return;
+        }
         applyBtn.innerHTML = contactOpened
             ? `${ic("check-circle")} Отметить как отправленный`
             : `${ic(CONTACT_ICONS[primaryContact.kind])} ${contacts.length ? writeLabel : "Открыть вакансию"}`;
@@ -4177,6 +4200,7 @@ function openModal(job) {
     }
 
     const contactManually = async () => {
+        if (contactHidden) return revealContacts(applyBtn);
         const letter = textarea.value.trim();
         if (!contactOpened) {
             // Письмо в буфер — вставить в чат/письмо рекрутеру

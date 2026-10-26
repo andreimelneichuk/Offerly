@@ -792,6 +792,16 @@ def _merge_answers_into_questions(questions_data: Optional[str], answers: Dict[s
     return json.dumps(questions, ensure_ascii=False) if questions else questions_data
 
 
+def update_vacancy_contacts(vacancy_id: str, contacts: str) -> None:
+    """Перезаписывает контакты рекрутера (JSON) у вакансии."""
+    conn = _connect()
+    try:
+        conn.execute("UPDATE processed_vacancies SET contacts = ? WHERE id = ?", (contacts, vacancy_id))
+        conn.commit()
+    finally:
+        conn.close()
+
+
 def update_vacancy_user_data(vacancy_id: str, cover_letter: Optional[str] = None,
                              answers: Optional[Dict[str, Any]] = None, status: Optional[str] = None) -> bool:
     """Сохраняет правки пользователя (письмо, ответы на вопросы, статус) одной транзакцией.

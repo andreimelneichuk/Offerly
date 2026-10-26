@@ -1242,6 +1242,18 @@ class TestHHApplierComprehensive(unittest.TestCase):
             self.assertTrue(res_analysis.is_match)
             self.assertEqual(res_analysis.match_score, 90)
 
+    def test_38_reveal_contacts_endpoint(self):
+        self.assertEqual(self.client.post("/api/vacancies/hh_1/reveal-contacts").status_code, 400)
+        self.assertEqual(self.client.post("/api/vacancies/hirify_404/reveal-contacts").status_code, 404)
+        database.save_vacancy(vacancy_id="hirify_55", title="Dev", company="X", status="new")
+        revealed = {"telegram": [{"value": "@hr", "url": "https://t.me/hr"}], "hidden": False}
+        with patch("src.api.routes.vacancies.HirifyClient") as cls:
+            cls.ID_PREFIX = "hirify_"
+            cls.return_value.reveal_contacts.return_value = revealed
+            res = self.client.post("/api/vacancies/hirify_55/reveal-contacts")
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(json.loads(database.get_vacancy("hirify_55")["contacts"])["telegram"][0]["value"], "@hr")
+
     def test_37_mark_applied_endpoint(self):
         # 1. POST /api/vacancies/{id}/mark-applied для существующей вакансии
         database.save_vacancy(
