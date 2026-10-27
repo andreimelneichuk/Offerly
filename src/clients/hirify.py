@@ -4,8 +4,7 @@
 Вход — через окно браузера: сессия Laravel Sanctum хранится в cookie, поэтому сохраняем
 все cookie домена hirify.me целиком (имя сессионной cookie заранее неизвестно).
 
-Отклик (``platform``, ``can_apply_directly=true``) пока не подключён: эндпоинт отправки
-отклика не найден в публичном фронтенде, его нужно снять с сетевых запросов реального аккаунта.
+Отклик (``can_apply_directly=true``) — ``POST /api/user/applications``, как кнопка «Откликнуться» на сайте.
 """
 import html
 import json
@@ -45,8 +44,7 @@ SOURCE_TITLES = {
     "hirify": "Hirify",
 }
 APPLYABLE_SOURCES = ("hh", "hirify")
-# Отправка отклика через Hirify ещё не подключена (см. apply_to_vacancy) — пока все вакансии только вручную
-APPLY_SUPPORTED = False
+APPLY_SUPPORTED = True
 IMAGE_EXT_RE = re.compile(r'\.(png|jpe?g|gif|svg|webp|ico|bmp)(?:[?#].*)?$', re.I)
 COOKIE_DOMAINS = ("hirify.me", "api.hirify.me")
 # Вакансии без работодателя и со скам-признаками не показываем
@@ -514,8 +512,43 @@ class HirifyClient:
                          answers: Dict[str, Any] = None, dry_run: bool = False) -> Tuple[bool, str]:
         if dry_run:
             return True, "DRY_RUN"
-        # TODO: эндпоинт отправки отклика ещё не найден — снимается с сетевых запросов реального аккаунта
-        return False, "Отклик на Hirify пока не подключён: эндпоинт отправки не проверен"
+        # Сайт передаёт в profile_id номер анкеты у пользователя (profile_id), а не её id
+        profile = self._find_profile(self._fetch_profile(), resume_title_or_id)
+        if profile.get("profile_id") is None:
+            return False, "Анкета Hirify не найдена — войдите в Hirify заново"
+        try:
+            vacancy_id_num = int(self._bare_id(vacancy_id))
+        except ValueError:
+            return False, f"Некорректный id вакансии Hirify: {vacancy_id}"
+        body = {"vacancy_id": vacancy_id_num, "profile_id": profile["profile_id"],
+                "cover_letter": cover_letter or None, "source": "direct"}
+        try:
+            resp = self._request("POST", "/api/user/applications", json=body,
+                                 headers={"Accept": "application/json"})
+        except requests.RequestException as e:
+            return False, f"Hirify недоступна: {e}"
+        if resp.status_code in (401, 419):
+            return False, "Сессия Hirify истекла — войдите заново"
+        try:
+            data = resp.json()
+        except ValueError:
+            data = {}
+        if resp.status_code in (200, 201):
+            return True, ""
+        message = self._error_message(data) or f"Hirify вернула {resp.status_code}"
+        if "already applied" in message.lower():
+            return True, "ALREADY_APPLIED"
+        return False, message
+
+    @staticmethod
+    def _error_message(data: Any) -> str:
+        """Первая ошибка валидации Laravel или общее сообщение — так же, как показывает сайт."""
+        if not isinstance(data, dict):
+            return ""
+        for messages in (data.get("errors") or {}).values():
+            if isinstance(messages, list) and messages:
+                return str(messages[0])
+        return str(data.get("message") or "")
 
     def reveal_contacts(self, vacancy_id: str) -> Dict[str, Any]:
         """Раскрывает скрытый контакт вакансии, как кнопка «Показать контакты» на сайте.

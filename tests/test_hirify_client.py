@@ -89,15 +89,14 @@ class HirifyClientTests(unittest.TestCase):
         self.assertEqual(info["contacts"]["emails"][0]["value"], "jobs@acme.com")
         self.assertEqual(info["salary"], "Не указана")
 
-    def test_hh_source_not_applyable_while_hirify_apply_missing(self):
-        # Отправка отклика через Hirify не подключена — даже hh-вакансии только вручную
+    def test_only_hh_and_hirify_sources_are_applyable(self):
         from src.clients import hirify
         flags = hirify.apply_flags({"source_secondary": "hh", "can_apply_directly": True})
         self.assertEqual(flags["source"], "hh")
-        self.assertFalse(flags["can_apply"])
-        with patch.object(hirify, "APPLY_SUPPORTED", True):
-            self.assertTrue(hirify.apply_flags({"source_secondary": "hh", "can_apply_directly": True})["can_apply"])
-            self.assertFalse(hirify.apply_flags({"source_secondary": "telegram", "can_apply_directly": True})["can_apply"])
+        self.assertTrue(flags["can_apply"])
+        self.assertTrue(hirify.apply_flags({"source_secondary": "hirify_recruiter", "can_apply_directly": True})["can_apply"])
+        self.assertFalse(hirify.apply_flags({"source_secondary": "hirify_recruiter", "can_apply_directly": False})["can_apply"])
+        self.assertFalse(hirify.apply_flags({"source_secondary": "telegram", "can_apply_directly": True})["can_apply"])
 
     def test_apply_flags_casts_can_apply_directly_to_bool(self):
         from src.clients.hirify import apply_flags
@@ -177,11 +176,34 @@ class HirifyClientTests(unittest.TestCase):
         with patch.object(self.client, "_get_json", side_effect=RuntimeError("404")):
             self.assertEqual(self.client.get_vacancy_details("hirify_7"), {})
 
-    def test_apply_dry_run_and_unavailable(self):
-        self.assertEqual(self.client.apply_to_vacancy("hirify_7", "", "", dry_run=True), (True, "DRY_RUN"))
-        ok, message = self.client.apply_to_vacancy("hirify_7", "", "letter")
+    def _with_profile(self):
+        HirifyClient._profile_cache = {"profiles": [{"id": 81831, "profile_id": 1, "title": "LLM", "status": "completed"}]}
+        self.addCleanup(setattr, HirifyClient, "_profile_cache", None)
+
+    def test_apply_dry_run_sends_nothing(self):
+        with patch.object(self.client, "_request") as request:
+            self.assertEqual(self.client.apply_to_vacancy("hirify_7", "", "", dry_run=True), (True, "DRY_RUN"))
+        request.assert_not_called()
+
+    def test_apply_posts_application_with_profile_slot_and_letter(self):
+        self._with_profile()
+        with patch.object(self.client, "_request", return_value=response(201, {"data": {"id": 5}})) as request:
+            self.assertEqual(self.client.apply_to_vacancy("hirify_7", "hirify_profile_81831", "letter"), (True, ""))
+        method, url = request.call_args.args
+        self.assertEqual((method, url), ("POST", "/api/user/applications"))
+        self.assertEqual(request.call_args.kwargs["json"],
+                         {"vacancy_id": 7, "profile_id": 1, "cover_letter": "letter", "source": "direct"})
+
+    def test_apply_already_applied_and_errors(self):
+        self._with_profile()
+        with patch.object(self.client, "_request", return_value=response(422, {"message": "You have already applied"})):
+            self.assertEqual(self.client.apply_to_vacancy("hirify_7", "hirify_profile_81831", ""), (True, "ALREADY_APPLIED"))
+        with patch.object(self.client, "_request", return_value=response(422, {"errors": {"vacancy_id": ["Вакансия закрыта"]}})):
+            self.assertEqual(self.client.apply_to_vacancy("hirify_7", "hirify_profile_81831", ""), (False, "Вакансия закрыта"))
+        with patch.object(self.client, "_request", return_value=response(401)):
+            ok, message = self.client.apply_to_vacancy("hirify_7", "hirify_profile_81831", "")
         self.assertFalse(ok)
-        self.assertIn("не подключён", message)
+        self.assertIn("Сессия", message)
 
     def test_session_probe_401_means_logged_out(self):
         self.client._cookies = [{"name": "XSRF-TOKEN", "value": "x", "domain": "hirify.me"}]
