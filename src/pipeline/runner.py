@@ -294,7 +294,7 @@ def collect_candidates(hh_client, candidate_resumes: List[Dict[str, Any]], queri
         r_id = cand_res.get("id")
         if not r_id or r_id == "local":
             continue
-        logger.info(f"Сбор рекомендованных вакансий hh.ru для резюме '{cand_res.get('title')}' (ID: {r_id})...")
+        logger.info(f"Сбор рекомендованных вакансий для резюме '{cand_res.get('title')}' (ID: {r_id})...")
         recommended = hh_client.get_recommended_vacancies(
             resume_id=r_id,
             area_id=area_id,

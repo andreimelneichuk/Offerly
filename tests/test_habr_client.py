@@ -99,6 +99,7 @@ class HabrClientTests(unittest.TestCase):
         self.assertEqual(calls[0][2]["params"]["remote"], "true")
 
     def test_recommended_takes_whole_suitable_tab_without_query(self):
+        HabrCareerClient._profile_cache = {"title": "Профиль на Хабр Карьере", "key_skills": []}
         pages = {1: {"list": [vacancy_item(1), vacancy_item(2)], "meta": {"totalPages": 2}},
                  2: {"list": [vacancy_item(3)], "meta": {"totalPages": 2}}}
         calls = self._patch_http([("GET", "/api/frontend/vacancies", lambda kw: response(data=pages[kw["params"]["page"]]))])
@@ -114,6 +115,15 @@ class HabrClientTests(unittest.TestCase):
             else {"list": [vacancy_item(7)], "meta": {"totalPages": 1}})))])
         found = self.client.get_recommended_vacancies("habr_profile", period_days=3, max_pages=1)
         self.assertEqual([v["id"] for v in found], ["habr_7"])
+        self.assertEqual([c[2]["params"].get("q") for c in calls[1:]], ["Python Developer", "FastAPI"])
+
+    def test_recommended_adds_profile_keyword_search_after_suitable(self):
+        HabrCareerClient._profile_cache = {"title": "Python Developer: LLM", "key_skills": [{"name": "FastAPI"}]}
+        calls = self._patch_http([("GET", "/api/frontend/vacancies", lambda kw: response(data=(
+            {"list": [vacancy_item(1)], "meta": {"totalPages": 1}} if kw["params"]["type"] == "suitable"
+            else {"list": [vacancy_item(1), vacancy_item(7)], "meta": {"totalPages": 1}})))])
+        found = self.client.get_recommended_vacancies("habr_profile", period_days=3, max_pages=1)
+        self.assertEqual([v["id"] for v in found], ["habr_1", "habr_7"])
         self.assertEqual([c[2]["params"].get("q") for c in calls[1:]], ["Python Developer", "FastAPI"])
 
     def test_search_without_remote_filter_when_disabled(self):

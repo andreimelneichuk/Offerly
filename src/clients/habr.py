@@ -437,16 +437,14 @@ class HabrCareerClient:
 
     def get_recommended_vacancies(self, resume_id: str, area_id: str = "113", period_days: int = 3, max_pages: int = 3,
                                   order_by: Optional[str] = None) -> List[Dict[str, Any]]:
-        """Рекомендации Хабра — вкладка «Подходящие» на главной странице вакансий (подбор по профилю).
+        """Рекомендации Хабра: вкладка «Подходящие» плюс поиск по заголовку профиля и главным навыкам.
 
-        Выдача небольшая (обычно до десятка страниц), поэтому берём её целиком, а раннер отсекает по периоду.
-        Если вкладка пуста (профиль не заполнен), ищем по заголовку профиля и главным навыкам.
+        «Подходящие» небольшие (обычно до десятка страниц) и быстро исчерпываются, поэтому берём их целиком
+        первыми, а следом добавляем выдачу по ключевым словам профиля. Раннер отсекает по периоду.
         """
         found = {v["id"]: v for v in self._search(None, period_days, self.SUITABLE_MAX_PAGES, order_by,
                                                    list_type="suitable")}
         logger.info(f"Хабр Карьера, «Подходящие»: {len(found)} вакансий (период {period_days or '∞'} дн.)")
-        if found:
-            return list(found.values())
 
         profile = self.get_resume(resume_id)
         skills = [s["name"] for s in profile.get("key_skills", [])]
@@ -456,10 +454,12 @@ class HabrCareerClient:
         if headline and headline != "Профиль на Хабр Карьере":
             queries.append(headline)
         queries.extend(skills[:min(self.MAX_PROFILE_SKILL_QUERIES, max(3, max_pages))])
+        suitable_count = len(found)
         for query in dict.fromkeys(queries):
             for vac in self._search(query, period_days, max(1, max_pages), order_by):
-                found[vac["id"]] = vac
-        logger.info(f"Хабр Карьера: «Подходящие» пусты, по {len(queries)} запросам профиля найдено {len(found)}")
+                found.setdefault(vac["id"], vac)
+        logger.info(f"Хабр Карьера: по {len(queries)} запросам профиля добавлено {len(found) - suitable_count}, "
+                    f"всего {len(found)}")
         return list(found.values())
 
     # ---- детали вакансии ---------------------------------------------------------------------
