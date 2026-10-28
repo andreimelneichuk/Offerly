@@ -254,6 +254,85 @@ function getSourceMeta(source) {
     return { title: source, cls: "source-ru", icon: "globe" };
 }
 
+// Фильтр списка по источникам Hirify: выбор и «только с прямым откликом» запоминаются в браузере
+const SOURCE_FILTER_KEY = "hirify_source_filter";
+let sourceFilter = loadSourceFilter();
+let sourceSettings = {};
+let lastSourceCounts = {};
+let lastStatusTotal = 0;
+
+function loadSourceFilter() {
+    try {
+        const saved = JSON.parse(localStorage.getItem(SOURCE_FILTER_KEY) || "{}");
+        return { selected: new Set(saved.selected || []), onlyApplyable: !!saved.onlyApplyable };
+    } catch (e) {
+        return { selected: new Set(), onlyApplyable: false };
+    }
+}
+
+function saveSourceFilter() {
+    try {
+        localStorage.setItem(SOURCE_FILTER_KEY, JSON.stringify({ selected: [...sourceFilter.selected], onlyApplyable: sourceFilter.onlyApplyable }));
+    } catch (e) {}
+}
+
+function isApplyableSource(key) {
+    return sourceSettings[key] ? sourceSettings[key].applicable : ["hh", "hirify"].includes(key);
+}
+
+// Ключи источников для запроса /api/jobs; пустой список — без фильтра
+function activeSourceKeys() {
+    if (currentPlatform !== "hirify") return [];
+    if (!sourceFilter.onlyApplyable) return [...sourceFilter.selected];
+    const picked = [...sourceFilter.selected].filter(isApplyableSource);
+    if (picked.length) return picked;
+    const known = Object.keys(sourceSettings);
+    return known.length ? known.filter(isApplyableSource) : ["hh", "hirify"];
+}
+
+async function loadSourceSettings() {
+    try {
+        const response = await fetch("/api/sources");
+        if (!response.ok) return;
+        const { sources } = await response.json();
+        sourceSettings = Object.fromEntries(sources.map(s => [s.key, s]));
+        renderSourceChips(lastSourceCounts);
+    } catch (e) {}
+}
+
+// statusTotal — все вакансии под текущим статусом, включая записи без источника
+function renderSourceChips(counts, statusTotal = lastStatusTotal) {
+    lastSourceCounts = counts || {};
+    lastStatusTotal = statusTotal;
+    const box = document.getElementById("source-chips");
+    if (!box) return;
+    const keys = [...new Set([...Object.keys(lastSourceCounts), ...sourceFilter.selected])]
+        .filter(k => !sourceFilter.onlyApplyable || isApplyableSource(k));
+    const total = sourceFilter.onlyApplyable
+        ? keys.reduce((sum, k) => sum + (lastSourceCounts[k] || 0), 0)
+        : statusTotal;
+    const chip = (key, label, icon, count, active, off) =>
+        `<button type="button" class="source-chip${active ? " active" : ""}${off ? " disabled-source" : ""}" data-source="${escapeHtml(key)}"` +
+        `${off ? ' title="Выключен в настройках источников: новые вакансии не скачиваются"' : ""}>` +
+        `${icon ? ic(icon) : ""}${escapeHtml(label)} <span class="n">${count}</span></button>`;
+    box.innerHTML = chip("", "Все", "", total, !sourceFilter.selected.size, false) + keys.map(k => {
+        const meta = getSourceMeta(k) || { title: k, icon: "globe" };
+        return chip(k, meta.title, meta.icon, lastSourceCounts[k] || 0, sourceFilter.selected.has(k), sourceSettings[k]?.mode === "off");
+    }).join("");
+    const off = [...sourceFilter.selected].filter(k => sourceSettings[k]?.mode === "off").map(k => (getSourceMeta(k) || { title: k }).title);
+    document.getElementById("source-filter-hint").textContent = off.length
+        ? `${off.join(", ")} — выключено в настройках источников, показаны ранее найденные вакансии`
+        : "";
+    document.getElementById("source-only-applyable").checked = sourceFilter.onlyApplyable;
+}
+
+function reloadForSourceFilter() {
+    saveSourceFilter();
+    renderSourceChips(lastSourceCounts);
+    renderSkeletons();
+    loadJobs(true);
+}
+
 // Решение о прямом отклике принимает сервер (can_apply); старые записи без флага — только вручную
 function canAutoApply(job, contactsObj) {
     if (currentPlatform !== "hirify") return true;
@@ -318,7 +397,10 @@ function applyPlatform(platform) {
     });
     moveSegThumb(document.getElementById("platform-switch"));
     document.getElementById("queries-input").placeholder = ui.queries;
-    if (currentPlatform === "hirify") loadHirifySpecializations();
+    if (currentPlatform === "hirify") {
+        loadHirifySpecializations();
+        loadSourceSettings();
+    }
     document.getElementById("quick-apply-url-input").placeholder = ui.quick;
     document.getElementById("resume-label").textContent = ui.resumeLabel;
     const loginBtn = document.getElementById("login-btn");
@@ -552,6 +634,23 @@ function setupEventListeners() {
     if (stopBtn) {
         stopBtn.addEventListener("click", stopScanning);
     }
+
+    document.getElementById("source-chips")?.addEventListener("click", (e) => {
+        const btn = e.target.closest(".source-chip");
+        if (!btn) return;
+        const key = btn.dataset.source;
+        if (!key) sourceFilter.selected.clear();
+        else if (sourceFilter.selected.has(key)) sourceFilter.selected.delete(key);
+        else sourceFilter.selected.add(key);
+        reloadForSourceFilter();
+    });
+    document.getElementById("source-only-applyable")?.addEventListener("change", (e) => {
+        sourceFilter.onlyApplyable = e.target.checked;
+        if (sourceFilter.onlyApplyable) {
+            sourceFilter.selected = new Set([...sourceFilter.selected].filter(isApplyableSource));
+        }
+        reloadForSourceFilter();
+    });
 
     // Карточки статистики как интерактивные вкладки фильтрации вакансий
     const filterCards = document.querySelectorAll(".stat-filter-btn");
@@ -3424,6 +3523,7 @@ async function loadJobs(reset = false, append = false, isSilent = false) {
     const fetchId = ++currentFetchId;
     const requestedFilter = currentFilter;
     const requestedPlatform = currentPlatform;
+    const requestedSources = activeSourceKeys().join(",");
     // Догрузка берёт следующую страницу; обычное/фоновое обновление перезапрашивает всё уже загруженное
     // с начала, иначе после «Показать ещё» список заменялся бы одной последней страницей
     const requestedOffset = append ? currentOffset : 0;
@@ -3433,7 +3533,7 @@ async function loadJobs(reset = false, append = false, isSilent = false) {
         if (!isSilent && !append) {
             setStatsLoading(true);
         }
-        const response = await fetch(`/api/jobs?status=${requestedFilter}&limit=${requestedLimit}&offset=${requestedOffset}`);
+        const response = await fetch(`/api/jobs?status=${requestedFilter}&limit=${requestedLimit}&offset=${requestedOffset}&sources=${encodeURIComponent(requestedSources)}`);
         if (!response.ok) {
             if (append) currentOffset = Math.max(0, currentOffset - itemsPerPage);
             if (fetchId === currentFetchId && !isSilent) {
@@ -3444,7 +3544,8 @@ async function loadJobs(reset = false, append = false, isSilent = false) {
         const data = await response.json();
         
         // Отбрасываем устаревший ответ, если пользователь уже переключился на другую вкладку
-        if (fetchId !== currentFetchId || requestedFilter !== currentFilter || requestedPlatform !== currentPlatform) {
+        if (fetchId !== currentFetchId || requestedFilter !== currentFilter || requestedPlatform !== currentPlatform
+            || requestedSources !== activeSourceKeys().join(",")) {
             return;
         }
         
@@ -3458,7 +3559,7 @@ async function loadJobs(reset = false, append = false, isSilent = false) {
         }
         
         // Кэшируем только первую страницу вкладки "Все" (её и показываем при старте)
-        if (requestedFilter === "all" && !append && currentOffset === 0) {
+        if (requestedFilter === "all" && !requestedSources && !append && currentOffset === 0) {
             localStorage.setItem(jobsCacheKey("cached_jobs"), JSON.stringify(currentJobs));
             localStorage.setItem(jobsCacheKey("cached_stats"), JSON.stringify(data.stats));
         }
@@ -3467,6 +3568,10 @@ async function loadJobs(reset = false, append = false, isSilent = false) {
             setStatsLoading(false);
         }
         renderStatsDom(data.stats);
+        if (data.source_counts) {
+            const stats = data.stats || {};
+            renderSourceChips(data.source_counts, requestedFilter === "all" ? stats.total : stats[requestedFilter]);
+        }
         
         if (changed || reset) {
             renderJobsList(append);

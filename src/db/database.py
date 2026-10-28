@@ -657,9 +657,13 @@ def vacancy_platform(vacancy_id: str) -> str:
     return "hh"
 
 
-def _filter_clause(status: Optional[str] = None, platform: Optional[str] = None):
-    """WHERE по статусу и площадке (platform=None — все площадки)."""
+def _filter_clause(status: Optional[str] = None, platform: Optional[str] = None,
+                   sources: Optional[List[str]] = None):
+    """WHERE по статусу, площадке (platform=None — все площадки) и источникам Hirify (пусто — любые)."""
     conditions, params = [], []
+    if sources:
+        conditions.append(f"source IN ({','.join('?' * len(sources))})")
+        params.extend(sources)
     if status == "matched":
         conditions.append("status IN ('new', 'needs_answers', 'applied', 'already_applied')")
     elif status == "applied":
@@ -678,13 +682,13 @@ def _filter_clause(status: Optional[str] = None, platform: Optional[str] = None)
 
 
 def get_processed_paginated(status: Optional[str] = None, limit: int = 20, offset: int = 0,
-                            platform: Optional[str] = None):
+                            platform: Optional[str] = None, sources: Optional[List[str]] = None):
     """Возвращает отфильтрованные вакансии порциями."""
     conn = _connect()
     cursor = conn.cursor()
     
     query = "SELECT id, title, company, status, match_score, analysis_reason, cover_letter, questions_data, applied_resume_id, applied_resume_title, processed_at, scores_data, analyzed_by_provider, analyzed_by_model, salary, logo_url, source, contacts FROM processed_vacancies"
-    where, params = _filter_clause(status, platform)
+    where, params = _filter_clause(status, platform, sources)
     query += where
         
     query += " ORDER BY processed_at DESC LIMIT ? OFFSET ?"
@@ -705,6 +709,18 @@ def get_processed_count(status: Optional[str] = None, platform: Optional[str] = 
     count = cursor.fetchone()[0]
     conn.close()
     return count
+
+def get_source_counts(status: Optional[str] = None, platform: Optional[str] = None) -> Dict[str, int]:
+    """Число вакансий по каждому источнику при текущем фильтре статуса."""
+    conn = _connect()
+    cursor = conn.cursor()
+    where, params = _filter_clause(status, platform)
+    where += (" AND " if where else " WHERE ") + "source IS NOT NULL AND source != ''"
+    cursor.execute("SELECT source, COUNT(*) FROM processed_vacancies" + where + " GROUP BY source", params)
+    counts = {row[0]: row[1] for row in cursor.fetchall()}
+    conn.close()
+    return counts
+
 
 def get_all_counts(platform: Optional[str] = None) -> dict:
     """Возвращает все счетчики одним быстрым агрегирующим запросом."""

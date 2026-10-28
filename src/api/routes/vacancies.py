@@ -7,7 +7,7 @@ from src.db import database
 from src.clients.browser import BrowserBusyError
 from src.clients.factory import PLATFORMS, create_client, get_platform, resume_config_key
 from src.clients.habr import HabrCareerClient
-from src.clients.hirify import HirifyClient, HirifyAuthError
+from src.clients.hirify import ALL_SOURCE_KEYS, HirifyClient, HirifyAuthError
 from src.clients.llm import LLMAnalyzer, QuotaExceededError
 from src.pipeline.runner import load_candidate_resumes
 from src.pipeline.processing import decide_and_apply, listing_info
@@ -71,12 +71,17 @@ def extract_vacancy_id_from_url(url_or_id: str) -> str:
     return url_or_id
 
 @router.get("/api/jobs")
-def get_jobs(status: str = "all", limit: int = 50, offset: int = 0):
-    """Возвращает список обработанных вакансий порциями и общие счётчики."""
+def get_jobs(status: str = "all", limit: int = 50, offset: int = 0, sources: str = ""):
+    """Возвращает список обработанных вакансий порциями и общие счётчики.
+
+    sources — ключи источников Hirify через запятую; неизвестные отбрасываются, пусто — без фильтра.
+    """
     limit = max(1, min(limit, 1000))
     offset = max(0, offset)
     platform = get_platform()
-    rows = database.get_processed_paginated(status=status, limit=limit, offset=offset, platform=platform)
+    source_keys = sorted({s.strip() for s in sources.split(",") if s.strip() in ALL_SOURCE_KEYS})
+    rows = database.get_processed_paginated(status=status, limit=limit, offset=offset, platform=platform,
+                                            sources=source_keys)
     jobs = []
     for r in rows:
         jobs.append({
@@ -101,8 +106,10 @@ def get_jobs(status: str = "all", limit: int = 50, offset: int = 0):
         })
         
     stats = database.get_all_counts(platform)
-    
-    return {"jobs": jobs, "stats": stats}
+    result = {"jobs": jobs, "stats": stats}
+    if platform == "hirify":
+        result["source_counts"] = database.get_source_counts(status, platform)
+    return result
 
 @router.get("/api/vacancies/{vacancy_id}/questions")
 async def get_vacancy_questions(vacancy_id: str):

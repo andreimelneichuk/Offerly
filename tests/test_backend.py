@@ -1282,8 +1282,37 @@ class TestHHApplierComprehensive(unittest.TestCase):
         from src.api.state import ApplyPayload
         self.assertNotIn("manual", ApplyPayload.model_fields)
 
+
+class TestHirifySourceFilter(unittest.TestCase):
+    """/api/jobs?sources= фильтрует по источнику и отдаёт source_counts при текущем статусе."""
+
+    def setUp(self):
+        database.DB_PATH = TEST_DB_PATH
+        if os.path.exists(TEST_DB_PATH):
+            os.remove(TEST_DB_PATH)
+        database.init_db()
+        for vid, status, source in [("hirify_1", "new", "hh"), ("hirify_2", "new", "telegram"),
+                                    ("hirify_3", "ignored", "telegram"), ("hirify_4", "new", "global")]:
+            database.save_vacancy(vid, f"Вакансия {vid}", "Компания", status, 80, source=source)
+        self.client = TestClient(app, base_url="http://127.0.0.1", headers={TOKEN_HEADER: API_TOKEN})
+
+    def tearDown(self):
+        if os.path.exists(TEST_DB_PATH):
+            os.remove(TEST_DB_PATH)
+
+    def test_filter_and_counts(self):
+        with patch("src.api.routes.vacancies.get_platform", return_value="hirify"):
+            data = self.client.get("/api/jobs", params={"status": "matched", "sources": "telegram,global,bogus"}).json()
+            self.assertEqual(sorted(j["id"] for j in data["jobs"]), ["hirify_2", "hirify_4"])
+            self.assertEqual(data["source_counts"], {"hh": 1, "telegram": 1, "global": 1})
+
+            data = self.client.get("/api/jobs", params={"status": "all"}).json()
+            self.assertEqual(len(data["jobs"]), 4)
+            self.assertEqual(data["source_counts"]["telegram"], 2)
+
+    def test_no_source_counts_outside_hirify(self):
+        with patch("src.api.routes.vacancies.get_platform", return_value="hh"):
+            self.assertNotIn("source_counts", self.client.get("/api/jobs").json())
+
 if __name__ == "__main__":
     unittest.main()
-
-
-

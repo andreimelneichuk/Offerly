@@ -1247,3 +1247,19 @@ button.tb-chip-danger:hover { background: color-mix(in srgb, var(--pf) 20%, tran
 :root[data-theme="light"] .vm-contact.email { color: #7e22ce; }
 .vm-contact:hover { border-color: currentColor; }
 .vm-contact-more { cursor: help; }
+
+/* Фильтр списка по источникам Hirify */
+.source-filter { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; margin: -4px 0 12px; }
+.source-filter-label { font-size: 12px; color: var(--text-tertiary); }
+.source-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.source-chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px; font-size: 12.5px;
+    background: transparent; color: var(--text-secondary); border: 1px solid var(--line); cursor: pointer; font-family: inherit; }
+.source-chip svg { width: 13px; height: 13px; }
+.source-chip:hover { color: var(--text-primary); border-color: color-mix(in srgb, var(--pf) 40%, var(--line)); }
+.source-chip .n { font-size: 11px; color: var(--text-tertiary); }
+.source-chip.active { background: color-mix(in srgb, var(--pf) 14%, transparent); border-color: color-mix(in srgb, var(--pf) 55%, transparent); color: var(--text-primary); }
+.source-chip.active .n { color: var(--text-secondary); }
+.source-chip.disabled-source { border-style: dashed; }
+.source-filter-applyable { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--text-secondary); cursor: pointer; margin-left: auto; }
+.source-filter-hint { flex-basis: 100%; font-size: 12px; color: var(--text-tertiary); }
+.source-filter-hint:empty { display: none; }

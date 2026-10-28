@@ -254,6 +254,14 @@
                     </div>
                 </div>
 
+                <!-- Фильтр списка по источникам Hirify -->
+                <div class="source-filter only-hirify" id="source-filter">
+                    <span class="source-filter-label">Источник</span>
+                    <div class="source-chips" id="source-chips" role="group" aria-label="Фильтр по источникам"></div>
+                    <label class="source-filter-applyable"><input type="checkbox" id="source-only-applyable"> Только с прямым откликом</label>
+                    <span class="source-filter-hint" id="source-filter-hint"></span>
+                </div>
+
                 <div class="vacancies-list" id="vacancies-container">
                     <div class="vacancy-card" data-id="placeholder" data-status="new"><div style="display: flex; align-items: center; gap: 14px; flex: 1; min-width: 0;"><div class="company-logo-placeholder"><svg class="ic" aria-hidden="true"><use href="#i-building"/></svg></div><div class="v-info" style="flex: 1;"><h4 class="v-title" style="margin-bottom: 3px; font-weight: 600; line-height: 1.3; color: white;">Загрузка...</h4><p class="v-company-salary" style="font-size: 13px; color: var(--text-secondary);">Идет получение данных</p></div></div><div class="v-actions"><span class="score-badge score-mid">--% Match</span></div></div>
                 </div>
