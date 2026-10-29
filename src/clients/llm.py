@@ -145,6 +145,56 @@ class CoverLetterResult(BaseModel):
     def _coerce_cover_letter(cls, v: Any) -> str:
         return _coerce_to_str(v)
 
+class ResumeRequirement(BaseModel):
+    requirement: str = Field(default="", description="Требование вакансии")
+    status: str = Field(default="нет", description="есть / частично / близко / нет — по резюме",
+                        json_schema_extra={"enum": ["есть", "частично", "близко", "нет"]})
+    evidence: str = Field(default="", description="id строки или навык из резюме, подтверждающий статус")
+    why: str = Field(default="", description="Коротко: почему такой статус")
+    add_skill: str = Field(default="", description="Для «близко»: одно название требуемого инструмента из вакансии")
+    where: str = Field(default="", description="id мест работы (exp:N), где требование видно")
+
+    @field_validator("requirement", "status", "evidence", "why", "add_skill", "where", mode="before")
+    @classmethod
+    def _coerce_requirement_strings(cls, v: Any) -> str:
+        return _coerce_to_str(v)
+
+
+class ResumeHighlight(BaseModel):
+    target_id: str = Field(default="", description="id строки summary:N или exp:N:M")
+    parts: List[int] = Field(default_factory=list, description="Номера частей строки {N}, которые нужно вынести вперёд")
+
+    @field_validator("target_id", mode="before")
+    @classmethod
+    def _coerce_highlight_strings(cls, v: Any) -> str:
+        return _coerce_to_str(v)
+
+    @field_validator("parts", mode="before")
+    @classmethod
+    def _coerce_parts(cls, v: Any) -> List[int]:
+        """Номера частей: [2, 3], "2,3", "{2}" — слабые модели пишут по-разному."""
+        return [int(n) for n in re.findall(r"\d+", str(v if not isinstance(v, list) else " ".join(map(str, v))))]
+
+
+class ResumeAnalysisResult(BaseModel):
+    requirements: List[ResumeRequirement] = Field(default_factory=list)
+    highlights: List[ResumeHighlight] = Field(default_factory=list)
+
+
+class ResumeLineRewrite(BaseModel):
+    target_id: str = ""
+    new_text: str = ""
+
+    @field_validator("target_id", "new_text", mode="before")
+    @classmethod
+    def _coerce_rewrite_strings(cls, v: Any) -> str:
+        return _coerce_to_str(v)
+
+
+class ResumeRewriteResult(BaseModel):
+    lines: List[ResumeLineRewrite] = Field(default_factory=list)
+
+
 UNIFIED_PROVIDERS = {
     "gemini": {
         "id": "gemini",
@@ -331,6 +381,21 @@ COVER_LETTER_TASK = LLMTask(
 )
 
 
+RESUME_ANALYSIS_TASK = LLMTask(
+    "разбор резюме под вакансию", ResumeAnalysisResult,
+    "You are a careful career consultant. Compare an EXISTING resume with a job vacancy honestly: what is there, "
+    "what has an equivalent substitute, what is missing, and which resume lines show the matching requirements. "
+    "You do not edit anything. Return valid JSON matching schema: {\"requirements\": [{\"requirement\": str, "
+    "\"status\": \"есть|частично|близко|нет\", \"evidence\": str, \"where\": str, \"why\": str, \"add_skill\": str}], "
+    "\"highlights\": [{\"target_id\": str, \"parts\": [int]}]}."
+)
+RESUME_REWRITE_TASK = LLMTask(
+    "переформулировка строк резюме", ResumeRewriteResult,
+    "You are an editor. You rephrase resume lines so that a given point comes first, using only the words and facts "
+    "of the line itself. You add nothing. Return valid JSON matching schema: {\"lines\": [{\"target_id\": str, \"new_text\": str}]}."
+)
+
+
 def _strip_code_fence(text: str) -> str:
     """Убирает markdown-обёртку ```json ... ``` вокруг ответа модели."""
     raw = (text or "").strip()
@@ -361,6 +426,54 @@ def _parse_questions(text: str) -> QuestionsAnalysisResult:
             for a in parsed.get("answers", [])
         )
     return QuestionsAnalysisResult.model_validate(parsed)
+
+
+RESUME_ID_RE = re.compile(r"^\[?(\w+(?::\d+)*)\]?((?::\d+)*)\]?$")
+REQUIREMENT_STATUS_RE = re.compile(r"\s*\((есть|частично|близко|нет)\)\s*$", re.I)
+
+
+def _resume_id(value: Any) -> str:
+    """Слабые модели пишут id как в резюме: [exp:1], [summary]:1 — приводим к exp:1."""
+    raw = re.sub(r"\s+", "", _coerce_to_str(value)).strip("«»\"'")
+    m = RESUME_ID_RE.match(raw)
+    return m.group(1) + m.group(2) if m else raw
+
+
+def _loose_json(text: str) -> Any:
+    """JSON из ответа модели: без обёртки ```, без текста до и после объекта."""
+    raw = _strip_code_fence(text)
+    raw = raw[min((i for i in (raw.find("{"), raw.find("[")) if i >= 0), default=0):]
+    return json.JSONDecoder().raw_decode(raw)[0]
+
+
+def _parse_resume_analysis(text: str) -> ResumeAnalysisResult:
+    parsed = _loose_json(text)
+    if isinstance(parsed, list):
+        parsed = {"requirements": parsed}
+    highlights = [{**h, "target_id": _resume_id(h.get("target_id"))}
+                  for h in parsed.get("highlights") or [] if isinstance(h, dict)]
+    return ResumeAnalysisResult.model_validate({"requirements": _requirements(parsed.get("requirements")),
+                                                "highlights": highlights})
+
+
+def _parse_resume_rewrite(text: str) -> ResumeRewriteResult:
+    parsed = _loose_json(text)
+    if isinstance(parsed, list):
+        parsed = {"lines": parsed}
+    lines = [{**l, "target_id": _resume_id(l.get("target_id"))} for l in parsed.get("lines") or [] if isinstance(l, dict)]
+    return ResumeRewriteResult.model_validate({"lines": lines})
+
+
+def _requirements(items: Any) -> List[Dict[str, Any]]:
+    """Требования из ответа модели; слабые модели пишут их строкой «Python 5+ лет (есть)»."""
+    out = []
+    for r in items or []:
+        if isinstance(r, str):
+            m = REQUIREMENT_STATUS_RE.search(r)
+            r = {"requirement": REQUIREMENT_STATUS_RE.sub("", r), "status": m.group(1).lower() if m else "нет"}
+        if isinstance(r, dict):
+            out.append(r)
+    return out
 
 
 def _parse_cover_letter(text: str) -> str:
@@ -1051,23 +1164,41 @@ class LLMAnalyzer:
         cls._gigachat_tokens[auth_key] = (token, expires_at)
         return token
 
+    @staticmethod
+    def _function_schema(schema: Any) -> Dict[str, Any]:
+        """JSON-схема pydantic-модели без $ref и title: так её принимает function calling GigaChat."""
+        raw = schema.model_json_schema()
+        defs = raw.pop("$defs", {})
+
+        def walk(x):
+            if isinstance(x, dict):
+                if "$ref" in x:
+                    return walk(dict(defs[x["$ref"].rsplit("/", 1)[-1]]))
+                return {k: walk(v) for k, v in x.items() if k != "title"}
+            return [walk(v) for v in x] if isinstance(x, list) else x
+        return walk(raw)
+
     def _gigachat_request(self, base_url: str, key: str, model: str, messages: List[Dict[str, str]],
-                          temperature: Optional[float] = None, max_tokens: Optional[int] = None) -> str:
-        """Запрос к GigaChat по Authorization key. response_format GigaChat не поддерживает: JSON задаёт промпт."""
+                          temperature: Optional[float] = None, max_tokens: Optional[int] = None, schema: Any = None) -> str:
+        """Запрос к GigaChat по Authorization key. response_format GigaChat не поддерживает — структурированный
+        ответ берётся через обязательный вызов функции, параметры которой и есть схема ответа."""
+        extra = {"functions": [{"name": "submit_result", "description": "Вернуть результат задачи",
+                                "parameters": self._function_schema(schema)}],
+                 "function_call": {"name": "submit_result"}} if schema is not None else None
         with self._gigachat_lock:
             try:
                 return self._chat_request(base_url, self._gigachat_token(key), model, messages, temperature, max_tokens,
-                                          json_mode=False, verify=GIGACHAT_CA_BUNDLE)
+                                          json_mode=False, verify=GIGACHAT_CA_BUNDLE, extra=extra)
             except KeyCallError as e:
                 if e.kind != "auth":
                     raise
                 # Токен мог стать недействительным раньше срока — получаем новый и повторяем один раз
                 return self._chat_request(base_url, self._gigachat_token(key, force=True), model, messages, temperature,
-                                          max_tokens, json_mode=False, verify=GIGACHAT_CA_BUNDLE)
+                                          max_tokens, json_mode=False, verify=GIGACHAT_CA_BUNDLE, extra=extra)
 
     def _chat_request(self, base_url: str, key: str, model: str, messages: List[Dict[str, str]],
                       temperature: Optional[float] = None, max_tokens: Optional[int] = None, json_mode: bool = True,
-                      verify: Any = True) -> str:
+                      verify: Any = True, extra: Optional[Dict[str, Any]] = None) -> str:
         """Запрос к /chat/completions (Mistral, OpenAI-совместимые API и GigaChat)."""
         url = f"{base_url.rstrip('/')}/chat/completions"
         headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
@@ -1076,6 +1207,7 @@ class LLMAnalyzer:
         payload: Dict[str, Any] = {"model": model, "messages": messages}
         if json_mode:
             payload["response_format"] = {"type": "json_object"}
+        payload.update(extra or {})
         if temperature is not None:
             payload["temperature"] = temperature
         if max_tokens:
@@ -1090,6 +1222,10 @@ class LLMAnalyzer:
             message = resp.json()["choices"][0]["message"]
         except (ValueError, KeyError, IndexError, TypeError):
             raise KeyCallError("error", f"Некорректный ответ API: {str(resp.text or '')[:200]}")
+        call = message.get("function_call") or {}
+        if call.get("arguments") is not None:  # структурированный ответ через вызов функции (GigaChat)
+            args = call["arguments"]
+            return args if isinstance(args, str) else json.dumps(args, ensure_ascii=False)
         return message.get("content") or message.get("reasoning") or ""
 
     def _send(self, cfg: Dict[str, Any], key: str, model: str, prompt: str, task: Optional[LLMTask] = None,
@@ -1110,7 +1246,8 @@ class LLMAnalyzer:
 
             def call():
                 if cfg.get("protocol") == "gigachat":
-                    return self._gigachat_request(base_url, key, model, messages, temperature, max_tokens)
+                    return self._gigachat_request(base_url, key, model, messages, temperature, max_tokens,
+                                                  task.schema if task else None)
                 return self._chat_request(base_url, key, model, messages, temperature, max_tokens, json_mode=task is not None)
 
         attempts = self.OVERLOAD_RETRIES + 1 if retry else 1
@@ -1703,3 +1840,100 @@ class LLMAnalyzer:
                 letter = f"{clean_letter}\n\n{clean_postfix}"
 
         return letter
+
+    def _build_resume_analysis_prompt(self, resume_doc: str, vacancy: Dict[str, Any]) -> str:
+        skills_raw = vacancy.get('skills', [])
+        skills_str = ', '.join(skills_raw) if isinstance(skills_raw, list) else str(skills_raw or '')
+        return f"""Сравните СУЩЕСТВУЮЩЕЕ резюме с вакансией. Ничего не правьте и не пишите — только разбор.
+Кандидат и вакансия могут быть из любой профессии. Честность важнее совпадения: недостающее — это нормально.
+
+РЕЗЮМЕ (в квадратных скобках — id строк и блоков; {{N}} — номера частей строки; строки **жирным** без id — подзаголовки):
+{resume_doc}
+
+ВАКАНСИЯ:
+{vacancy.get('title', 'Вакансия')} | {vacancy.get('company', '')}
+Ключевые навыки: {skills_str or '(не указаны — возьмите из описания)'}
+Описание:
+{(vacancy.get('description') or '')[:4000]}
+
+1. requirements — до 12 требований вакансии. ОДНО требование = ОДИН навык, инструмент, обязанность или условие.
+   Перечисления разбивайте: «Linux, cloud (AWS/GCP)» → «Linux», «AWS или GCP»; «ML: tree-based, transformers» →
+   «tree-based модели», «transformers». Альтернативы из вакансии («LangGraph или AutoGen») — одно требование.
+   Для каждого статус:
+- "есть" — прямо видно в резюме. evidence — id строки или навык из резюме; where — id всех мест работы
+  (exp:N через запятую), где это видно; нет такого места работы — пусто.
+- "частично" — в резюме есть что-то родственное, но не это (другая часть области, тот же уровень без нужного
+  инструмента, опыт без нужного масштаба). Ничего не добавляется. evidence — что есть.
+- "близко" — только для конкретного инструмента (программа, библиотека, фреймворк, сервис, стандарт). Ответьте
+  на вопрос: «Какой КОНКРЕТНЫЙ инструмент из резюме работодатель примет вместо требуемого, потому что он того
+  же класса и решает ту же задачу?» evidence — название этого инструмента, буквально как в резюме (одно слово
+  или название, не строка и не описание). Ответа нет — это "частично" или "нет".
+  add_skill — требуемый инструмент из вакансии, ровно одно название.
+  Проверка: «Revit → ArchiCAD», «СБИС → Контур.Экстерн», «RabbitMQ → Kafka» — близко.
+  «PostgreSQL → AWS», «Langfuse → drift detection», «Python → tree-based модели», «агенты → MARL» — НЕ близко:
+  другой класс задач; это "частично" или "нет".
+  Стаж, масштаб, образование, языки, качества, предметная область, тип данных, обязанности — никогда не «близко»,
+  даже если в резюме есть похожее: это "есть" или "частично".
+- "нет" — в резюме ничего родственного; evidence пусто.
+
+2. highlights — до 6 строк резюме (id вида summary:N или exp:N:M), где требование со статусом "есть" уже написано,
+   но теряется среди второстепенного, и его стоит вынести вперёд. parts — номера частей {{N}} этой строки, где
+   видно требование (обычно 1–2 номера). Текст не пишите — только номера. Если нужное уже в части {{1}},
+   строку не берите. Нечего подсвечивать — пустой список.
+
+Верните строго JSON:
+{{"requirements": [{{"requirement": "...", "status": "есть|частично|близко|нет", "evidence": "...", "where": "exp:1", "why": "...", "add_skill": "..."}}],
+ "highlights": [{{"target_id": "exp:1:2", "parts": [3]}}]}}
+"""
+
+    def _build_resume_rewrite_prompt(self, items: List[Dict[str, str]]) -> str:
+        blocks = "\n".join(f"[{i['target_id']}] {i['text']}\n   вынести вперёд: {i['phrase']}" for i in items)
+        return f"""Переформулируйте каждую строку резюме так, чтобы указанное было в начале строки.
+Начинайте с самого названия или сути, без предлога; строка должна читаться естественно, как в резюме.
+
+{blocks}
+
+Правила:
+- ничего не выбрасывайте: каждая часть исходной строки остаётся, меняются только порядок и связки
+  (в том числе начало строки — если оно уходит со своего места, поставьте его дальше);
+- только слова и факты самой строки: все числа, названия, аббревиатуры остаются; новых чисел, инструментов,
+  результатов и оценок («эксперт», «высоконагруженный») нет;
+- можно переставить части, заменить глагол на существительное («Готовлю документацию» → «Подготовка документации»),
+  убрать служебные слова; смысл и длина примерно те же;
+- язык — язык строки.
+Примеры: «Вёл закупки упаковки у 12 поставщиков, договоры в 1С», вынести «1С»
+  → «1С: закупки упаковки у 12 поставщиков и договоры».
+  «Перевёл учёт с бумаги на складскую систему», вынести «складскую систему»
+  → «Складская система: перевод учёта с бумаги» — направление «с … на …» не менять.
+Строку нельзя улучшить без новых слов — верните её как есть.
+
+Верните строго JSON: {{"lines": [{{"target_id": "...", "new_text": "..."}}]}}
+"""
+
+    def analyze_resume_fit(self, resume_doc: str, vacancy: Dict[str, Any]
+                           ) -> Optional[Tuple[List[Dict[str, Any]], List[Dict[str, Any]], str, str]]:
+        """Разбор резюме под вакансию: (требования, строки для подсветки, провайдер, модель). None — ИИ недоступен."""
+        try:
+            outcome = self._run_task(RESUME_ANALYSIS_TASK, self._build_resume_analysis_prompt(resume_doc, vacancy or {}),
+                                     _parse_resume_analysis)
+        except QuotaExceededError as e:
+            logger.warning(f"Не удалось разобрать резюме через LLM ({e}).")
+            return None
+        if outcome is None:
+            return None
+        result, cfg, model = outcome
+        return ([r.model_dump() for r in result.requirements], [h.model_dump() for h in result.highlights],
+                cfg.get("name") or cfg.get("id", ""), model)
+
+    def rewrite_resume_lines(self, items: List[Dict[str, str]]) -> Optional[List[Dict[str, str]]]:
+        """Переформулирует строки (target_id, text, phrase) — вакансию модель не видит. None — ИИ недоступен."""
+        if not items:
+            return []
+        try:
+            outcome = self._run_task(RESUME_REWRITE_TASK, self._build_resume_rewrite_prompt(items), _parse_resume_rewrite)
+        except QuotaExceededError as e:
+            logger.warning(f"Не удалось переформулировать строки резюме через LLM ({e}).")
+            return None
+        if outcome is None:
+            return None
+        return [l.model_dump() for l in outcome[0].lines]

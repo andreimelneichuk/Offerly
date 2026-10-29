@@ -636,8 +636,10 @@ class HirifyClient:
             "gender": {"male": "Мужской", "female": "Женский"}.get(gender, gender),
         }
 
-    def get_resume(self, resume_id: str = None) -> Dict[str, Any]:
-        """Анкета в формате, который понимает format_hh_resume_to_text."""
+    def get_resume(self, resume_id: str = None, full: bool = False) -> Dict[str, Any]:
+        """Анкета в формате, который понимает format_hh_resume_to_text.
+
+        Для промптов опыт урезается; full=True — анкета целиком (подгонка резюме под вакансию)."""
         account = self._fetch_profile()
         profile = self._find_profile(account, resume_id)
         if not profile:
@@ -649,7 +651,8 @@ class HirifyClient:
             f"{e.get('title') or ''} — {e.get('institution_name') or ''}".strip(" —")
             for e in profile.get("educations") or []
         ]
-        languages = [f"{l.get('language')} ({l.get('level')})" for l in profile.get("languages") or [] if l.get("language")]
+        languages = [l["language"] + (f" ({l['level']})" if l.get("level") else "")
+                     for l in profile.get("languages") or [] if l.get("language")]
         if education:
             skills_text += "\nОбразование: " + "; ".join(education)
         if languages:
@@ -666,9 +669,9 @@ class HirifyClient:
                 {
                     "company": e.get("company_name") or "",
                     "position": e.get("title") or "",
-                    "description": (e.get("description") or "")[:2500],
+                    "description": (e.get("description") or "") if full else (e.get("description") or "")[:2500],
                     "period": " — ".join(x for x in (e.get("start_date"), e.get("end_date") or "по наст. время") if x),
                 }
-                for e in (profile.get("experiences") or [])[:6]
+                for e in (profile.get("experiences") or [])[:None if full else 6]
             ],
         }

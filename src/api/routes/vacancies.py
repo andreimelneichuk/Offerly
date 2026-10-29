@@ -7,15 +7,18 @@ from src.db import database
 from src.clients.browser import BrowserBusyError
 from src.clients.factory import PLATFORMS, create_client, get_platform, resume_config_key
 from src.clients.habr import HabrCareerClient
-from src.clients.hirify import ALL_SOURCE_KEYS, HirifyClient, HirifyAuthError
+from src.clients.hirify import ALL_SOURCE_KEYS, APPLYABLE_SOURCES, HirifyClient, HirifyAuthError
 from src.clients.llm import LLMAnalyzer, QuotaExceededError
 from src.pipeline.runner import load_candidate_resumes
 from src.pipeline.processing import decide_and_apply, listing_info
+from src.pipeline import resume_tailor
 from src.api.state import (
     ApplyPayload,
     MarkAppliedPayload,
     QuickApplyPayload,
     SaveDraftPayload,
+    TailoredResumePayload,
+    TailoredResumeTextPayload,
     run_in_clean_thread,
     ensure_browser_available
 )
@@ -417,6 +420,104 @@ async def generate_cover_letter_endpoint(vacancy_id: str):
     except Exception as e:
         logger.error(f"Ошибка при генерации сопроводительного письма для {vacancy_id}: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=str(e) or "Ошибка генерации письма")
+
+def _tailored_payload(saved: Dict[str, Any]) -> Dict[str, Any]:
+    data = saved["data"]
+    return {
+        "vacancy_id": saved["vacancy_id"],
+        "markdown": saved["markdown"],
+        "edited": saved["edited"],
+        "base_resume_title": data.get("base_resume_title", ""),
+        "applied": data.get("applied", []),
+        "rejected": data.get("rejected", []),
+        "coverage": data.get("coverage", []),
+        "used_ai": data.get("used_ai", False),
+        "provider": saved.get("provider"),
+        "model": saved.get("model"),
+        "created_at": saved.get("created_at"),
+    }
+
+
+def _require_external_hirify_vacancy(vacancy_id: str):
+    """Подгонка резюме — только для внешних источников Hirify: на hh и Hirify отклик уходит вашей анкетой."""
+    row = database.get_vacancy(vacancy_id)
+    if not row:
+        raise HTTPException(status_code=404, detail="Вакансия не найдена")
+    if get_platform() != "hirify" or not row["source"] or row["source"] in APPLYABLE_SOURCES:
+        raise HTTPException(status_code=400, detail="Резюме под вакансию нужно только для внешних источников Hirify")
+    return row
+
+
+@router.get("/api/vacancies/{vacancy_id}/tailored-resume")
+def get_tailored_resume(vacancy_id: str):
+    saved = database.get_tailored_resume(vacancy_id)
+    if not saved:
+        raise HTTPException(status_code=404, detail="Резюме под вакансию ещё не сгенерировано")
+    return _tailored_payload(saved)
+
+
+@router.post("/api/vacancies/{vacancy_id}/tailored-resume")
+async def generate_tailored_resume(vacancy_id: str, payload: Optional[TailoredResumePayload] = None):
+    """Правки существующего резюме под вакансию: ИИ предлагает, код проверяет и применяет."""
+    row = _require_external_hirify_vacancy(vacancy_id)
+    force = bool(payload and payload.force)
+
+    def _do_generate():
+        client = create_client()
+        try:
+            resume_id = _target_resume_id(row["applied_resume_id"])
+            resume = client.get_resume(resume_id, full=True)
+            if not resume:
+                raise HTTPException(status_code=400, detail=RESUME_NOT_FOUND)
+            doc = resume_tailor.build_document(resume)
+            base_hash = resume_tailor.document_hash(doc)
+            saved = database.get_tailored_resume(vacancy_id)
+            if saved and not force and saved["base_hash"] == base_hash:
+                return _tailored_payload(saved)
+
+            details = client.get_vacancy_details(vacancy_id) or {}
+            if not details.get("title"):
+                details = {"title": row["title"], "company": row["company"], "description": "", "skills": []}
+
+            ai = resume_tailor.tailor_with_ai(doc, details, LLMAnalyzer())
+            if ai:
+                result, applied, rejected, provider, model = (ai["document"], ai["applied"], ai["rejected"],
+                                                              ai["provider"], ai["model"])
+            else:
+                result, applied, rejected = resume_tailor.apply_edits(doc, resume_tailor.heuristic_edits(doc, details), details)
+                provider = model = None
+            data = {
+                "base_resume_title": resume.get("title", ""),
+                "applied": applied,
+                "rejected": rejected,
+                "coverage": resume_tailor.coverage(doc, applied, details),
+                "used_ai": ai is not None,
+                "document": result,
+            }
+            database.save_tailored_resume(vacancy_id, resume_id, base_hash, data,
+                                          resume_tailor.render_markdown(result), provider, model)
+            logger.info(f"Резюме под вакансию {vacancy_id}: принято правок {len(applied)}, отклонено {len(rejected)}.")
+            return _tailored_payload(database.get_tailored_resume(vacancy_id))
+        finally:
+            client.stop()
+
+    try:
+        return await run_in_clean_thread(_do_generate)
+    except (HTTPException, BrowserBusyError):
+        raise
+    except HirifyAuthError as e:
+        raise HTTPException(status_code=401, detail=str(e))
+    except Exception as e:
+        logger.error(f"Ошибка подгонки резюме под вакансию {vacancy_id}: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=str(e) or "Ошибка генерации резюме")
+
+
+@router.put("/api/vacancies/{vacancy_id}/tailored-resume")
+def save_tailored_resume_text(vacancy_id: str, payload: TailoredResumeTextPayload):
+    if not database.update_tailored_resume_markdown(vacancy_id, payload.markdown):
+        raise HTTPException(status_code=404, detail="Резюме под вакансию ещё не сгенерировано")
+    return {"status": "ok"}
+
 
 @router.post("/api/vacancies/{vacancy_id}/save-draft")
 def save_vacancy_draft(vacancy_id: str, payload: SaveDraftPayload):

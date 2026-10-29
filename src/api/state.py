@@ -158,6 +158,14 @@ class ApplyPayload(BaseModel):
     cover_letter: str
     answers: Optional[Dict[str, Any]] = None
 
+class TailoredResumePayload(BaseModel):
+    force: bool = False
+
+
+class TailoredResumeTextPayload(BaseModel):
+    markdown: str
+
+
 class SaveDraftPayload(BaseModel):
     cover_letter: str
     answers: Optional[Dict[str, Any]] = None

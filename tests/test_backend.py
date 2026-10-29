@@ -1314,5 +1314,66 @@ class TestHirifySourceFilter(unittest.TestCase):
         with patch("src.api.routes.vacancies.get_platform", return_value="hh"):
             self.assertNotIn("source_counts", self.client.get("/api/jobs").json())
 
+class TestTailoredResumeApi(unittest.TestCase):
+    """Резюме под вакансию: только внешние источники Hirify, правки проверяются, результат кэшируется."""
+
+    def setUp(self):
+        from tests.test_resume_tailor import RESUME, VACANCY
+        database.DB_PATH = TEST_DB_PATH
+        if os.path.exists(TEST_DB_PATH):
+            os.remove(TEST_DB_PATH)
+        database.init_db()
+        database.save_vacancy("hirify_1", "Python Backend", "Acme", "new", 80, source="telegram")
+        database.save_vacancy("hirify_2", "Python Backend", "Acme", "new", 80, source="hh")
+        self.hirify = MagicMock()
+        self.hirify.get_resume.return_value = RESUME
+        self.hirify.get_vacancy_details.return_value = VACANCY
+        self.analysis = ([{"requirement": "Kafka", "status": "близко", "evidence": "RabbitMQ", "add_skill": "Kafka"},
+                          {"requirement": "FastAPI", "status": "есть", "evidence": "exp:2:1", "where": "exp:2"}],
+                         [{"target_id": "exp:2:2", "parts": [2]}], "Gemini", "gemini-test")
+        self.client = TestClient(app, base_url="http://127.0.0.1", headers={TOKEN_HEADER: API_TOKEN})
+        self.patches = [patch("src.api.routes.vacancies.get_platform", return_value="hirify"),
+                        patch("src.api.routes.vacancies.create_client", return_value=self.hirify),
+                        patch("src.api.routes.vacancies.LLMAnalyzer.analyze_resume_fit", return_value=self.analysis),
+                        patch("src.api.routes.vacancies.LLMAnalyzer.rewrite_resume_lines",
+                              return_value=[{"target_id": "exp:2:2", "new_text": "Снизил latency на 90%"}])]
+        for p in self.patches:
+            p.start()
+
+    def tearDown(self):
+        for p in self.patches:
+            p.stop()
+        if os.path.exists(TEST_DB_PATH):
+            os.remove(TEST_DB_PATH)
+
+    def test_generate_cache_and_edit(self):
+        res = self.client.post("/api/vacancies/hirify_1/tailored-resume", json={})
+        self.assertEqual(res.status_code, 200, res.text)
+        data = res.json()
+        self.assertEqual([e["op"] for e in data["applied"]], ["move", "add_skill"])
+        self.assertEqual(data["rejected"][0]["reject_reason"], "число 90 не встречается в исходной строке")
+        self.assertTrue(data["used_ai"])
+        self.assertLess(data["markdown"].index("PayCo"), data["markdown"].index("WebStudio"))
+        self.assertIn("Kafka", data["markdown"])
+
+        with patch("src.api.routes.vacancies.LLMAnalyzer.analyze_resume_fit") as llm:
+            self.client.post("/api/vacancies/hirify_1/tailored-resume", json={})
+            llm.assert_not_called()
+
+        self.assertEqual(self.client.put("/api/vacancies/hirify_1/tailored-resume", json={"markdown": "# своё"}).status_code, 200)
+        saved = self.client.get("/api/vacancies/hirify_1/tailored-resume").json()
+        self.assertEqual(saved["markdown"], "# своё")
+        self.assertTrue(saved["edited"])
+
+    def test_applyable_source_rejected(self):
+        self.assertEqual(self.client.post("/api/vacancies/hirify_2/tailored-resume", json={}).status_code, 400)
+
+    def test_heuristic_without_ai(self):
+        with patch("src.api.routes.vacancies.LLMAnalyzer.analyze_resume_fit", return_value=None):
+            data = self.client.post("/api/vacancies/hirify_1/tailored-resume", json={"force": True}).json()
+        self.assertFalse(data["used_ai"])
+        self.assertEqual(data["applied"][0]["target_id"], "exp:2")
+
+
 if __name__ == "__main__":
     unittest.main()

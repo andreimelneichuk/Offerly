@@ -11,7 +11,7 @@
     <link rel="shortcut icon" href="/static/favicon.ico">
     <link rel="apple-touch-icon" href="/static/icon.png">
     <link rel="stylesheet" href="/static/index.css?v=49">
-    <link rel="stylesheet" href="/static/theme.css?v=19">
+    <link rel="stylesheet" href="/static/theme.css?v=20">
     <script>
         // Тема и площадка выставляются до отрисовки, чтобы не мигали цвета
         (function () {
@@ -415,6 +415,24 @@
                                     <p class="text-muted subtext">Вы можете скорректировать текст письма перед отправкой.</p>
                                     <textarea id="modal-cover-letter-input" rows="8"></textarea>
                                 </div></div>
+                            </div>
+                        </div>
+
+                        <!-- Резюме под вакансию: только внешние источники Hirify, где отклик уходит не анкетой -->
+                        <div id="modal-resume-panel" class="acc-panel hide">
+                            <div class="acc-head">
+                                <button type="button" class="acc-toggle" id="modal-resume-toggle">
+                                    <span class="acc-title"><svg class="ic" aria-hidden="true"><use href="#i-file"/></svg> Резюме под вакансию</span>
+                                    <span class="acc-preview" id="modal-resume-preview"></span>
+                                    <span class="acc-chevron" aria-hidden="true">▾</span>
+                                </button>
+                                <button id="modal-generate-resume-btn" type="button" class="btn btn-secondary acc-action" title="Подогнать ваше резюме под вакансию: правки строк, порядок блоков, смежные навыки">
+                                    <span id="modal-generate-resume-icon"><svg class="ic" aria-hidden="true"><use href="#i-sparkles"/></svg></span>
+                                    <span id="modal-generate-resume-text">Сгенерировать резюме</span>
+                                </button>
+                            </div>
+                            <div class="acc-body">
+                                <div class="acc-inner"><div class="acc-pad" id="modal-resume-content"></div></div>
                             </div>
                         </div>
 
@@ -826,6 +844,6 @@
     <!-- Контейнер для Toast-уведомлений -->
     <div id="toast-container" class="toast-container"></div>
 
-    <script src="/static/index.js?v=76"></script>
+    <script src="/static/index.js?v=77"></script>
 </body>
 </html>

@@ -395,6 +395,19 @@ def init_db():
         )
     """)
     cursor.execute("""
+        CREATE TABLE IF NOT EXISTS tailored_resumes (
+            vacancy_id TEXT PRIMARY KEY,
+            base_resume_id TEXT NOT NULL,
+            base_hash TEXT NOT NULL,
+            data_json TEXT NOT NULL,
+            markdown TEXT NOT NULL,
+            edited BOOLEAN DEFAULT 0,
+            provider TEXT,
+            model TEXT,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+    """)
+    cursor.execute("""
         CREATE TABLE IF NOT EXISTS provider_models (
             id TEXT PRIMARY KEY,
             provider TEXT NOT NULL,
@@ -865,6 +878,38 @@ def get_vacancy(vacancy_id: str):
     row = cursor.fetchone()
     conn.close()
     return row
+
+def save_tailored_resume(vacancy_id: str, base_resume_id: str, base_hash: str, data: Dict[str, Any],
+                         markdown: str, provider: Optional[str] = None, model: Optional[str] = None):
+    """Сохраняет резюме, подогнанное под вакансию (перезаписывает прошлую версию)."""
+    conn = _connect()
+    conn.execute(
+        "INSERT OR REPLACE INTO tailored_resumes (vacancy_id, base_resume_id, base_hash, data_json, markdown, edited, provider, model, created_at) "
+        "VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?)",
+        (vacancy_id, base_resume_id or "", base_hash, json.dumps(data, ensure_ascii=False), markdown, provider, model,
+         datetime.now().strftime("%Y-%m-%d %H:%M:%S")))
+    conn.commit()
+    conn.close()
+
+
+def get_tailored_resume(vacancy_id: str) -> Optional[Dict[str, Any]]:
+    conn = _connect()
+    conn.row_factory = sqlite3.Row
+    row = conn.execute("SELECT * FROM tailored_resumes WHERE vacancy_id = ?", (vacancy_id,)).fetchone()
+    conn.close()
+    if not row:
+        return None
+    return {**dict(row), "data": json.loads(row["data_json"]), "edited": bool(row["edited"])}
+
+
+def update_tailored_resume_markdown(vacancy_id: str, markdown: str) -> bool:
+    """Ручные правки пользователя поверх сгенерированного текста."""
+    conn = _connect()
+    cursor = conn.execute("UPDATE tailored_resumes SET markdown = ?, edited = 1 WHERE vacancy_id = ?", (markdown, vacancy_id))
+    conn.commit()
+    conn.close()
+    return cursor.rowcount > 0
+
 
 def set_config_value(key: str, value: str):
     """Сохраняет или обновляет значение конфигурации (например, токены)."""

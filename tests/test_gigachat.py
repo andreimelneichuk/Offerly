@@ -1,5 +1,6 @@
 """GigaChat: обмен Authorization key на Access token, кеш токена на 30 минут, повтор при 401,
 неверный ключ и проверка TLS по сертификату НУЦ Минцифры."""
+import json
 import os
 import sys
 import time
@@ -45,6 +46,8 @@ class GigaChatTests(unittest.TestCase):
         self.assertEqual(chat_call.args[0], "https://api.giga.chat/v1/chat/completions")
         self.assertEqual(chat_call.kwargs["headers"]["Authorization"], "Bearer tok-1")
         self.assertNotIn("response_format", chat_call.kwargs["json"])
+        self.assertEqual(chat_call.kwargs["json"]["function_call"], {"name": "submit_result"})
+        self.assertNotIn("$defs", json.dumps(chat_call.kwargs["json"]["functions"]))
         self.assertEqual(chat_call.kwargs["verify"], GIGACHAT_CA_BUNDLE)
         self.assertEqual(post.call_count, 3)  # второй запрос взял токен из кеша
 
@@ -61,6 +64,15 @@ class GigaChatTests(unittest.TestCase):
             text = self.llm._send(CFG, AUTH_KEY, "GigaChat-2-Pro", "привет", ANALYSIS_TASK)
         self.assertEqual(text, '{"a": 1}')
         self.assertEqual(post.call_args_list[2].kwargs["headers"]["Authorization"], "Bearer fresh")
+
+    def test_function_call_arguments_returned_as_json(self):
+        resp = MagicMock(status_code=200)
+        resp.json.return_value = {"choices": [{"message": {"content": "", "function_call": {
+            "name": "submit_result", "arguments": {"lines": [{"target_id": "exp:1:1", "new_text": "x"}]}}}}]}
+        LLMAnalyzer._gigachat_tokens[AUTH_KEY] = ("tok", time.time() + 1000)
+        with patch("src.clients.llm.requests.post", return_value=resp):
+            text = self.llm._send(CFG, AUTH_KEY, "GigaChat-2", "привет", ANALYSIS_TASK)
+        self.assertEqual(json.loads(text)["lines"][0]["target_id"], "exp:1:1")
 
     def test_undecodable_key_is_auth_error(self):
         bad = oauth_response("", status_code=400, text='{"code":4,"message":"Can\'t decode \'Authorization\' header"}')
