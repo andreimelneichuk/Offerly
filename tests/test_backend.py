@@ -1377,6 +1377,33 @@ class TestTailoredResumeApi(unittest.TestCase):
         self.assertTrue(res.json()["path"].endswith(".pdf"))
         self.assertEqual(str(path), res.json()["path"])
 
+    def test_questions_then_answers_are_remembered(self):
+        reqs = [{"requirement": "Kubernetes", "status": "нет", "where": "exp:2", "question": "Деплоили в Kubernetes?"}]
+        with patch("src.api.routes.vacancies.LLMAnalyzer.analyze_resume_fit", return_value=(reqs, [], "G", "m")):
+            data = self.client.post("/api/vacancies/hirify_1/tailored-resume", json={}).json()
+        self.assertEqual(data["status"], "questions")
+        self.assertEqual(data["questions"][0]["where"], "exp:2")
+        self.assertEqual([b["id"] for b in data["blocks"]], ["exp:1", "exp:2"])
+        self.assertIsNone(database.get_tailored_resume("hirify_1"))  # пока вопросы — ничего не сохраняем
+
+        answered = [{**reqs[0], "status": "есть", "evidence": "fact:1", "question": ""}]
+        answer = {"requirement": "Kubernetes", "question": "Деплоили в Kubernetes?", "answer": "Деплоил сервис платежей",
+                  "has_experience": True, "where": "exp:2"}
+        with patch("src.api.routes.vacancies.LLMAnalyzer.analyze_resume_fit", return_value=(answered, [], "G", "m")) as llm, \
+                patch("src.api.routes.vacancies.LLMAnalyzer.phrase_resume_facts",
+                      return_value=[{"target_id": "fact:1", "new_text": "Деплой сервиса платежей"}]):
+            data = self.client.post("/api/vacancies/hirify_1/tailored-resume", json={"answers": [answer]}).json()
+        self.assertIn("[fact:1]", llm.call_args.args[2])
+        self.assertIn("- Деплой сервиса платежей", data["markdown"])
+        self.assertEqual(self.client.get("/api/resume-facts").json()["facts"][0]["answer"], "Деплоил сервис платежей")
+
+        # Ответ запомнен: в следующий раз тот же вопрос не задаётся
+        with patch("src.api.routes.vacancies.LLMAnalyzer.analyze_resume_fit", return_value=(reqs, [], "G", "m")):
+            data = self.client.post("/api/vacancies/hirify_1/tailored-resume", json={"force": True}).json()
+        self.assertNotIn("status", data)
+        self.assertEqual(self.client.delete("/api/resume-facts", params={"key": "kubernetes"}).status_code, 200)
+        self.assertEqual(self.client.get("/api/resume-facts").json()["facts"], [])
+
     def test_applyable_source_rejected(self):
         self.assertEqual(self.client.post("/api/vacancies/hirify_2/tailored-resume", json={}).status_code, 400)
 

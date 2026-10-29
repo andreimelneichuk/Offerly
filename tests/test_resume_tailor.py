@@ -107,7 +107,7 @@ class TestResumeTailor(unittest.TestCase):
         rewrite_calls = []
 
         class FakeAnalyzer:
-            def analyze_resume_fit(self, doc, vacancy):
+            def analyze_resume_fit(self, doc, vacancy, facts=""):
                 return ([{"requirement": "Брокер Kafka", "status": "близко", "evidence": "RabbitMQ", "add_skill": "Kafka"},
                          {"requirement": "Kubernetes", "status": "нет", "evidence": ""},
                          {"requirement": "FastAPI", "status": "есть", "evidence": "exp:2:1", "where": "exp:2"}],
@@ -187,9 +187,71 @@ class TestReplaceFacts(unittest.TestCase):
         self.assertIsNone(rt._check_replace({"new_text": "PostgreSQL: перевод отчётов с Oracle"}, line, []))
 
 
+    def test_skill_list_lines_are_not_rewritten(self):
+        self.assertTrue(rt.SKILL_LIST_RE.match("LLM и агенты: LangChain, LangGraph, MCP, OpenAI API"))
+        self.assertFalse(rt.SKILL_LIST_RE.match("Гибридный RAG: Hit@5 с ~40% до ~60% на наборе из 1 000 запросов"))
+
     def test_punctuation_only_rewrite_is_not_an_edit(self):
         line = {"text": "Разработал AI-агентов. Внедрил RAG", "heading": False}
         self.assertEqual(rt._check_replace({"new_text": "Разработал AI-агентов; внедрил RAG"}, line, []), "текст не изменился")
+
+
+class TestResumeFacts(unittest.TestCase):
+    """Уточняющие вопросы: о правдоподобном опыте спрашиваем, ответы становятся строками резюме словами кандидата."""
+
+    def setUp(self):
+        self.doc = rt.build_document(RESUME)
+        self.reqs = [{"requirement": "Kubernetes", "status": "нет", "where": "exp:2",
+                      "question": "Деплоили ли сервисы платежей в Kubernetes?"},
+                     {"requirement": "Kafka", "status": "есть", "question": "Работали с Kafka?"},
+                     {"requirement": "Go", "status": "нет", "question": ""}]
+
+    def test_questions_skip_answered_and_present_requirements(self):
+        questions = rt.pending_questions(self.doc, self.reqs, [])
+        self.assertEqual(questions, [{"requirement": "Kubernetes", "question": "Деплоили ли сервисы платежей в Kubernetes?",
+                                      "where": "exp:2"}])
+        self.assertEqual(rt.pending_questions(self.doc, self.reqs, [{"requirement": "kubernetes", "has_experience": False}]), [])
+
+    def test_answer_becomes_line_in_its_place_of_work(self):
+        facts = [{"requirement": "Kubernetes", "answer": "да, сам писал манифесты для сервиса платежей",
+                  "has_experience": True, "where_id": "exp:2"}]
+        self.assertIn("[fact:1]", rt.facts_for_prompt(facts))
+
+        class FakeAnalyzer:
+            def phrase_resume_facts(self, items):
+                return [{"target_id": "1", "new_text": "Kubernetes-манифесты для сервиса платежей"}]  # id без префикса
+
+        reqs = [{"requirement": "Kubernetes", "status": "есть", "evidence": "fact:1"}]
+        edits = rt.fact_edits(self.doc, reqs, facts, FakeAnalyzer())
+        result, applied, rejected = rt.apply_edits(self.doc, edits, VACANCY, reqs)
+        self.assertEqual(([e["op"] for e in applied], rejected), (["add_line", "add_skill"], []))
+        block = rt._section(result, "experience")["blocks"][1]
+        self.assertEqual(block["lines"][-1], {"id": "fact:1", "text": "Kubernetes-манифесты для сервиса платежей", "heading": False})
+        self.assertIn("Kubernetes", rt._section(result, "skills")["skills"])
+        self.assertEqual(rt.coverage(result, applied, VACANCY, reqs)[0]["evidence"], "Kubernetes-манифесты для сервиса платежей")
+
+    def test_answer_line_cannot_add_facts(self):
+        edit = {"op": "add_line", "target_id": "exp:2", "answer": "да, деплоил в кубер",
+                "new_text": "Деплой 12 сервисов в Kubernetes"}
+        _, applied, rejected = rt.apply_edits(self.doc, [edit], VACANCY)
+        self.assertEqual(applied, [])
+        self.assertIn("12", rejected[0]["reject_reason"])
+
+    def test_without_ai_the_answer_is_used_verbatim(self):
+        class Offline:
+            def phrase_resume_facts(self, items):
+                return None
+        facts = [{"requirement": "Kubernetes", "answer": "Деплоил сервисы", "has_experience": True, "where_id": ""}]
+        edits = rt.fact_edits(self.doc, [{"requirement": "Kubernetes", "status": "есть"}], facts, Offline())
+        self.assertEqual((edits[0]["target_id"], edits[0]["new_text"]), ("summary", "Деплоил сервисы"))
+
+    def test_summary_subsections_go_after_experience(self):
+        resume = {**RESUME, "skills": "Пишу бэкенд.\nПроекты:\nБот для заказов\nОбразование:\nМГУ"}
+        md = rt.render_markdown(rt.build_document(resume))
+        self.assertLess(md.index("## О себе"), md.index("## Опыт работы"))
+        self.assertLess(md.index("## Опыт работы"), md.index("## Проекты"))
+        self.assertLess(md.index("## Проекты"), md.index("## Образование"))
+        self.assertIn("- Бот для заказов", md)
 
 
 class TestCoverage(unittest.TestCase):
@@ -238,7 +300,7 @@ class TestHtmlResume(unittest.TestCase):
         summary = [(l["text"], l["heading"]) for l in doc["sections"][0]["lines"]]
         self.assertEqual(summary, [("Кратко о себе.", False), ("Пункт «один»", False), ("Пункт два", False),
                                    ("Проекты", True), ("AgentLab", False)])
-        exp = [(l["text"], l["heading"]) for l in doc["sections"][2]["blocks"][0]["lines"]]
+        exp = [(l["text"], l["heading"]) for l in rt._section(doc, "experience")["blocks"][0]["lines"]]
         self.assertEqual(exp, [("Продукт.", False), ("RAG", True), ("Собрал пайплайн", False)])
         md = rt.render_markdown(doc)
         self.assertIn("**RAG**\n- Собрал пайплайн", md)

@@ -646,15 +646,18 @@ class HirifyClient:
             return {}
         first, _, last = (account.get("name") or "").partition(" ")
         gender = profile.get("gender") or ""
-        skills_text = "\n".join(t for t in (profile.get("summary"), profile.get("skills_description")) if t)
+        # Подзаголовки разделяют части анкеты: иначе группы технологий и образование читаются как продолжение
+        # последнего подраздела «О себе» (например, «Проектов»)
+        skills_text = "\n".join(t for t in (profile.get("summary"),
+                                             profile.get("skills_description") and "Технологии:\n" + profile["skills_description"]) if t)
         education = [
             f"{e.get('title') or ''} — {e.get('institution_name') or ''}".strip(" —")
             for e in profile.get("educations") or []
         ]
-        languages = [l["language"] + (f" ({l['level']})" if l.get("level") else "")
+        languages = [l["language"] + (f" ({l['level']})" if l.get("level") not in (None, "", "None") else "")
                      for l in profile.get("languages") or [] if l.get("language")]
         if education:
-            skills_text += "\nОбразование: " + "; ".join(education)
+            skills_text += "\nОбразование:\n" + "\n".join(education)
         if languages:
             skills_text += "\nЯзыки: " + ", ".join(languages)
         return {

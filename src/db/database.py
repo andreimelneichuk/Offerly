@@ -408,6 +408,17 @@ def init_db():
         )
     """)
     cursor.execute("""
+        CREATE TABLE IF NOT EXISTS resume_facts (
+            key TEXT PRIMARY KEY,
+            requirement TEXT NOT NULL,
+            question TEXT NOT NULL,
+            answer TEXT NOT NULL,
+            has_experience BOOLEAN DEFAULT 0,
+            where_id TEXT,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+    """)
+    cursor.execute("""
         CREATE TABLE IF NOT EXISTS provider_models (
             id TEXT PRIMARY KEY,
             provider TEXT NOT NULL,
@@ -906,6 +917,38 @@ def update_tailored_resume_markdown(vacancy_id: str, markdown: str) -> bool:
     """Ручные правки пользователя поверх сгенерированного текста."""
     conn = _connect()
     cursor = conn.execute("UPDATE tailored_resumes SET markdown = ?, edited = 1 WHERE vacancy_id = ?", (markdown, vacancy_id))
+    conn.commit()
+    conn.close()
+    return cursor.rowcount > 0
+
+
+def resume_fact_key(requirement: str) -> str:
+    return " ".join(str(requirement or "").casefold().split())
+
+
+def get_resume_facts() -> List[Dict[str, Any]]:
+    """Ответы кандидата на уточняющие вопросы при подгонке резюме: опыт, который был, но не указан."""
+    conn = _connect()
+    conn.row_factory = sqlite3.Row
+    rows = conn.execute("SELECT * FROM resume_facts ORDER BY updated_at ASC").fetchall()
+    conn.close()
+    return [{**dict(r), "has_experience": bool(r["has_experience"])} for r in rows]
+
+
+def save_resume_fact(requirement: str, question: str, answer: str, has_experience: bool, where_id: str = ""):
+    conn = _connect()
+    conn.execute(
+        "INSERT OR REPLACE INTO resume_facts (key, requirement, question, answer, has_experience, where_id, updated_at) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?)",
+        (resume_fact_key(requirement), requirement, question or "", answer or "", int(bool(has_experience)), where_id or "",
+         datetime.now().strftime("%Y-%m-%d %H:%M:%S")))
+    conn.commit()
+    conn.close()
+
+
+def delete_resume_fact(key: str) -> bool:
+    conn = _connect()
+    cursor = conn.execute("DELETE FROM resume_facts WHERE key = ?", (key,))
     conn.commit()
     conn.close()
     return cursor.rowcount > 0

@@ -158,8 +158,18 @@ class ApplyPayload(BaseModel):
     cover_letter: str
     answers: Optional[Dict[str, Any]] = None
 
+class ResumeFactAnswer(BaseModel):
+    requirement: str
+    question: str = ""
+    answer: str = ""
+    has_experience: bool = False
+    where: str = ""
+
+
 class TailoredResumePayload(BaseModel):
     force: bool = False
+    answers: List[ResumeFactAnswer] = []  # ответы на уточняющие вопросы — сохраняются и больше не задаются
+    skip_questions: bool = False
 
 
 class TailoredResumeTextPayload(BaseModel):

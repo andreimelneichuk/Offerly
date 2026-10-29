@@ -3957,6 +3957,135 @@ function renderResumeDiff(before, after) {
     ).join("");
 }
 
+// Уточняющие вопросы перед генерацией: опыт, который по резюме правдоподобен, но не написан
+function renderResumeQuestions(container, payload) {
+    const places = [{ id: "", header: "О себе" }, ...(payload.blocks || [])];
+    container.innerHTML = `
+        <p class="tr-note rq-intro">Прежде чем править резюме, ИИ хочет уточнить: по резюме этот опыт у вас может быть, но он не написан.
+        Ответы запомнятся и больше не будут спрашиваться — они попадут в резюме вашими словами, без приукрашивания.</p>
+        ${(payload.questions || []).map((q, i) => `
+            <div class="rq-item" data-index="${i}">
+                <div class="rq-req">${escapeHtml(q.requirement)}</div>
+                <div class="rq-question">${escapeHtml(q.question)}</div>
+                <div class="tr-view-switch rq-choice">
+                    <button type="button" class="tr-view" data-choice="yes">Было</button>
+                    <button type="button" class="tr-view" data-choice="no">Не было</button>
+                    <button type="button" class="tr-view active" data-choice="skip">Пропустить</button>
+                </div>
+                <div class="rq-details" hidden>
+                    <textarea rows="2" placeholder="Где и что именно делали — эти слова попадут в резюме"></textarea>
+                    <label class="rq-where">Куда добавить
+                        <select>${places.map(p => `<option value="${escapeHtml(p.id)}"${p.id === q.where ? " selected" : ""}>${escapeHtml(p.header)}</option>`).join("")}</select>
+                    </label>
+                </div>
+            </div>`).join("")}`;
+    container.querySelectorAll(".rq-item").forEach(item => {
+        item.querySelectorAll("[data-choice]").forEach(btn => btn.onclick = () => {
+            item.querySelectorAll("[data-choice]").forEach(b => b.classList.toggle("active", b === btn));
+            item.querySelector(".rq-details").hidden = btn.dataset.choice !== "yes";
+            if (btn.dataset.choice === "yes") item.querySelector("textarea").focus();
+        });
+    });
+    // Пропущенные и «было» без описания не сохраняем — их спросят в следующий раз
+    return () => [...container.querySelectorAll(".rq-item")].map(item => {
+        const q = payload.questions[+item.dataset.index];
+        const choice = item.querySelector("[data-choice].active").dataset.choice;
+        const answer = item.querySelector("textarea").value.trim();
+        if (choice === "skip" || (choice === "yes" && !answer)) return null;
+        return { requirement: q.requirement, question: q.question, answer: choice === "yes" ? answer : "",
+                 has_experience: choice === "yes", where: item.querySelector("select").value };
+    }).filter(Boolean);
+}
+
+async function renderResumeFacts() {
+    const box = document.getElementById("resume-modal-facts");
+    const list = document.getElementById("resume-modal-facts-list");
+    let facts = [];
+    try { facts = (await (await fetch("/api/resume-facts")).json()).facts || []; } catch (e) { /* список не критичен */ }
+    box.hidden = !facts.length;
+    document.getElementById("resume-modal-facts-title").textContent = `Ваши ответы на уточняющие вопросы: ${facts.length}`;
+    list.innerHTML = facts.map(f => `
+        <div class="tr-fact">
+            <div><b>${escapeHtml(f.requirement)}</b> — ${f.has_experience ? escapeHtml(f.answer) : '<span class="tr-note">не было</span>'}</div>
+            <button type="button" class="btn btn-secondary btn-sm" data-key="${escapeHtml(f.key)}" title="Забыть ответ — вопрос зададут снова">${ic("trash")}</button>
+        </div>`).join("");
+    list.querySelectorAll("[data-key]").forEach(btn => btn.onclick = async () => {
+        await fetch(`/api/resume-facts?key=${encodeURIComponent(btn.dataset.key)}`, { method: "DELETE" });
+        renderResumeFacts();
+    });
+}
+
+// Отдельное окно резюме под вакансию: генерация → (вопросы) → правки и итоговый текст
+function openResumeModal(job, data, onChange, autostart = false) {
+    const modal = document.getElementById("resume-modal");
+    const content = document.getElementById("resume-modal-content");
+    const genBtn = document.getElementById("resume-modal-generate-btn");
+    const genIcon = document.getElementById("resume-modal-generate-icon");
+    const genText = document.getElementById("resume-modal-generate-text");
+    const status = document.getElementById("resume-modal-status");
+    const session = String(Date.now());
+    modal.dataset.session = session;
+    document.getElementById("resume-modal-subtitle").textContent = [job.title, job.company].filter(Boolean).join(" · ");
+    let current = data;
+    let collectAnswers = null;
+
+    const setIdle = () => {
+        genBtn.disabled = false;
+        genIcon.innerHTML = ic(collectAnswers ? "check-circle" : current ? "refresh" : "sparkles");
+        genText.textContent = collectAnswers ? "Учесть ответы и сгенерировать" : current ? "Сгенерировать заново" : "Сгенерировать";
+        status.textContent = collectAnswers ? "Пропущенные вопросы не сохраняются" : current?.provider ? `${current.provider} · ${current.model || ""}` : "";
+    };
+    const showResult = (res) => {
+        current = res;
+        collectAnswers = null;
+        renderTailoredResume(content, res, job.id);
+        onChange(res);
+        setIdle();
+    };
+    const run = async (body) => {
+        genBtn.disabled = true;
+        genIcon.innerHTML = '<span class="loader"></span>';
+        genText.textContent = "Генерирую…";
+        status.textContent = body.answers ? "Учитываю ваши ответы и правлю резюме" : "ИИ разбирает требования вакансии";
+        try {
+            const res = await fetch(`/api/vacancies/${job.id}/tailored-resume`, {
+                method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body)
+            });
+            const out = await res.json().catch(() => ({}));
+            if (modal.dataset.session !== session) return;
+            if (!res.ok) throw new Error(out.detail || res.status);
+            if (out.status === "questions") {
+                collectAnswers = renderResumeQuestions(content, out);
+                setIdle();
+            } else {
+                showResult(out);
+            }
+            renderResumeFacts();
+        } catch (e) {
+            if (modal.dataset.session !== session) return;
+            showToast("Не удалось сгенерировать резюме: " + e.message, "error");
+            setIdle();
+        }
+    };
+    genBtn.onclick = () => {
+        if (collectAnswers) {
+            const answers = collectAnswers();
+            run(answers.length ? { answers } : { force: true, skip_questions: true });
+        } else {
+            run({ force: !!current });
+        }
+    };
+    document.getElementById("resume-modal-close-btn").onclick = () => modal.classList.add("hide");
+
+    if (current) renderTailoredResume(content, current, job.id);
+    else content.innerHTML = `<p class="tr-note">ИИ разберёт требования вакансии и спросит про опыт, который у вас может быть, но не написан.
+        Потом аккуратно поправит существующее резюме: вынесет нужное вперёд, переставит места работы, добавит смежные навыки — без приписанного опыта.</p>`;
+    setIdle();
+    renderResumeFacts();
+    modal.classList.remove("hide");
+    if (autostart) genBtn.click();
+}
+
 function renderTailoredResume(container, data, jobId) {
     const covIcon = { ok: "check-circle", partial: "help", adjacent: "link", missing: "x-circle" };
     const covLabel = { ok: "есть", partial: "частично", adjacent: "смежный навык", missing: "нет" };
@@ -3971,8 +4100,10 @@ function renderTailoredResume(container, data, jobId) {
             body = (e.old_text ? `<div class="tr-old">${escapeHtml(e.old_text)}</div>` : "") + `<div class="tr-new">${escapeHtml(e.new_text || "")}</div>`;
         } else if (e.op === "move") {
             body = `<div class="tr-new">${ic("layers")}«${escapeHtml(e.title || e.target_id)}» — на ${e.position} место</div>`;
+        } else if (e.op === "add_line") {
+            body = `<div class="tr-answer">Ваш ответ: ${escapeHtml(e.answer || "")}</div><div class="tr-new">${ic("plus")}${escapeHtml(e.new_text || "")}</div>`;
         } else {
-            body = `<div class="tr-new">${ic("plus")}Навык ${escapeHtml(e.skill || "")}${e.adjacent_to ? ` — смежный с ${escapeHtml(e.adjacent_to)}` : ""}</div>`;
+            body = `<div class="tr-new">${ic("plus")}Навык ${escapeHtml(e.skill || "")}${e.adjacent_to && !e.fact ? ` — смежный с ${escapeHtml(e.adjacent_to)}` : ""}</div>`;
         }
         const reason = rejected ? `Отклонено: ${e.reject_reason}` : e.reason;
         return `<div class="tr-edit ${escapeHtml(e.op || "")}${rejected ? " rejected" : ""}">${body}${reason ? `<div class="tr-reason">${escapeHtml(reason)}</div>` : ""}</div>`;
@@ -4270,7 +4401,6 @@ function openModal(job) {
     const letterPanel = document.getElementById("modal-letter-panel");
     const reasoningPanel = document.getElementById("modal-reasoning-panel");
     const resumePanel = document.getElementById("modal-resume-panel");
-    const resumeContent = document.getElementById("modal-resume-content");
     const resumeToggle = document.getElementById("modal-resume-toggle");
     const genResumeBtn = document.getElementById("modal-generate-resume-btn");
     const genResumeText = document.getElementById("modal-generate-resume-text");
@@ -4279,7 +4409,6 @@ function openModal(job) {
     const showResume = needsTailoredResume(job);
     let tailoredResume = null;
     if (resumePanel) resumePanel.classList.toggle("hide", !showResume);
-    if (resumeContent) resumeContent.innerHTML = "";
     const questionsPanel = qContainer;
     const questionsToggle = document.getElementById("modal-questions-toggle");
     const questionsPreview = document.getElementById("modal-questions-preview");
@@ -4292,7 +4421,6 @@ function openModal(job) {
     const contentPanels = () => [
         hasQuestions ? questionsPanel : null,
         textarea.value.trim() ? letterPanel : null,
-        showResume && tailoredResume ? resumePanel : null,
         reasoningPanel
     ].filter(Boolean);
     const allFit = () => {
@@ -4316,7 +4444,7 @@ function openModal(job) {
         if (letterPreview) letterPreview.textContent = oneLine(textarea.value);
         if (reasoningPreview) reasoningPreview.textContent = oneLine(job.reasoning);
         if (resumePreview) {
-            resumePreview.textContent = tailoredResume ? `Правок: ${(tailoredResume.applied || []).length}` : "";
+            resumePreview.textContent = tailoredResume ? `Правок: ${(tailoredResume.applied || []).length}` : "Ещё не создано";
         }
         if (questionsPreview) {
             questionsPreview.textContent = needsInputCount > 0
@@ -4331,8 +4459,7 @@ function openModal(job) {
         const open = contentPanels();
         rightCol.dataset.mode = openPanel ? "single" : "all";
         if (letterPanel) letterPanel.classList.toggle("acc-empty", !textarea.value.trim());
-        if (resumePanel) resumePanel.classList.toggle("acc-empty", !tailoredResume);
-        [questionsPanel, letterPanel, resumePanel, reasoningPanel].forEach(p => {
+        [questionsPanel, letterPanel, reasoningPanel].forEach(p => {
             if (p) p.classList.toggle("collapsed", !!openPanel && open.includes(p) && p !== openPanel);
         });
         refreshPreviews();
@@ -4382,53 +4509,28 @@ function openModal(job) {
     if (letterToggle) letterToggle.onclick = onToggle(letterPanel);
     if (reasoningToggle) reasoningToggle.onclick = onToggle(reasoningPanel);
     if (questionsToggle) questionsToggle.onclick = onToggle(questionsPanel);
-    if (resumeToggle) resumeToggle.onclick = onToggle(resumePanel);
 
-    const setResumeBtn = (loading) => {
-        if (!genResumeBtn) return;
-        genResumeBtn.toggleAttribute("disabled", loading);
-        if (genResumeIcon) genResumeIcon.innerHTML = loading ? '<span class="loader"></span>' : ic(tailoredResume ? "refresh" : "sparkles");
-        if (genResumeText) {
-            genResumeText.textContent = loading ? "Генерирую резюме…" : tailoredResume ? "Сгенерировать заново" : "Сгенерировать резюме";
-        }
+    const setResumeBtn = () => {
+        if (genResumeIcon) genResumeIcon.innerHTML = ic(tailoredResume ? "file" : "sparkles");
+        if (genResumeText) genResumeText.textContent = tailoredResume ? "Открыть" : "Сгенерировать резюме";
     };
-    const showTailored = (data) => {
+    // Резюме живёт в отдельном окне: здесь только строка со статусом
+    const onResumeChange = (data) => {
+        if (resumePanel.dataset.jobId !== String(job.id)) return;
         tailoredResume = data;
-        renderTailoredResume(resumeContent, data, job.id);
-        setResumeBtn(false);
+        setResumeBtn();
+        refreshPreviews();
     };
     if (showResume) {
-        setResumeBtn(false);
+        setResumeBtn();
         fetch(`/api/vacancies/${job.id}/tailored-resume`).then(r => r.ok ? r.json() : null).then(data => {
-            if (!data || !resumePanel || resumePanel.dataset.jobId !== String(job.id)) return;
-            showTailored(data);
-            fitAccordion();
+            if (data) onResumeChange(data);
         }).catch(() => {});
     }
     if (resumePanel) resumePanel.dataset.jobId = String(job.id);
-    if (genResumeBtn) {
-        genResumeBtn.onclick = async () => {
-            setResumeBtn(true);
-            try {
-                const res = await fetch(`/api/vacancies/${job.id}/tailored-resume`, {
-                    method: "POST", headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({ force: !!tailoredResume })
-                });
-                const data = await res.json().catch(() => ({}));
-                if (resumePanel.dataset.jobId !== String(job.id)) return;
-                if (!res.ok) {
-                    showToast("Не удалось сгенерировать резюме: " + (data.detail || res.status), "error");
-                    setResumeBtn(false);
-                    return;
-                }
-                showTailored(data);
-                fitAccordion(resumePanel);
-            } catch (e) {
-                showToast("Не удалось сгенерировать резюме: " + e.message, "error");
-                setResumeBtn(false);
-            }
-        };
-    }
+    const openResume = () => openResumeModal(job, tailoredResume, onResumeChange, !tailoredResume);
+    if (genResumeBtn) genResumeBtn.onclick = openResume;
+    if (resumeToggle) resumeToggle.onclick = openResume;
     if (rightCol) {
         rightCol.classList.add("acc-instant");
         delete rightCol.dataset.mode;

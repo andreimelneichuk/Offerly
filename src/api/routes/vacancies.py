@@ -464,7 +464,13 @@ def get_tailored_resume(vacancy_id: str):
 async def generate_tailored_resume(vacancy_id: str, payload: Optional[TailoredResumePayload] = None):
     """Правки существующего резюме под вакансию: ИИ предлагает, код проверяет и применяет."""
     row = _require_external_hirify_vacancy(vacancy_id)
-    force = bool(payload and payload.force)
+    payload = payload or TailoredResumePayload()
+    for a in payload.answers:
+        if a.requirement.strip():
+            database.save_resume_fact(a.requirement.strip(), a.question, a.answer.strip(), a.has_experience, a.where)
+    # После ответов вопросы не повторяем, даже если модель придумает новые
+    ask = not payload.answers and not payload.skip_questions
+    force = payload.force or bool(payload.answers)
 
     def _do_generate():
         client = create_client()
@@ -483,7 +489,11 @@ async def generate_tailored_resume(vacancy_id: str, payload: Optional[TailoredRe
             if not details.get("title"):
                 details = {"title": row["title"], "company": row["company"], "description": "", "skills": []}
 
-            ai = resume_tailor.tailor_with_ai(doc, details, LLMAnalyzer())
+            ai = resume_tailor.tailor_with_ai(doc, details, LLMAnalyzer(), facts=database.get_resume_facts(), ask=ask)
+            if ai and ai.get("questions"):
+                blocks = next(s for s in doc["sections"] if s["id"] == "experience")["blocks"]
+                return {"status": "questions", "questions": ai["questions"],
+                        "blocks": [{"id": b["id"], "header": b["header"]} for b in blocks]}
             if ai:
                 result, applied, rejected, provider, model = (ai["document"], ai["applied"], ai["rejected"],
                                                               ai["provider"], ai["model"])
@@ -495,7 +505,7 @@ async def generate_tailored_resume(vacancy_id: str, payload: Optional[TailoredRe
                 "base_resume_title": resume.get("title", ""),
                 "applied": applied,
                 "rejected": rejected,
-                "coverage": resume_tailor.coverage(doc, applied, details, requirements),
+                "coverage": resume_tailor.coverage(result, applied, details, requirements),
                 "original_markdown": resume_tailor.render_markdown(doc),
                 "used_ai": ai is not None,
                 "document": result,
@@ -516,6 +526,18 @@ async def generate_tailored_resume(vacancy_id: str, payload: Optional[TailoredRe
     except Exception as e:
         logger.error(f"Ошибка подгонки резюме под вакансию {vacancy_id}: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=str(e) or "Ошибка генерации резюме")
+
+
+@router.get("/api/resume-facts")
+def list_resume_facts():
+    return {"facts": database.get_resume_facts()}
+
+
+@router.delete("/api/resume-facts")
+def delete_resume_fact(key: str):
+    if not database.delete_resume_fact(key):
+        raise HTTPException(status_code=404, detail="Ответ не найден")
+    return {"status": "ok"}
 
 
 @router.put("/api/vacancies/{vacancy_id}/tailored-resume")

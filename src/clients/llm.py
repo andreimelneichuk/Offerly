@@ -153,8 +153,9 @@ class ResumeRequirement(BaseModel):
     why: str = Field(default="", description="Коротко: почему такой статус")
     add_skill: str = Field(default="", description="Для «близко»: одно название требуемого инструмента из вакансии")
     where: str = Field(default="", description="id мест работы (exp:N), где требование видно")
+    question: str = Field(default="", description="Вопрос кандидату, если такой опыт мог быть, но в резюме не написан")
 
-    @field_validator("requirement", "status", "evidence", "why", "add_skill", "where", mode="before")
+    @field_validator("requirement", "status", "evidence", "why", "add_skill", "where", "question", mode="before")
     @classmethod
     def _coerce_requirement_strings(cls, v: Any) -> str:
         return _coerce_to_str(v)
@@ -387,8 +388,14 @@ RESUME_ANALYSIS_TASK = LLMTask(
     "You are a careful career consultant. Compare an EXISTING resume with a job vacancy honestly: what is there, "
     "what has an equivalent substitute, what is missing, and which resume lines show the matching requirements. "
     "You do not edit anything. Return valid JSON matching schema: {\"requirements\": [{\"requirement\": str, "
-    "\"status\": \"есть|частично|близко|нет\", \"evidence\": str, \"where\": str, \"why\": str, \"add_skill\": str}], "
+    "\"status\": \"есть|частично|близко|нет\", \"evidence\": str, \"where\": str, \"why\": str, \"add_skill\": str, "
+    "\"question\": str}], "
     "\"highlights\": [{\"target_id\": str, \"parts\": [int], \"requirement\": str}]}."
+)
+RESUME_FACTS_TASK = LLMTask(
+    "оформление ответов кандидата", ResumeRewriteResult,
+    "You are an editor. You turn a candidate's own short answer into one resume line, using only the facts of the "
+    "answer. You add nothing. Return valid JSON matching schema: {\"lines\": [{\"target_id\": str, \"new_text\": str}]}."
 )
 RESUME_REWRITE_TASK = LLMTask(
     "переформулировка строк резюме", ResumeRewriteResult,
@@ -508,7 +515,7 @@ class LLMAnalyzer:
 
     OVERLOAD_RETRIES = 3        # повторы на том же ключе при 5xx/503 «high demand»
     OVERLOAD_BACKOFF_SEC = 3.0
-    REQUEST_TIMEOUT_SEC = 45
+    REQUEST_TIMEOUT_SEC = 90     # GigaChat Ultra на длинном разборе резюме отвечает от 10 до 60 с
 
     # Access token GigaChat по Authorization key: key -> (token, истекает в unix-секундах)
     _gigachat_tokens: Dict[str, Tuple[str, float]] = {}
@@ -1842,7 +1849,7 @@ class LLMAnalyzer:
 
         return letter
 
-    def _build_resume_analysis_prompt(self, resume_doc: str, vacancy: Dict[str, Any]) -> str:
+    def _build_resume_analysis_prompt(self, resume_doc: str, vacancy: Dict[str, Any], facts: str = "") -> str:
         skills_raw = vacancy.get('skills', [])
         skills_str = ', '.join(skills_raw) if isinstance(skills_raw, list) else str(skills_raw or '')
         return f"""Задача: дотянуть СУЩЕСТВУЮЩЕЕ резюме до этой вакансии, насколько это честно возможно, — без перегибов.
@@ -1859,7 +1866,10 @@ class LLMAnalyzer:
 Ключевые навыки: {skills_str or '(не указаны — возьмите из описания)'}
 Описание:
 {(vacancy.get('description') or '')[:4000]}
-
+{f"""
+УТОЧНЕНИЯ КАНДИДАТА (ответы на прошлые вопросы; это правда о кандидате, хотя в резюме этого нет):
+{facts}
+""" if facts else ""}
 1. requirements — до 12 требований вакансии. ОДНО требование = ОДИН навык, инструмент, обязанность или условие.
    Каждый навык из «Ключевых навыков» — отдельное требование, requirement — ровно как он написан в списке
    (по смыслу, а не по буквам: «ai agents» = «AI-агенты» в резюме — это "есть").
@@ -1881,6 +1891,13 @@ class LLMAnalyzer:
   Стаж, масштаб, образование, языки, качества, предметная область, тип данных, обязанности — никогда не «близко»,
   даже если в резюме есть похожее: это "есть" или "частично".
 - "нет" — в резюме ничего родственного; evidence пусто.
+   Уточнение кандидата, подтверждающее требование, — это "есть", evidence — его id (fact:N). Уточнение
+   «нет опыта» — статус по резюме, вопрос повторно не задавайте.
+   question — для "нет" и "частично", когда по резюме такой опыт ПРАВДОПОДОБЕН, но не написан (смежная работа,
+   те же задачи, тот же стек рядом): короткий конкретный вопрос кандидату, на который можно ответить фактом,
+   например «Писали ли вы Helm-чарты для деплоя сервисов в Kubernetes? Где и что именно?». Если опыта по
+   резюме быть не может или требование уже "есть" — пусто. Не больше 4 вопросов на всю вакансию.
+   Не спрашивайте про стаж, образование, языки и уровень — это видно из резюме; только про конкретный опыт.
 
 2. highlights — до 6 строк резюме (id вида summary:N или exp:N:M), где требование со статусом "есть" уже написано,
    но теряется среди второстепенного, и его стоит вынести вперёд. parts — номера частей {{N}} этой строки, где
@@ -1888,7 +1905,7 @@ class LLMAnalyzer:
    номера. Если нужное уже в части {{1}}, строку не берите. Нечего подсвечивать — пустой список.
 
 Верните строго JSON:
-{{"requirements": [{{"requirement": "...", "status": "есть|частично|близко|нет", "evidence": "...", "where": "exp:1", "why": "...", "add_skill": "..."}}],
+{{"requirements": [{{"requirement": "...", "status": "есть|частично|близко|нет", "evidence": "...", "where": "exp:1", "why": "...", "add_skill": "...", "question": ""}}],
  "highlights": [{{"target_id": "exp:1:2", "parts": [3], "requirement": "..."}}]}}
 """
 
@@ -1916,11 +1933,43 @@ class LLMAnalyzer:
 Верните строго JSON: {{"lines": [{{"target_id": "...", "new_text": "..."}}]}}
 """
 
-    def analyze_resume_fit(self, resume_doc: str, vacancy: Dict[str, Any]
-                           ) -> Optional[Tuple[List[Dict[str, Any]], List[Dict[str, Any]], str, str]]:
-        """Разбор резюме под вакансию: (требования, строки для подсветки, провайдер, модель). None — ИИ недоступен."""
+    def _build_resume_facts_prompt(self, items: List[Dict[str, str]]) -> str:
+        blocks = "\n".join(f"[{i['target_id']}] требование: {i['requirement']}\n   ответ кандидата: {i['answer']}" for i in items)
+        return f"""Оформите каждый ответ кандидата как одну строку резюме (пункт в описании места работы).
+
+{blocks}
+
+Правила:
+- только факты из ответа: все названия, числа и детали из него остаются; новых инструментов, чисел, результатов,
+  масштаба и оценок («эксперт», «успешно») нет;
+- уберите разговорное («да», «было дело», «немного»), начните с сути — действия или названия;
+- если из ответа не следует, что опыт был, верните пустой new_text;
+- язык — язык ответа, длина — одна строка.
+Пример: требование «Helm», ответ «да, писал чарты для пары своих сервисов в гриндате»
+  → «Helm-чарты для деплоя своих сервисов».
+
+Верните строго JSON: {{"lines": [{{"target_id": "...", "new_text": "..."}}]}}
+"""
+
+    def phrase_resume_facts(self, items: List[Dict[str, str]]) -> Optional[List[Dict[str, str]]]:
+        """Ответы кандидата (target_id, requirement, answer) → строки резюме. None — ИИ недоступен."""
+        if not items:
+            return []
         try:
-            outcome = self._run_task(RESUME_ANALYSIS_TASK, self._build_resume_analysis_prompt(resume_doc, vacancy or {}),
+            outcome = self._run_task(RESUME_FACTS_TASK, self._build_resume_facts_prompt(items), _parse_resume_rewrite)
+        except QuotaExceededError as e:
+            logger.warning(f"Не удалось оформить ответы кандидата через LLM ({e}).")
+            return None
+        if outcome is None:
+            return None
+        return [l.model_dump() for l in outcome[0].lines]
+
+    def analyze_resume_fit(self, resume_doc: str, vacancy: Dict[str, Any], facts: str = ""
+                           ) -> Optional[Tuple[List[Dict[str, Any]], List[Dict[str, Any]], str, str]]:
+        """Разбор резюме под вакансию: (требования, строки для подсветки, провайдер, модель). None — ИИ недоступен.
+        facts — уточнения кандидата из прошлых ответов, по одному на строку с id fact:N."""
+        try:
+            outcome = self._run_task(RESUME_ANALYSIS_TASK, self._build_resume_analysis_prompt(resume_doc, vacancy or {}, facts),
                                      _parse_resume_analysis)
         except QuotaExceededError as e:
             logger.warning(f"Не удалось разобрать резюме через LLM ({e}).")

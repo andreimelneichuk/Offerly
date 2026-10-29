@@ -1303,3 +1303,25 @@ button.tb-chip-danger:hover { background: color-mix(in srgb, var(--pf) 20%, tran
 .tr-diff-line mark { color: inherit; border-radius: 3px; }
 .tr-diff-line.add mark { background: rgba(34, 197, 94, 0.35); }
 .tr-diff-line.del mark { background: rgba(244, 63, 94, 0.32); }
+
+/* Окно «Резюме под вакансию» */
+.modal-content.resume-modal { width: min(820px, 94vw); }
+.resume-modal .settings-body { display: flex; flex-direction: column; gap: 4px; }
+.resume-modal .tr-diff { max-height: none; }
+.resume-entry .acc-toggle { cursor: pointer; }
+.rq-intro { margin-bottom: 6px; }
+.rq-item { border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; margin-bottom: 10px; display: flex; flex-direction: column; gap: 8px; }
+.rq-req { font-size: 12px; color: var(--text-tertiary); text-transform: none; }
+.rq-question { font-weight: 600; color: var(--text-primary); }
+.rq-choice { align-self: flex-start; }
+.rq-details { display: flex; flex-direction: column; gap: 8px; }
+.rq-details[hidden] { display: none; }
+.rq-details textarea { width: 100%; resize: vertical; }
+.rq-where { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text-secondary); }
+.rq-where select { flex: 1; min-width: 0; }
+.tr-facts { margin-top: 14px; font-size: 13px; }
+.tr-facts[hidden] { display: none; }
+.tr-facts summary { cursor: pointer; color: var(--text-secondary); }
+.tr-fact { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.rq-details textarea { font: inherit; font-size: 13.5px; }
+.tr-answer { font-size: 12.5px; color: var(--text-tertiary); margin-bottom: 2px; }

@@ -419,20 +419,16 @@
                         </div>
 
                         <!-- Резюме под вакансию: только внешние источники Hirify, где отклик уходит не анкетой -->
-                        <div id="modal-resume-panel" class="acc-panel hide">
+                        <div id="modal-resume-panel" class="acc-panel hide resume-entry">
                             <div class="acc-head">
-                                <button type="button" class="acc-toggle" id="modal-resume-toggle">
+                                <button type="button" class="acc-toggle" id="modal-resume-toggle" title="Открыть резюме под вакансию">
                                     <span class="acc-title"><svg class="ic" aria-hidden="true"><use href="#i-file"/></svg> Резюме под вакансию</span>
                                     <span class="acc-preview" id="modal-resume-preview"></span>
-                                    <span class="acc-chevron" aria-hidden="true">▾</span>
                                 </button>
-                                <button id="modal-generate-resume-btn" type="button" class="btn btn-secondary acc-action" title="Подогнать ваше резюме под вакансию: правки строк, порядок блоков, смежные навыки">
+                                <button id="modal-generate-resume-btn" type="button" class="btn btn-secondary acc-action" title="Подогнать ваше резюме под вакансию: вопросы об опыте, правки строк, порядок блоков, смежные навыки">
                                     <span id="modal-generate-resume-icon"><svg class="ic" aria-hidden="true"><use href="#i-sparkles"/></svg></span>
                                     <span id="modal-generate-resume-text">Сгенерировать резюме</span>
                                 </button>
-                            </div>
-                            <div class="acc-body">
-                                <div class="acc-inner"><div class="acc-pad" id="modal-resume-content"></div></div>
                             </div>
                         </div>
 
@@ -747,6 +743,35 @@
         </div>
     </div>
 
+
+    <!-- Резюме под вакансию: вопросы об опыте, правки и итоговый текст -->
+    <div id="resume-modal" class="modal hide" style="z-index: 1650;">
+        <div class="modal-content glass-panel settings-modal resume-modal" role="dialog" aria-labelledby="resume-modal-title">
+            <header class="settings-head">
+                <div class="faq-title-wrap">
+                    <h2 class="settings-title" id="resume-modal-title">Резюме под вакансию</h2>
+                    <span class="faq-subtitle" id="resume-modal-subtitle"></span>
+                </div>
+                <button type="button" class="close-btn" id="resume-modal-close-btn" aria-label="Закрыть">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+                </button>
+            </header>
+            <div class="settings-body">
+                <div id="resume-modal-content"></div>
+                <details class="tr-facts" id="resume-modal-facts" hidden>
+                    <summary id="resume-modal-facts-title">Ваши ответы на уточняющие вопросы</summary>
+                    <div id="resume-modal-facts-list"></div>
+                </details>
+            </div>
+            <footer class="settings-foot">
+                <span class="faq-status" id="resume-modal-status"></span>
+                <button type="button" id="resume-modal-generate-btn" class="btn btn-primary">
+                    <span id="resume-modal-generate-icon"><svg class="ic" aria-hidden="true"><use href="#i-sparkles"/></svg></span>
+                    <span id="resume-modal-generate-text">Сгенерировать</span>
+                </button>
+            </footer>
+        </div>
+    </div>
 
     <!-- Фильтр специализаций Hirify (дерево) -->
     <div id="hirify-spec-modal" class="modal hide" style="z-index: 1700;">

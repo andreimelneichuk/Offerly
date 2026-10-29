@@ -88,8 +88,8 @@ def build_document(resume: Dict[str, Any]) -> Dict[str, Any]:
         "headline": {"id": "headline", "text": resume.get("title") or ""},
         "sections": [
             {"id": "summary", "title": "О себе", "lines": summary},
-            {"id": "skills", "title": "Навыки", "skills": [s for s in skills if s]},
             {"id": "experience", "title": "Опыт работы", "blocks": blocks},
+            {"id": "skills", "title": "Навыки", "skills": [s for s in skills if s]},
         ],
     }
 
@@ -239,6 +239,28 @@ def _check_replace(edit: Dict[str, Any], line: Dict[str, Any], tech_terms: List[
     return None
 
 
+def _check_fact_line(new: str, answer: str, tech_terms: List[str], known_stems: Dict[str, str]) -> Optional[str]:
+    """Строка из ответа кандидата: только его факты — без чисел, инструментов и слов, которых нет ни в ответе, ни в резюме."""
+    new = (new or "").strip()
+    if not new:
+        return "пустой текст"
+    for number in NUMBER_RE.findall(new):
+        if number not in answer:
+            return f"числа {number} нет в вашем ответе"
+    for term in tech_terms:
+        if _contains_term(new, term) and not _mentions(answer, term):
+            return f"«{term}» нет в вашем ответе"
+    novel = [w for stem, w in _stems(new).items() if stem not in known_stems]
+    terms = [w for w in novel if re.search(r"[a-z0-9]", w, re.I) or (len(w) > 1 and w.isupper())]
+    if terms:
+        return f"«{terms[0]}» нет в вашем ответе"
+    if len(novel) > NOVEL_WORDS_ALLOWED + 2:
+        return f"новые слова, которых нет в ответе: {', '.join(novel[:4])}"
+    if len(new) > max(len(answer) * 1.6, len(answer) + 80):
+        return "строка длиннее ответа"
+    return None
+
+
 EVIDENCE_SPLIT_RE = re.compile(r"[,;/]|\s+или\s+|\s+and\s+")
 
 
@@ -322,6 +344,10 @@ def apply_edits(doc: Dict[str, Any], edits: List[Dict[str, Any]], vacancy: Dict[
                 continue  # навык уже есть — правка ничего не меняет
             elif added_skills >= MAX_ADDED_SKILLS:
                 reject(edit, "слишком много добавленных навыков")
+            elif edit.get("fact"):  # кандидат сам подтвердил опыт — смежный навык в резюме не нужен
+                skills.append(skill)
+                added_skills += 1
+                applied.append(edit)
             elif not any(_contains_term(resume_text, part) for part in _evidence_parts(adjacent)):
                 reject(edit, f"в резюме нет близкого навыка{f' «{adjacent}»' if adjacent else ''}")
             elif not _contains_term(vacancy_text, skill):
@@ -329,6 +355,23 @@ def apply_edits(doc: Dict[str, Any], edits: List[Dict[str, Any]], vacancy: Dict[
             else:
                 skills.append(skill)
                 added_skills += 1
+                applied.append(edit)
+        elif op == "add_line":
+            # Кандидат отвечал на вопрос о требовании — его название тоже часть ответа
+            answer = f"{edit.get('requirement') or ''} {edit.get('answer') or ''}".strip()
+            known = {**resume_stems, **_stems(answer)}
+            block = next((b for b in blocks if b["id"] == target), None)
+            if target != "summary" and block is None:
+                reject(edit, "блока с таким id нет")
+            elif reason := _check_fact_line(edit.get("new_text"), answer, tech_terms, known):
+                reject(edit, reason)
+            else:
+                line = {"id": edit.get("line_id") or f"{target}:new", "text": edit["new_text"].strip(), "heading": False}
+                if block is not None:
+                    block["lines"].append(line)
+                else:  # в конец вступления «О себе», а не в его подразделы
+                    summary = _section(result, "summary")["lines"]
+                    summary.insert(len(_split_summary(summary)[0]), line)
                 applied.append(edit)
         else:
             reject(edit, "неизвестная операция")
@@ -387,19 +430,90 @@ def coverage(doc: Dict[str, Any], applied: List[Dict[str, Any]], vacancy: Dict[s
     return out
 
 
-def tailor_with_ai(doc: Dict[str, Any], vacancy: Dict[str, Any], analyzer) -> Optional[Dict[str, Any]]:
-    """Конвейер из двух запросов: модель разбирает резюме против вакансии (чего нет, что близко, какие строки
-    подсветить), затем переформулирует только выбранные строки, не видя вакансии. Порядок мест работы и навыки
-    код берёт из разбора. None — ИИ недоступен."""
-    analysis = analyzer.analyze_resume_fit(document_for_prompt(doc, numbered=True), vacancy)
+# «LLM и агенты: LangChain, LangGraph, MCP» — перечень под ярлыком: порядок в нём ничего не подсвечивает,
+# а перестановка ломает ярлык («LangChain: LLM и агенты: …»)
+SKILL_LIST_RE = re.compile(r"^[^:,]{1,40}:\s*[^,]+(?:,[^,]+){2,}$")
+MAX_QUESTIONS = 4
+QUESTION_STATUSES = ("нет", "частично", "близко")
+
+
+def facts_for_prompt(facts: Optional[List[Dict[str, Any]]]) -> str:
+    """Сохранённые ответы кандидата — строками [fact:N] для разбора; N совпадает с id строки, если ответ попадёт в резюме."""
+    return "\n".join(
+        f"[fact:{n}] требование «{f['requirement']}»: "
+        + (f"ответ кандидата: {f['answer']}" if f.get("has_experience") and f.get("answer") else "такого опыта нет")
+        for n, f in enumerate(facts or [], 1))
+
+
+def pending_questions(doc: Dict[str, Any], requirements: List[Dict[str, Any]],
+                      facts: Optional[List[Dict[str, Any]]]) -> List[Dict[str, Any]]:
+    """Вопросы модели о правдоподобном, но не указанном опыте — кроме тех, на которые кандидат уже ответил."""
+    answered = {_norm(f["requirement"]) for f in facts or []}
+    blocks = {b["id"] for b in _section(doc, "experience")["blocks"]}
+    out = []
+    for r in requirements:
+        question = (r.get("question") or "").strip()
+        if not question or _norm(r.get("status")) not in QUESTION_STATUSES or _norm(r.get("requirement")) in answered:
+            continue
+        where = next((w for w in re.findall(r"exp:\d+", r.get("where") or r.get("evidence") or "") if w in blocks), "")
+        out.append({"requirement": r.get("requirement") or "", "question": question, "where": where})
+    return list({_norm(q["requirement"]): q for q in out}.values())[:MAX_QUESTIONS]
+
+
+def fact_edits(doc: Dict[str, Any], requirements: List[Dict[str, Any]], facts: Optional[List[Dict[str, Any]]],
+               analyzer) -> List[Dict[str, Any]]:
+    """Ответы кандидата, которые модель засчитала этой вакансии, — новые строки резюме его же словами."""
+    referenced = {m for r in requirements for m in re.findall(r"fact:(\d+)", r.get("evidence") or "")}
+    wanted = {_norm(r.get("requirement")) for r in requirements}
+    items = []
+    for n, f in enumerate(facts or [], 1):
+        if f.get("has_experience") and (f.get("answer") or "").strip() and (str(n) in referenced or _norm(f["requirement"]) in wanted):
+            items.append({"target_id": f"fact:{n}", "requirement": f["requirement"], "answer": f["answer"].strip(), "fact": f})
+    if not items:
+        return []
+    phrased = analyzer.phrase_resume_facts([{k: i[k] for k in ("target_id", "requirement", "answer")} for i in items])
+    # Модели пишут id по-разному («fact:1», «1»); при одном ответе id не важен
+    texts = {}
+    for p in phrased or []:
+        tid = str(p.get("target_id") or "").strip()
+        tid = f"fact:{tid}" if tid.isdigit() else tid
+        texts[tid] = (p.get("new_text") or "").strip()
+    if len(items) == 1 and len(texts) == 1:
+        texts = {items[0]["target_id"]: next(iter(texts.values()))}
+    blocks = {b["id"] for b in _section(doc, "experience")["blocks"]}
+    edits = []
+    for i in items:
+        # ИИ недоступен — ответ как есть: это слова самого кандидата
+        text = texts.get(i["target_id"], i["answer"] if phrased is None else "")
+        if not text:
+            continue
+        where = i["fact"].get("where_id") if i["fact"].get("where_id") in blocks else "summary"
+        edits.append({"op": "add_line", "target_id": where, "line_id": i["target_id"], "new_text": text,
+                      "answer": i["answer"], "requirement": i["requirement"],
+                      "reason": f"ваш ответ про «{i['requirement']}»"})
+        if len(i["requirement"].split()) <= 3:
+            edits.append({"op": "add_skill", "skill": i["requirement"], "fact": True,
+                          "reason": f"ваш ответ про «{i['requirement']}»"})
+    return edits
+
+
+def tailor_with_ai(doc: Dict[str, Any], vacancy: Dict[str, Any], analyzer,
+                   facts: Optional[List[Dict[str, Any]]] = None, ask: bool = False) -> Optional[Dict[str, Any]]:
+    """Конвейер: модель разбирает резюме против вакансии (чего нет, что близко, какие строки подсветить, о чём
+    спросить кандидата), затем переформулирует только выбранные строки, не видя вакансии. Порядок мест работы и
+    навыки код берёт из разбора. ask — сначала вернуть вопросы, если они есть ({"questions": [...]}).
+    facts — сохранённые ответы кандидата. None — ИИ недоступен."""
+    analysis = analyzer.analyze_resume_fit(document_for_prompt(doc, numbered=True), vacancy, facts_for_prompt(facts))
     if analysis is None:
         return None
     requirements, highlights, provider, model = analysis
+    if ask and (questions := pending_questions(doc, requirements, facts)):
+        return {"questions": questions, "requirements": requirements, "provider": provider, "model": model}
     lines = _all_lines(doc)
     items = []
     for h in highlights:
         line = lines.get(h.get("target_id"))
-        if not line or h["target_id"] == "headline" or line.get("heading"):
+        if not line or h["target_id"] == "headline" or line.get("heading") or SKILL_LIST_RE.match(line["text"]):
             continue
         parts = fragments(line["text"])
         chosen = sorted({n for n in h.get("parts") or [] if 1 <= n <= len(parts)})
@@ -413,7 +527,8 @@ def tailor_with_ai(doc: Dict[str, Any], vacancy: Dict[str, Any], analyzer) -> Op
                  "reason": f"в начало строки: «{asked[r['target_id']]['phrase']}»"
                            + (f" — требование «{asked[r['target_id']]['requirement']}»" if asked[r['target_id']]['requirement'] else "")}
                 for r in rewrites or [] if r.get("target_id") in asked]
-    edits = heuristic_edits(doc, vacancy, requirements) + replaces + skills_from_requirements(requirements)
+    edits = (heuristic_edits(doc, vacancy, requirements) + replaces + fact_edits(doc, requirements, facts, analyzer)
+             + skills_from_requirements(requirements))
     result, applied, rejected = apply_edits(doc, edits, vacancy, requirements)
     return {"document": result, "applied": applied, "rejected": rejected, "requirements": requirements,
             "provider": provider, "model": model}
@@ -492,6 +607,15 @@ def _md_line(line: Dict[str, Any], bullet: bool) -> str:
     return f"- {line['text']}" if bullet else line["text"]
 
 
+def _split_summary(lines: List[Dict[str, Any]]) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+    """«О себе» на Hirify — это и вступление, и подразделы («Проекты», навыки по группам, образование).
+    Вступление — до первого подзаголовка после текста; остальное идёт после опыта, как в обычном резюме."""
+    for i, line in enumerate(lines):
+        if line.get("heading") and any(not l.get("heading") for l in lines[:i]):
+            return lines[:i], lines[i:]
+    return lines, []
+
+
 def render_markdown(doc: Dict[str, Any]) -> str:
     out = []
     if doc.get("name"):
@@ -500,17 +624,22 @@ def render_markdown(doc: Dict[str, Any]) -> str:
         out.append(f"**{doc['headline']['text']}**")
     if doc.get("location"):
         out.append(doc["location"])
+    intro, rest = _split_summary(_section(doc, "summary")["lines"])
     for section in doc["sections"]:
         if section["id"] == "skills":
             if section["skills"]:
                 out.append(f"\n## {section['title']}\n" + ", ".join(section["skills"]))
         elif section["id"] == "summary":
-            if section["lines"]:
-                out.append(f"\n## {section['title']}\n" + "\n".join(_md_line(l, bullet=False) for l in section["lines"]))
+            if intro:
+                out.append(f"\n## {section['title']}\n" + "\n".join(_md_line(l, bullet=False) for l in intro))
         elif section["blocks"]:
             out.append(f"\n## {section['title']}")
             for block in section["blocks"]:
                 period = f" · {block['period']}" if block["period"] else ""
                 out.append(f"\n### {block['header']}{period}")
                 out += [_md_line(l, bullet=True) for l in block["lines"]]
+            for line in rest:  # подразделы «О себе» — сразу после опыта
+                out.append(f"\n## {line['text']}" if line.get("heading") else _md_line(line, bullet=True))
+    if rest and not _section(doc, "experience")["blocks"]:
+        out += [f"\n## {l['text']}" if l.get("heading") else _md_line(l, bullet=True) for l in rest]
     return "\n".join(out).strip() + "\n"
