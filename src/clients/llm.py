@@ -163,8 +163,9 @@ class ResumeRequirement(BaseModel):
 class ResumeHighlight(BaseModel):
     target_id: str = Field(default="", description="id строки summary:N или exp:N:M")
     parts: List[int] = Field(default_factory=list, description="Номера частей строки {N}, которые нужно вынести вперёд")
+    requirement: str = Field(default="", description="Требование вакансии со статусом «есть», ради которого правка")
 
-    @field_validator("target_id", mode="before")
+    @field_validator("target_id", "requirement", mode="before")
     @classmethod
     def _coerce_highlight_strings(cls, v: Any) -> str:
         return _coerce_to_str(v)
@@ -387,7 +388,7 @@ RESUME_ANALYSIS_TASK = LLMTask(
     "what has an equivalent substitute, what is missing, and which resume lines show the matching requirements. "
     "You do not edit anything. Return valid JSON matching schema: {\"requirements\": [{\"requirement\": str, "
     "\"status\": \"есть|частично|близко|нет\", \"evidence\": str, \"where\": str, \"why\": str, \"add_skill\": str}], "
-    "\"highlights\": [{\"target_id\": str, \"parts\": [int]}]}."
+    "\"highlights\": [{\"target_id\": str, \"parts\": [int], \"requirement\": str}]}."
 )
 RESUME_REWRITE_TASK = LLMTask(
     "переформулировка строк резюме", ResumeRewriteResult,
@@ -1844,8 +1845,11 @@ class LLMAnalyzer:
     def _build_resume_analysis_prompt(self, resume_doc: str, vacancy: Dict[str, Any]) -> str:
         skills_raw = vacancy.get('skills', [])
         skills_str = ', '.join(skills_raw) if isinstance(skills_raw, list) else str(skills_raw or '')
-        return f"""Сравните СУЩЕСТВУЮЩЕЕ резюме с вакансией. Ничего не правьте и не пишите — только разбор.
-Кандидат и вакансия могут быть из любой профессии. Честность важнее совпадения: недостающее — это нормально.
+        return f"""Задача: дотянуть СУЩЕСТВУЮЩЕЕ резюме до этой вакансии, насколько это честно возможно, — без перегибов.
+Дотянуть = показать работодателю в первую очередь то, что у кандидата уже есть и что важно вакансии, и назвать
+равноценные замены нужных инструментов. Перегиб = приписать опыт, навык, масштаб или уровень, которого в резюме нет.
+Сейчас только разбор: по нему код переставит места работы, добавит смежные навыки, а отдельный шаг вынесет
+нужное в начало выбранных строк. Кандидат и вакансия могут быть из любой профессии.
 
 РЕЗЮМЕ (в квадратных скобках — id строк и блоков; {{N}} — номера частей строки; строки **жирным** без id — подзаголовки):
 {resume_doc}
@@ -1857,6 +1861,8 @@ class LLMAnalyzer:
 {(vacancy.get('description') or '')[:4000]}
 
 1. requirements — до 12 требований вакансии. ОДНО требование = ОДИН навык, инструмент, обязанность или условие.
+   Каждый навык из «Ключевых навыков» — отдельное требование, requirement — ровно как он написан в списке
+   (по смыслу, а не по буквам: «ai agents» = «AI-агенты» в резюме — это "есть").
    Перечисления разбивайте: «Linux, cloud (AWS/GCP)» → «Linux», «AWS или GCP»; «ML: tree-based, transformers» →
    «tree-based модели», «transformers». Альтернативы из вакансии («LangGraph или AutoGen») — одно требование.
    Для каждого статус:
@@ -1878,12 +1884,12 @@ class LLMAnalyzer:
 
 2. highlights — до 6 строк резюме (id вида summary:N или exp:N:M), где требование со статусом "есть" уже написано,
    но теряется среди второстепенного, и его стоит вынести вперёд. parts — номера частей {{N}} этой строки, где
-   видно требование (обычно 1–2 номера). Текст не пишите — только номера. Если нужное уже в части {{1}},
-   строку не берите. Нечего подсвечивать — пустой список.
+   видно требование (обычно 1–2 номера), requirement — это требование из списка выше. Текст не пишите — только
+   номера. Если нужное уже в части {{1}}, строку не берите. Нечего подсвечивать — пустой список.
 
 Верните строго JSON:
 {{"requirements": [{{"requirement": "...", "status": "есть|частично|близко|нет", "evidence": "...", "where": "exp:1", "why": "...", "add_skill": "..."}}],
- "highlights": [{{"target_id": "exp:1:2", "parts": [3]}}]}}
+ "highlights": [{{"target_id": "exp:1:2", "parts": [3], "requirement": "..."}}]}}
 """
 
     def _build_resume_rewrite_prompt(self, items: List[Dict[str, str]]) -> str:

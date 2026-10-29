@@ -3910,11 +3910,60 @@ function needsTailoredResume(job) {
     return currentPlatform === "hirify" && !!job.source && !isApplyableSource(job.source);
 }
 
+// Построчный дифф исходного и итогового резюме (LCS), как в git: удалённые строки — красным, добавленные — зелёным
+function diffLines(before, after) {
+    const a = (before || "").split("\n"), b = (after || "").split("\n");
+    const dp = Array.from({ length: a.length + 1 }, () => new Uint16Array(b.length + 1));
+    for (let i = a.length - 1; i >= 0; i--)
+        for (let j = b.length - 1; j >= 0; j--)
+            dp[i][j] = a[i] === b[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
+    const out = [];
+    let i = 0, j = 0;
+    while (i < a.length && j < b.length) {
+        if (a[i] === b[j]) { out.push({ type: "same", text: a[i] }); i++; j++; }
+        else if (dp[i + 1][j] >= dp[i][j + 1]) out.push({ type: "del", text: a[i++] });
+        else out.push({ type: "add", text: b[j++] });
+    }
+    while (i < a.length) out.push({ type: "del", text: a[i++] });
+    while (j < b.length) out.push({ type: "add", text: b[j++] });
+    return out;
+}
+
+// Внутри пары «удалённая → добавленная» строка подсвечиваем изменившиеся слова, чтобы правку было видно сразу
+function diffWords(before, after) {
+    const a = before.split(/(\s+)/), b = after.split(/(\s+)/);
+    const dp = Array.from({ length: a.length + 1 }, () => new Uint16Array(b.length + 1));
+    for (let i = a.length - 1; i >= 0; i--)
+        for (let j = b.length - 1; j >= 0; j--)
+            dp[i][j] = a[i] === b[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
+    let i = 0, j = 0, del = "", add = "";
+    const mark = (w) => /^\s+$/.test(w) ? escapeHtml(w) : `<mark>${escapeHtml(w)}</mark>`;
+    while (i < a.length || j < b.length) {
+        if (i < a.length && j < b.length && a[i] === b[j]) { del += escapeHtml(a[i]); add += escapeHtml(b[j]); i++; j++; }
+        else if (j >= b.length || (i < a.length && dp[i + 1][j] >= dp[i][j + 1])) del += mark(a[i++]);
+        else add += mark(b[j++]);
+    }
+    return [del, add];
+}
+
+function renderResumeDiff(before, after) {
+    const sign = { same: " ", del: "−", add: "+" };
+    const lines = diffLines(before, after).map(d => ({ ...d, html: escapeHtml(d.text) }));
+    for (let k = 0; k < lines.length - 1; k++) {
+        if (lines[k].type === "del" && lines[k + 1].type === "add") [lines[k].html, lines[k + 1].html] = diffWords(lines[k].text, lines[k + 1].text);
+    }
+    return lines.map(d =>
+        `<div class="tr-diff-line ${d.type}"><span class="tr-diff-sign">${sign[d.type]}</span><span>${d.html || "&nbsp;"}</span></div>`
+    ).join("");
+}
+
 function renderTailoredResume(container, data, jobId) {
-    const covIcon = { ok: "check-circle", adjacent: "link", missing: "x-circle" };
+    const covIcon = { ok: "check-circle", partial: "help", adjacent: "link", missing: "x-circle" };
+    const covLabel = { ok: "есть", partial: "частично", adjacent: "смежный навык", missing: "нет" };
     const coverage = (data.coverage || []).map(c => {
         const extra = c.status === "adjacent" ? ` · есть ${c.adjacent_to}` : "";
-        return `<span class="tr-cov ${c.status}">${ic(covIcon[c.status] || "info")}${escapeHtml(c.requirement + extra)}</span>`;
+        const hint = [covLabel[c.status], c.evidence && c.status !== "adjacent" ? `в резюме: ${c.evidence}` : "", c.why].filter(Boolean).join(" — ");
+        return `<span class="tr-cov ${c.status}" title="${escapeHtml(hint)}">${ic(covIcon[c.status] || "info")}${escapeHtml(c.requirement + extra)}</span>`;
     }).join("");
     const editHtml = (e, rejected = false) => {
         let body;
@@ -3931,18 +3980,39 @@ function renderTailoredResume(container, data, jobId) {
     const applied = data.applied || [];
     const rejected = data.rejected || [];
     container.innerHTML = `
-        ${coverage ? `<div class="tr-label">Покрытие стека вакансии</div><div class="tr-coverage">${coverage}</div>` : ""}
+        ${coverage ? `<div class="tr-label">Требования вакансии${data.used_ai ? " — разбор ИИ, наведите для пояснения" : ""}</div><div class="tr-coverage">${coverage}</div>` : ""}
         <div class="tr-label">Правки к резюме «${escapeHtml(data.base_resume_title || "")}»: ${applied.length}</div>
         <div class="tr-edits">${applied.map(e => editHtml(e)).join("") || '<p class="tr-note">ИИ не нашёл, что улучшить: резюме и так подходит.</p>'}</div>
         ${rejected.length ? `<details class="tr-rejected"><summary>Отклонённые правки: ${rejected.length}</summary><div class="tr-edits">${rejected.map(e => editHtml(e, true)).join("")}</div></details>` : ""}
         ${data.used_ai ? "" : '<p class="tr-note">ИИ недоступен — только перестановка блоков по стеку вакансии.</p>'}
-        <div class="tr-label">Итоговое резюме${data.edited ? " (с вашими правками)" : ""}</div>
-        <textarea id="modal-resume-text" rows="12">${escapeHtml(data.markdown || "")}</textarea>
+        <div class="tr-label tr-label-row">
+            <span>Итоговое резюме${data.edited ? " (с вашими правками)" : ""}</span>
+            <span class="tr-view-switch">
+                <button type="button" class="tr-view active" data-view="diff">Изменения</button>
+                <button type="button" class="tr-view" data-view="edit">Редактировать</button>
+            </span>
+        </div>
+        <div class="tr-diff" id="modal-resume-diff"></div>
+        <textarea id="modal-resume-text" hidden rows="12">${escapeHtml(data.markdown || "")}</textarea>
         <div class="tr-actions">
             <button type="button" class="btn btn-secondary btn-sm" id="modal-resume-copy">${ic("copy")} Копировать</button>
+            <button type="button" class="btn btn-secondary btn-sm" id="modal-resume-pdf">${ic("file")} Скачать PDF</button>
             <button type="button" class="btn btn-secondary btn-sm" id="modal-resume-download">${ic("save")} Скачать .md</button>
         </div>`;
     const textEl = container.querySelector("#modal-resume-text");
+    const diffEl = container.querySelector("#modal-resume-diff");
+    const showDiff = () => {
+        diffEl.innerHTML = data.original_markdown ? renderResumeDiff(data.original_markdown, textEl.value)
+            : renderResumeDiff(textEl.value, textEl.value);
+    };
+    showDiff();
+    container.querySelectorAll(".tr-view").forEach(btn => btn.onclick = () => {
+        const edit = btn.dataset.view === "edit";
+        container.querySelectorAll(".tr-view").forEach(b => b.classList.toggle("active", b === btn));
+        textEl.hidden = !edit;
+        diffEl.hidden = edit;
+        if (edit) { autoFitTextarea(textEl); textEl.focus(); } else showDiff();
+    });
     let savedText = textEl.value;
     textEl.onblur = async () => {
         if (textEl.value === savedText) return;
@@ -3967,6 +4037,21 @@ function renderTailoredResume(container, data, jobId) {
         } catch (e) {
             textEl.select();
             document.execCommand("copy");
+        }
+    };
+    container.querySelector("#modal-resume-pdf").onclick = async (ev) => {
+        const btn = ev.currentTarget;
+        if (textEl.value !== savedText) await textEl.onblur();  // в PDF — последняя версия текста
+        btn.disabled = true;
+        try {
+            const res = await fetch(`/api/vacancies/${jobId}/tailored-resume/pdf`, { method: "POST" });
+            const out = await res.json().catch(() => ({}));
+            if (!res.ok) throw new Error(out.detail || res.status);
+            showToast(`PDF сохранён: ${out.path}`, "success");
+        } catch (e) {
+            showToast("Не удалось сохранить PDF: " + e.message, "error");
+        } finally {
+            btn.disabled = false;
         }
     };
     container.querySelector("#modal-resume-download").onclick = () => {

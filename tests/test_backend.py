@@ -1355,6 +1355,7 @@ class TestTailoredResumeApi(unittest.TestCase):
         self.assertTrue(data["used_ai"])
         self.assertLess(data["markdown"].index("PayCo"), data["markdown"].index("WebStudio"))
         self.assertIn("Kafka", data["markdown"])
+        self.assertLess(data["original_markdown"].index("WebStudio"), data["original_markdown"].index("PayCo"))
 
         with patch("src.api.routes.vacancies.LLMAnalyzer.analyze_resume_fit") as llm:
             self.client.post("/api/vacancies/hirify_1/tailored-resume", json={})
@@ -1364,6 +1365,17 @@ class TestTailoredResumeApi(unittest.TestCase):
         saved = self.client.get("/api/vacancies/hirify_1/tailored-resume").json()
         self.assertEqual(saved["markdown"], "# своё")
         self.assertTrue(saved["edited"])
+
+    def test_pdf_export(self):
+        self.assertEqual(self.client.post("/api/vacancies/hirify_1/tailored-resume/pdf").status_code, 404)
+        self.client.post("/api/vacancies/hirify_1/tailored-resume", json={})
+        with patch("src.api.routes.vacancies.render_pdf") as render:
+            res = self.client.post("/api/vacancies/hirify_1/tailored-resume/pdf")
+        self.assertEqual(res.status_code, 200, res.text)
+        markdown, path, _ = render.call_args.args
+        self.assertIn("Kafka", markdown)
+        self.assertTrue(res.json()["path"].endswith(".pdf"))
+        self.assertEqual(str(path), res.json()["path"])
 
     def test_applyable_source_rejected(self):
         self.assertEqual(self.client.post("/api/vacancies/hirify_2/tailored-resume", json={}).status_code, 400)

@@ -1270,6 +1270,7 @@ button.tb-chip-danger:hover { background: color-mix(in srgb, var(--pf) 20%, tran
 .tr-cov svg { width: 12px; height: 12px; }
 .tr-cov.ok { background: rgba(34, 197, 94, 0.12); color: #4ade80; border-color: rgba(34, 197, 94, 0.3); }
 .tr-cov.adjacent { background: rgba(234, 179, 8, 0.12); color: #facc15; border-color: rgba(234, 179, 8, 0.3); }
+.tr-cov.partial { background: rgba(148, 163, 184, 0.12); color: var(--text-secondary); border-color: rgba(148, 163, 184, 0.3); }
 .tr-cov.missing { background: rgba(244, 63, 94, 0.1); color: #fb7185; border-color: rgba(244, 63, 94, 0.28); }
 :root[data-theme="light"] .tr-cov.ok { color: #15803d; }
 :root[data-theme="light"] .tr-cov.adjacent { color: #a16207; }
@@ -1286,3 +1287,19 @@ button.tb-chip-danger:hover { background: color-mix(in srgb, var(--pf) 20%, tran
 .tr-note { font-size: 12px; color: var(--text-tertiary); }
 #modal-resume-text { width: 100%; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px; }
 .tr-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+#modal-resume-text[hidden], .tr-diff[hidden] { display: none; }
+.tr-label-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.tr-view-switch { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.tr-view { background: none; border: 0; padding: 3px 10px; font-size: 12px; color: var(--text-tertiary); cursor: pointer; }
+.tr-view.active { background: var(--line); color: var(--text-primary); }
+.tr-diff { border: 1px solid var(--line); border-radius: 10px; padding: 6px 0; max-height: 420px; overflow: auto;
+           font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px; line-height: 1.5; }
+.tr-diff-line { display: flex; gap: 8px; padding: 0 10px; white-space: pre-wrap; word-break: break-word; }
+.tr-diff-sign { flex: 0 0 auto; width: 10px; color: var(--text-tertiary); user-select: none; }
+.tr-diff-line.add { background: rgba(34, 197, 94, 0.14); }
+.tr-diff-line.add .tr-diff-sign { color: #22c55e; }
+.tr-diff-line.del { background: rgba(244, 63, 94, 0.12); }
+.tr-diff-line.del .tr-diff-sign { color: #f43f5e; }
+.tr-diff-line mark { color: inherit; border-radius: 3px; }
+.tr-diff-line.add mark { background: rgba(34, 197, 94, 0.35); }
+.tr-diff-line.del mark { background: rgba(244, 63, 94, 0.32); }

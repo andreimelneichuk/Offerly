@@ -203,8 +203,8 @@ def _check_replace(edit: Dict[str, Any], line: Dict[str, Any], tech_terms: List[
         return "пустой текст"
     if line.get("heading"):
         return "подзаголовок не правится"
-    if _norm(new) == _norm(old):
-        return "текст не изменился"
+    if [w.casefold() for w in WORD_RE.findall(new)] == [w.casefold() for w in WORD_RE.findall(old)]:
+        return "текст не изменился"  # поменялись только знаки препинания — для читателя это та же строка
     for number in NUMBER_RE.findall(new):
         if number not in old:
             return f"число {number} не встречается в исходной строке"
@@ -335,10 +335,45 @@ def apply_edits(doc: Dict[str, Any], edits: List[Dict[str, Any]], vacancy: Dict[
     return result, applied, rejected
 
 
-def coverage(doc: Dict[str, Any], applied: List[Dict[str, Any]], vacancy: Dict[str, Any]) -> List[Dict[str, Any]]:
-    """Требования вакансии (её стек) против исходного резюме и добавленных смежных навыков."""
-    resume_text = document_text(doc)
+COVERAGE_STATUS = {"есть": "ok", "частично": "partial", "близко": "adjacent", "нет": "missing"}
+
+
+def _evidence_text(doc: Dict[str, Any], evidence: str) -> str:
+    """Основание модели бывает ссылкой «summary:17:1» (строка 17, часть 1) — читателю показываем сам текст."""
+    lines = _all_lines(doc)
+    out = []
+    for part in _evidence_parts(evidence):
+        line_id, _, tail = part.partition(" ")
+        pieces = line_id.split(":")
+        while pieces and ":".join(pieces) not in lines:
+            pieces.pop()
+        line = lines.get(":".join(pieces)) if pieces else None
+        if line is None or tail:
+            out.append(part)
+            continue
+        extra = line_id.split(":")[len(pieces):]
+        frags = fragments(line["text"])
+        n = int(extra[0]) if extra and extra[0].isdigit() else 0
+        out.append((frags[n - 1] if 0 < n <= len(frags) else line["text"]).strip(" ,;."))
+    return ", ".join(dict.fromkeys(out))
+
+
+def coverage(doc: Dict[str, Any], applied: List[Dict[str, Any]], vacancy: Dict[str, Any],
+             requirements: Optional[List[Dict[str, Any]]] = None) -> List[Dict[str, Any]]:
+    """Требования вакансии против резюме. С разбором модели — её статусы (она понимает «AI-агенты» = «ai agents»);
+    без него — стек вакансии по совпадению слов. «Близко» засчитывается, только если навык действительно добавлен."""
     added = {_norm(e["skill"]): e.get("adjacent_to") for e in applied if e.get("op") == "add_skill"}
+    if requirements:
+        out = []
+        for r in requirements:
+            status = COVERAGE_STATUS.get(_norm(r.get("status")), "missing")
+            if status == "adjacent" and _norm(r.get("add_skill") or r.get("requirement")) not in added:
+                status = "partial"
+            out.append({"requirement": r.get("requirement") or "", "status": status,
+                        "evidence": _evidence_text(doc, r.get("evidence")), "why": r.get("why") or "",
+                        **({"adjacent_to": r.get("evidence")} if status == "adjacent" else {})})
+        return out
+    resume_text = document_text(doc)
     out = []
     for skill in vacancy.get("skills") or []:
         if not isinstance(skill, str) or not skill.strip():
@@ -368,14 +403,15 @@ def tailor_with_ai(doc: Dict[str, Any], vacancy: Dict[str, Any], analyzer) -> Op
             continue
         parts = fragments(line["text"])
         chosen = sorted({n for n in h.get("parts") or [] if 1 <= n <= len(parts)})
-        if chosen and chosen != list(range(1, len(chosen) + 1)):  # выбранное и так в начале — подсвечивать нечего
-            items.append({"target_id": h["target_id"], "text": line["text"],
+        if chosen and 1 not in chosen:  # выбранное уже в начале строки — выносить нечего
+            items.append({"target_id": h["target_id"], "text": line["text"], "requirement": h.get("requirement") or "",
                           "phrase": " … ".join(LEADING_WORD_RE.sub("", parts[n - 1].strip(" ,;:()")) for n in chosen)})
     items = list({i["target_id"]: i for i in items}.values())
-    rewrites = analyzer.rewrite_resume_lines(items) if items else []
-    asked = {i["target_id"]: i["phrase"] for i in items}
+    rewrites = analyzer.rewrite_resume_lines([{k: i[k] for k in ("target_id", "text", "phrase")} for i in items]) if items else []
+    asked = {i["target_id"]: i for i in items}
     replaces = [{"op": "replace", "target_id": r["target_id"], "new_text": r["new_text"],
-                 "reason": f"заметнее: {asked[r['target_id']]}"}
+                 "reason": f"в начало строки: «{asked[r['target_id']]['phrase']}»"
+                           + (f" — требование «{asked[r['target_id']]['requirement']}»" if asked[r['target_id']]['requirement'] else "")}
                 for r in rewrites or [] if r.get("target_id") in asked]
     edits = heuristic_edits(doc, vacancy, requirements) + replaces + skills_from_requirements(requirements)
     result, applied, rejected = apply_edits(doc, edits, vacancy, requirements)
@@ -414,6 +450,17 @@ def _check_order(blocks: List[Dict[str, Any]], index: int, position: int, terms:
     return None
 
 
+def _block_requirements(block: Dict[str, Any], terms: List[str],
+                        requirements: Optional[List[Dict[str, Any]]] = None) -> List[str]:
+    """Названия требований вакансии, которые подтверждает место работы, — для объяснения перестановки."""
+    if requirements and any(re.search(r"\bexp:\d", f"{r.get('where') or ''} {r.get('evidence') or ''}") for r in requirements):
+        ref = re.compile(rf"(?<![\w:]){re.escape(block['id'])}(?::\d+)?(?![\w:])")
+        return [r.get("requirement") or "" for r in requirements if _norm(r.get("status")) == "есть"
+                and ref.search(f"{r.get('where') or ''} {r.get('evidence') or ''}")]
+    text = " ".join([block["header"]] + [l["text"] for l in block["lines"]])
+    return [t for t in terms if _contains_term(text, t)]
+
+
 def heuristic_edits(doc: Dict[str, Any], vacancy: Dict[str, Any],
                     requirements: Optional[List[Dict[str, Any]]] = None) -> List[Dict[str, Any]]:
     """Места работы, где больше требований вакансии, поднимаются выше: по разбору модели или по стеку вакансии."""
@@ -426,10 +473,14 @@ def heuristic_edits(doc: Dict[str, Any], vacancy: Dict[str, Any],
     ranked = sorted(blocks, key=score, reverse=True)
     edits = []
     order = [b["id"] for b in blocks]
+    by_id = {b["id"]: b for b in blocks}
     for position, block in enumerate(ranked, 1):
         if order[position - 1] != block["id"] and score(block) > 0:
+            passed = by_id[order[position - 1]]
+            found = _block_requirements(block, terms, requirements)
             edits.append({"op": "move", "target_id": block["id"], "position": position,
-                          "reason": "в этом опыте больше требований вакансии"})
+                          "reason": f"здесь требований вакансии {len(found)}: {', '.join(found)}; "
+                                    f"в «{passed['header']}» — {score(passed)}"})
             order.remove(block["id"])
             order.insert(position - 1, block["id"])
     return edits

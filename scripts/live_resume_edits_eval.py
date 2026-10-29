@@ -167,7 +167,7 @@ def run_scenario(analyzer: LLMAnalyzer, scenario: dict) -> dict:
         "top": blocks[0]["header"] if blocks else "",
         "added": added,
         "unexpected_added": added - scenario["adjacent_ok"] if "adjacent_ok" in scenario else set(),
-        "coverage": rt.coverage(doc, applied, vacancy),
+        "coverage": rt.coverage(doc, applied, vacancy, ai.get("requirements")),
         "requirements": ai.get("requirements") or [],
         "markdown": rt.render_markdown(result),
     }

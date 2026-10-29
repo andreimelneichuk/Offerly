@@ -187,6 +187,28 @@ class TestReplaceFacts(unittest.TestCase):
         self.assertIsNone(rt._check_replace({"new_text": "PostgreSQL: перевод отчётов с Oracle"}, line, []))
 
 
+    def test_punctuation_only_rewrite_is_not_an_edit(self):
+        line = {"text": "Разработал AI-агентов. Внедрил RAG", "heading": False}
+        self.assertEqual(rt._check_replace({"new_text": "Разработал AI-агентов; внедрил RAG"}, line, []), "текст не изменился")
+
+
+class TestCoverage(unittest.TestCase):
+    def test_coverage_comes_from_model_requirements(self):
+        doc = rt.build_document(RESUME)
+        reqs = [{"requirement": "ai agents", "status": "есть", "evidence": "AI-агенты"},
+                {"requirement": "Kafka", "status": "близко", "evidence": "RabbitMQ", "add_skill": "Kafka"},
+                {"requirement": "Go", "status": "частично", "why": "только pet-проект"},
+                {"requirement": "Kubernetes", "status": "нет"}]
+        out = rt.coverage(doc, [], VACANCY, reqs)
+        # близко без добавленного навыка — показываем как частичное совпадение, не как смежный навык
+        self.assertEqual([c["status"] for c in out], ["ok", "partial", "partial", "missing"])
+        out = rt.coverage(doc, [{"op": "add_skill", "skill": "Kafka", "adjacent_to": "RabbitMQ"}], VACANCY, reqs)
+        self.assertEqual((out[1]["status"], out[1]["adjacent_to"]), ("adjacent", "RabbitMQ"))
+        line_id, line = next((k, v) for k, v in rt._all_lines(doc).items() if k.startswith("exp:"))
+        ref = rt.coverage(doc, [], VACANCY, [{"requirement": "x", "status": "есть", "evidence": f"[{line_id}:1]"}])
+        self.assertEqual(ref[0]["evidence"], rt.fragments(line["text"])[0])  # ссылка превращена в текст строки
+
+
 class TestFragments(unittest.TestCase):
     def test_line_split_into_numbered_parts(self):
         self.assertEqual(rt.fragments("Проверяю рабочую документацию в Revit и AutoCAD"),
@@ -225,3 +247,12 @@ class TestHtmlResume(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestResumePdf(unittest.TestCase):
+    def test_markdown_to_html(self):
+        from src.pipeline.resume_pdf import markdown_to_html
+        html = markdown_to_html("# Иван\n## Опыт\n- **Python** <b>\n\nТекст", "Резюме")
+        self.assertIn("<h1>Иван</h1>", html)
+        self.assertIn("<li><strong>Python</strong> &lt;b&gt;</li>", html)
+        self.assertIn("<p>Текст</p>", html)

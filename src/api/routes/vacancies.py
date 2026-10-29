@@ -1,5 +1,7 @@
 import json
 import logging
+import re
+from pathlib import Path
 from typing import List, Dict, Any, Optional
 from fastapi import APIRouter, HTTPException, BackgroundTasks
 from src.core.config import Config
@@ -12,6 +14,7 @@ from src.clients.llm import LLMAnalyzer, QuotaExceededError
 from src.pipeline.runner import load_candidate_resumes
 from src.pipeline.processing import decide_and_apply, listing_info
 from src.pipeline import resume_tailor
+from src.pipeline.resume_pdf import render_pdf
 from src.api.state import (
     ApplyPayload,
     MarkAppliedPayload,
@@ -431,6 +434,7 @@ def _tailored_payload(saved: Dict[str, Any]) -> Dict[str, Any]:
         "applied": data.get("applied", []),
         "rejected": data.get("rejected", []),
         "coverage": data.get("coverage", []),
+        "original_markdown": data.get("original_markdown", ""),
         "used_ai": data.get("used_ai", False),
         "provider": saved.get("provider"),
         "model": saved.get("model"),
@@ -483,14 +487,16 @@ async def generate_tailored_resume(vacancy_id: str, payload: Optional[TailoredRe
             if ai:
                 result, applied, rejected, provider, model = (ai["document"], ai["applied"], ai["rejected"],
                                                               ai["provider"], ai["model"])
+                requirements = ai["requirements"]
             else:
                 result, applied, rejected = resume_tailor.apply_edits(doc, resume_tailor.heuristic_edits(doc, details), details)
-                provider = model = None
+                provider = model = requirements = None
             data = {
                 "base_resume_title": resume.get("title", ""),
                 "applied": applied,
                 "rejected": rejected,
-                "coverage": resume_tailor.coverage(doc, applied, details),
+                "coverage": resume_tailor.coverage(doc, applied, details, requirements),
+                "original_markdown": resume_tailor.render_markdown(doc),
                 "used_ai": ai is not None,
                 "document": result,
             }
@@ -517,6 +523,26 @@ def save_tailored_resume_text(vacancy_id: str, payload: TailoredResumeTextPayloa
     if not database.update_tailored_resume_markdown(vacancy_id, payload.markdown):
         raise HTTPException(status_code=404, detail="Резюме под вакансию ещё не сгенерировано")
     return {"status": "ok"}
+
+
+@router.post("/api/vacancies/{vacancy_id}/tailored-resume/pdf")
+async def save_tailored_resume_pdf(vacancy_id: str):
+    """Сохраняет текущее резюме под вакансию (с правками пользователя) в PDF в папку «Загрузки»."""
+    saved = database.get_tailored_resume(vacancy_id)
+    if not saved:
+        raise HTTPException(status_code=404, detail="Резюме под вакансию ещё не сгенерировано")
+    row = database.get_vacancy(vacancy_id)
+    vacancy_title = (row["title"] if row else "") or vacancy_id
+    name = re.sub(r'[\\/:*?"<>|\n]+', " ", f"Резюме — {vacancy_title}").strip()[:120]
+    downloads = Path.home() / "Downloads"
+    downloads.mkdir(exist_ok=True)
+    path = downloads / f"{name}.pdf"
+    try:
+        await run_in_clean_thread(render_pdf, saved["markdown"], path, name)
+    except Exception as e:
+        logger.error(f"Не удалось сохранить PDF резюме {vacancy_id}: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=f"Не удалось сохранить PDF: {e}")
+    return {"status": "ok", "path": str(path)}
 
 
 @router.post("/api/vacancies/{vacancy_id}/save-draft")
