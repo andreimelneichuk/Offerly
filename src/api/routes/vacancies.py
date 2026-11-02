@@ -11,7 +11,7 @@ from src.db import database
 from src.clients.browser import BrowserBusyError
 from src.clients.factory import PLATFORMS, create_client, get_platform, resume_config_key
 from src.clients.habr import HabrCareerClient
-from src.clients.hirify import APPLYABLE_SOURCES, HirifyClient, HirifyAuthError
+from src.clients.hirify import APPLYABLE_SOURCES, HirifyClient, HirifyAuthError, HirifyLimitError
 from src.core.contacts import CONTACT_TYPES, contact_types, refresh_stored_contacts
 from src.clients.llm import LLMAnalyzer, QuotaExceededError
 from src.pipeline.runner import load_candidate_resumes
@@ -200,6 +200,8 @@ def reveal_vacancy_contacts(vacancy_id: str):
         contacts = HirifyClient().reveal_contacts(vacancy_id)
     except HirifyAuthError as e:
         raise HTTPException(status_code=401, detail=str(e))
+    except HirifyLimitError as e:
+        raise HTTPException(status_code=429, detail=str(e))
     except RuntimeError as e:
         raise HTTPException(status_code=502, detail=str(e))
     database.update_vacancy_contacts(vacancy_id, json.dumps(contacts, ensure_ascii=False))

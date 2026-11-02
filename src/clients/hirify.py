@@ -175,6 +175,14 @@ class HirifyAuthError(RuntimeError):
     """Сессия Hirify отсутствует или истекла."""
 
 
+class HirifyLimitError(RuntimeError):
+    """Бесплатные раскрытия контактов закончились."""
+
+
+class HirifyPremiumVacancy(Exception):
+    """Раскрытие расходует лимит, а вызывающий просил только бесплатные (premium=false)."""
+
+
 class HirifyClient:
     PLATFORM = "hirify"
     BASE_URL = "https://api.hirify.me"
@@ -565,15 +573,17 @@ class HirifyClient:
                 return str(messages[0])
         return str(data.get("message") or "")
 
-    def reveal_contacts(self, vacancy_id: str) -> Dict[str, Any]:
+    def reveal_contacts(self, vacancy_id: str, allow_premium: bool = True) -> Dict[str, Any]:
         """Раскрывает скрытый контакт вакансии, как кнопка «Показать контакты» на сайте.
 
         Hirify считает раскрытия (access_type, remaining_attempts) и отличает автоматизацию,
-        поэтому вызываем по клику пользователя или при сканировании для подошедшей вакансии,
-        по одной и в темпе _request; массово по базе не раскрываем.
+        поэтому вызываем по одной и в темпе _request. Лимит расходуют только вакансии с premium=true;
+        с allow_premium=False на них поднимается HirifyPremiumVacancy без запроса на раскрытие.
         """
         vac = self._get_json(f"/api/vacancies/{self._bare_id(vacancy_id)}")
         vac = vac.get("data", vac) if isinstance(vac, dict) else {}
+        if vac.get("premium") and not allow_premium:
+            raise HirifyPremiumVacancy(vacancy_id)
         slug = vac.get("slug") or self._bare_id(vacancy_id)
         resp = self._request("POST", f"/api/vacancies/{slug}/contacts", headers={"Accept": "application/json"})
         if resp.status_code in (401, 419):
@@ -582,6 +592,8 @@ class HirifyClient:
             data = resp.json()
         except ValueError:
             data = {}
+        if resp.status_code == 403 and data.get("available_attempts") == 0:
+            raise HirifyLimitError("Бесплатные раскрытия контактов Hirify закончились")
         if resp.status_code != 200 or not isinstance(data.get("contacts"), list):
             raise RuntimeError(data.get("message") or f"Hirify вернула {resp.status_code} при раскрытии контакта")
         base = parse_hirify_contacts(vac.get("text") or "", vac)

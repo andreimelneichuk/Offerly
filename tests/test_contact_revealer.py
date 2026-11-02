@@ -3,11 +3,15 @@ import json
 import os
 import sys
 import unittest
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from src.clients.hirify import HirifyAuthError
+from fastapi.testclient import TestClient
+
+from src.api.app import app
+from src.api.security import API_TOKEN, TOKEN_HEADER
+from src.clients.hirify import HirifyAuthError, HirifyLimitError, HirifyPremiumVacancy
 from src.pipeline.processing import ContactRevealer
 
 HIDDEN = json.dumps({"hidden": True, "telegram": [], "links": []})
@@ -27,7 +31,7 @@ class ContactRevealerTests(unittest.TestCase):
     def test_hidden_contact_is_replaced_with_revealed(self):
         item = listing()
         self.revealer.reveal_into("hirify_1", item)
-        self.client.reveal_contacts.assert_called_once_with("hirify_1")
+        self.client.reveal_contacts.assert_called_once_with("hirify_1", allow_premium=False)
         self.assertEqual(json.loads(item["contacts"])["phones"][0]["value"], "+7 999")
 
     def test_no_reveal_spent_when_contact_is_known_or_not_needed(self):
@@ -50,13 +54,22 @@ class ContactRevealerTests(unittest.TestCase):
             self.assertEqual(item["contacts"], HIDDEN)
             self.client.reveal_contacts.assert_called_once()
 
-    def test_stops_when_attempts_run_out(self):
-        self.client.reveal_contacts.return_value = {**REVEALED, "remaining_attempts": 0}
-        item = listing()
-        self.revealer.reveal_into("hirify_1", item)
-        self.revealer.reveal_into("hirify_2", listing())
-        self.assertTrue(json.loads(item["contacts"])["revealed"])
-        self.client.reveal_contacts.assert_called_once()
+    def test_premium_vacancy_stays_hidden_and_free_ones_continue(self):
+        self.client.reveal_contacts.side_effect = [HirifyPremiumVacancy("hirify_1"), dict(REVEALED)]
+        paid, free = listing(), listing()
+        self.revealer.reveal_into("hirify_1", paid)
+        self.revealer.reveal_into("hirify_2", free)
+        self.assertEqual(paid["contacts"], HIDDEN)
+        self.assertTrue(json.loads(free["contacts"])["revealed"])
+
+
+class RevealEndpointTests(unittest.TestCase):
+    def test_exhausted_limit_is_reported_to_the_button(self):
+        with patch("src.api.routes.vacancies.database.get_vacancy", return_value={"id": "hirify_1"}), \
+                patch("src.api.routes.vacancies.HirifyClient._load_saved_cookies", return_value=[]), \
+                patch("src.api.routes.vacancies.HirifyClient.reveal_contacts", side_effect=HirifyLimitError("Лимит")):
+            resp = TestClient(app, base_url="http://127.0.0.1", headers={TOKEN_HEADER: API_TOKEN}).post("/api/vacancies/hirify_1/reveal-contacts")
+        self.assertEqual((resp.status_code, resp.json()["detail"]), (429, "Лимит"))
 
 
 if __name__ == "__main__":

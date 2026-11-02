@@ -117,6 +117,25 @@ class HirifyClientTests(unittest.TestCase):
         self.assertTrue(parse_hirify_contacts("Контакты<br />- Telegram: %contact_placeholder%")["hidden"])
         self.assertFalse(parse_hirify_contacts("Пишите @acme_hr")["hidden"])
 
+    def test_reveal_skips_premium_when_only_free_allowed(self):
+        from src.clients.hirify import HirifyPremiumVacancy
+        client = HirifyClient(session_cookies=[])
+        with patch.object(client, "_get_json", return_value={"id": 1, "slug": "1-a", "premium": True}), \
+                patch.object(client, "_request") as request:
+            with self.assertRaises(HirifyPremiumVacancy):
+                client.reveal_contacts("hirify_1", allow_premium=False)
+        request.assert_not_called()
+
+    def test_reveal_reports_exhausted_limit(self):
+        from src.clients.hirify import HirifyLimitError
+        client = HirifyClient(session_cookies=[])
+        resp = MagicMock(status_code=403)
+        resp.json.return_value = {"message": "No free attempts remaining.", "available_attempts": 0}
+        with patch.object(client, "_get_json", return_value={"id": 1, "slug": "1-a", "premium": True}), \
+                patch.object(client, "_request", return_value=resp):
+            with self.assertRaises(HirifyLimitError):
+                client.reveal_contacts("hirify_1")
+
     def test_merge_revealed_contacts(self):
         from src.clients.hirify import merge_revealed_contacts
         merged = merge_revealed_contacts({"hidden": True, "telegram": [], "emails": [], "links": []}, [
