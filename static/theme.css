@@ -443,9 +443,10 @@ button.tb-chip-danger:hover { background: color-mix(in srgb, var(--pf) 20%, tran
 :root[data-platform="hirify"] .only-hh { display: none !important; }
 .platform-note { font-size: 11.5px; line-height: 1.45; color: var(--text-secondary); margin-top: 6px; }
 
-/* На Хабре нет вопросов работодателя — карточка «Вопросы» скрыта, сетка из пяти колонок */
+/* На Хабре и Hirify нет вопросов работодателя — карточка «Вопросы» скрыта, колонкой меньше */
 @media (min-width: 1201px) {
-    :root[data-platform="habr"] .stats-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+    :root[data-platform="habr"] .stats-grid,
+    :root[data-platform="hirify"] .stats-grid { grid-template-columns: repeat(7, minmax(0, 1fr)); }
 }
 
 /* ==========================================================================
@@ -1249,20 +1250,16 @@ button.tb-chip-danger:hover { background: color-mix(in srgb, var(--pf) 20%, tran
 .vm-contact-more { cursor: help; }
 
 /* Фильтр списка по источникам Hirify */
-.source-filter { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; margin: -4px 0 12px; }
-.source-filter-label { font-size: 12px; color: var(--text-tertiary); }
-.source-chips { display: flex; flex-wrap: wrap; gap: 6px; }
-.source-chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px; font-size: 12.5px;
+.contact-filter { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; margin: -4px 0 12px; }
+.contact-filter-label { font-size: 12px; color: var(--text-tertiary); }
+.contact-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.contact-chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px; font-size: 12.5px;
     background: transparent; color: var(--text-secondary); border: 1px solid var(--line); cursor: pointer; font-family: inherit; }
-.source-chip svg { width: 13px; height: 13px; }
-.source-chip:hover { color: var(--text-primary); border-color: color-mix(in srgb, var(--pf) 40%, var(--line)); }
-.source-chip .n { font-size: 11px; color: var(--text-tertiary); }
-.source-chip.active { background: color-mix(in srgb, var(--pf) 14%, transparent); border-color: color-mix(in srgb, var(--pf) 55%, transparent); color: var(--text-primary); }
-.source-chip.active .n { color: var(--text-secondary); }
-.source-chip.disabled-source { border-style: dashed; }
-.source-filter-applyable { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--text-secondary); cursor: pointer; margin-left: auto; }
-.source-filter-hint { flex-basis: 100%; font-size: 12px; color: var(--text-tertiary); }
-.source-filter-hint:empty { display: none; }
+.contact-chip svg { width: 13px; height: 13px; }
+.contact-chip:hover { color: var(--text-primary); border-color: color-mix(in srgb, var(--pf) 40%, var(--line)); }
+.contact-chip .n { font-size: 11px; color: var(--text-tertiary); }
+.contact-chip.active { background: color-mix(in srgb, var(--pf) 14%, transparent); border-color: color-mix(in srgb, var(--pf) 55%, transparent); color: var(--text-primary); }
+.contact-chip.active .n { color: var(--text-secondary); }
 
 /* Резюме под вакансию (модалка вакансии) */
 .tr-coverage { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
@@ -1286,7 +1283,16 @@ button.tb-chip-danger:hover { background: color-mix(in srgb, var(--pf) 20%, tran
 .tr-rejected summary { cursor: pointer; font-size: 12px; color: var(--text-tertiary); margin-top: 10px; }
 .tr-note { font-size: 12px; color: var(--text-tertiary); }
 #modal-resume-text { width: 100%; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px; }
-.tr-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+/* Восемь карточек в ряд: на обычной ширине подпись важнее иконки */
+@media (min-width: 1201px) and (max-width: 1600px) { .stat-label .ic { display: none; } .stat-card { padding-left: 12px; padding-right: 12px; } }
+.resume-file-action[hidden] { display: none; }
+.resume-dir-row { display: flex; gap: 8px; }
+.resume-dir-row input { flex: 1; min-width: 0; padding: 8px 12px; font-size: 13px; color: var(--text-primary); background: var(--fill); border: 1px solid var(--line); border-radius: 10px; outline: none; }
+.resume-dir-row input:focus { border-color: var(--pf); }
+#resume-modal .settings-foot .btn { padding: 8px 12px; white-space: nowrap; }
+#resume-modal .faq-status { flex: 1; min-width: 0; }
+.status-deferred { background: var(--fill); color: var(--text-primary); border-color: var(--line); }
+.status-rejected { background: var(--fill); color: var(--text-tertiary); border-color: var(--line-soft); }
 #modal-resume-text[hidden], .tr-diff[hidden] { display: none; }
 .tr-label-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .tr-view-switch { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }

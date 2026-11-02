@@ -669,7 +669,7 @@ button:disabled:hover {
    ========================================================================== */
 .stats-grid {
     display: grid;
-    grid-template-columns: repeat(6, minmax(0, 1fr));
+    grid-template-columns: repeat(8, minmax(0, 1fr));
     gap: 10px;
 }
 
@@ -1725,7 +1725,7 @@ button:disabled:hover {
         overflow: visible;
     }
     .stats-grid {
-        grid-template-columns: repeat(3, 1fr);
+        grid-template-columns: repeat(4, 1fr);
     }
     .modal-grid {
         grid-template-columns: minmax(0, 1fr);

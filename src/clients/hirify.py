@@ -20,6 +20,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import requests
 
 from src.clients.habr import _parse_iso, _strip_html
+from src.core.contacts import APPLY_SUPPORTED, APPLYABLE_SOURCES, refresh_stored_contacts  # noqa: F401
 from src.core.paths import get_app_data_dir
 from src.db import database
 
@@ -43,8 +44,11 @@ SOURCE_TITLES = {
     "ru": "Российские",
     "hirify": "Hirify",
 }
-APPLYABLE_SOURCES = ("hh", "hirify")
-APPLY_SUPPORTED = True
+CONTACT_KEYS = ("telegram", "emails", "links", "phones")
+# В тексте — только номера в явном формате (+7…, 8…, +код страны), иначе ловятся зарплаты и годы
+TEXT_PHONE_RE = re.compile(r'(?<![\w+/.-])(?:(?:\+7|8)[\s(-]*\d{3}[\s)-]*\d{3}[\s-]*\d{2}[\s-]*\d{2}|\+[1-9]\d{9,13})(?![\d-])')
+BARE_PHONE_RE = re.compile(r'\+?\d[\d\s()\-]{5,19}')
+BARE_DOMAIN_RE = re.compile(r'[\w-]+(?:\.[\w-]+)*\.[a-zA-Z]{2,}(?:/\S*)?')
 IMAGE_EXT_RE = re.compile(r'\.(png|jpe?g|gif|svg|webp|ico|bmp)(?:[?#].*)?$', re.I)
 COOKIE_DOMAINS = ("hirify.me", "api.hirify.me")
 # Вакансии без работодателя и со скам-признаками не показываем
@@ -74,27 +78,36 @@ def apply_flags(item: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def merge_revealed_contacts(contacts: Optional[Dict[str, Any]], revealed: List[Dict[str, Any]]) -> Dict[str, Any]:
-    """Добавляет раскрытые Hirify контакты ({type, value}) к уже извлечённым из текста."""
+    """Добавляет раскрытые контакты к извлечённым из текста. Вид определяем по значению: поле type у Hirify врёт."""
     merged = dict(contacts or {})
-    tgs, emails, links = (list(merged.get(k) or []) for k in ("telegram", "emails", "links"))
+    buckets = {key: list(merged.get(key) or []) for key in CONTACT_KEYS}
     for c in revealed or []:
         kind, value = (c.get("type") or "").lower(), (c.get("value") or "").strip()
         if not value:
             continue
-        if kind == "telegram":
-            handle = value.lstrip("@").split("/")[-1]
-            entry, bucket = {"value": f"@{handle}", "url": f"https://t.me/{handle}"}, tgs
-        elif kind == "email" or "@" in value and "." in value.split("@")[-1]:
-            entry, bucket = {"value": value, "url": f"mailto:{value}"}, emails
-        elif value.startswith("http"):
-            entry, bucket = {"value": urllib.parse.urlparse(value).netloc or value, "url": value}, links
-        else:
-            continue
-        if entry["value"] not in [x["value"] for x in bucket]:
-            bucket.append(entry)
-    merged.update(telegram=tgs, emails=emails, links=links, hidden=False, revealed=True)
-    merged["primary_snippet"] = next((b[0]["value"] for b in (tgs, emails, links) if b), "")
+        found = parse_hirify_contacts(value)
+        if not any(found[key] for key in CONTACT_KEYS):
+            found = _bare_contact(kind, value)
+        for key in CONTACT_KEYS:
+            known = {x["url"] for x in buckets[key]}
+            buckets[key] += [entry for entry in found.get(key, []) if entry["url"] not in known]
+    merged.update(buckets, hidden=False, revealed=True)
+    merged["primary_snippet"] = next((buckets[key][0]["value"] for key in CONTACT_KEYS if buckets[key]), "")
     return merged
+
+
+def _bare_contact(kind: str, value: str) -> Dict[str, List[Dict[str, str]]]:
+    """Значение без явных признаков (домен без схемы, короткий номер, ник без @); ник берём только при type=telegram."""
+    if BARE_DOMAIN_RE.fullmatch(value):
+        url = f"https://{value}"
+        return {"links": [{"value": urllib.parse.urlparse(url).netloc, "url": url}]}
+    if BARE_PHONE_RE.fullmatch(value):
+        return {"phones": [{"value": value, "url": "tel:" + re.sub(r"[^\d+]", "", value)}]}
+    if kind == "telegram" and re.fullmatch(r"@?[a-zA-Z0-9_]{4,32}", value):
+        handle = value.lstrip("@")
+        return {"telegram": [{"value": f"@{handle}", "url": f"https://t.me/{handle}"}]}
+    logger.warning(f"Не удалось разобрать контакт Hirify с type={kind!r}")
+    return {}
 
 
 def parse_hirify_contacts(text: str, extra_data: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
@@ -138,20 +151,22 @@ def parse_hirify_contacts(text: str, extra_data: Optional[Dict[str, Any]] = None
             if clean_l not in [x["url"] for x in links]:
                 links.append({"value": domain, "url": clean_l})
 
-    primary = ""
-    if tgs:
-        primary = tgs[0]["value"]
-    elif emails:
-        primary = emails[0]["value"]
-    elif links:
-        primary = links[0]["value"]
+    # 4. Телефоны: ссылки вырезаем, чтобы не принять за номер цифры из URL
+    phones = []
+    for ph in TEXT_PHONE_RE.findall(re.sub(r'https?://\S+', ' ', combined)):
+        url = "tel:" + re.sub(r"[^\d+]", "", ph)
+        if url not in [x["url"] for x in phones]:
+            phones.append({"value": ph.strip(), "url": url})
+
+    primary = next((b[0]["value"] for b in (tgs, emails, links, phones) if b), "")
 
     return {
         # Hirify прячет контакт за %contact_placeholder% — раскрывается отдельным запросом (reveal_contacts)
-        "hidden": "%contact_placeholder%" in combined and not (tgs or emails),
+        "hidden": "%contact_placeholder%" in combined and not (tgs or emails or phones),
         "telegram": tgs,
         "emails": emails,
         "links": links,
+        "phones": phones,
         "primary_snippet": primary,
     }
 

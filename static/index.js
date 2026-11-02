@@ -34,6 +34,7 @@ const ICON_PATHS = {
     stop: '<rect x="6" y="6" width="12" height="12" rx="2"/>',
     building: '<rect x="4" y="2" width="16" height="20" rx="2"/><path d="M9 22v-4h6v4M8 6h.01M12 6h.01M16 6h.01M8 10h.01M12 10h.01M16 10h.01M8 14h.01M12 14h.01M16 14h.01"/>',
     layers: '<path d="m12 2 10 5-10 5L2 7z"/><path d="m2 17 10 5 10-5M2 12l10 5 10-5"/>',
+    phone: '<path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1 1 .4 1.9.7 2.8a2 2 0 0 1-.5 2.1L8.1 9.9a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.8.7a2 2 0 0 1 1.7 2Z"/>',
     clock: '<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>',
     target: '<circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/>',
     pin: '<path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/>',
@@ -254,25 +255,36 @@ function getSourceMeta(source) {
     return { title: source, cls: "source-ru", icon: "globe" };
 }
 
-// Фильтр списка по источникам Hirify: выбор и «только с прямым откликом» запоминаются в браузере
-const SOURCE_FILTER_KEY = "hirify_source_filter";
-let sourceFilter = loadSourceFilter();
+// Типы контакта вакансии: определяет сервер по содержимому контактов, вакансия может иметь несколько
+const CONTACT_TYPE_META = {
+    direct: { title: "Отклик на сайте", icon: "send" },
+    telegram: { title: "Telegram", icon: "telegram" },
+    email: { title: "Почта", icon: "mail" },
+    link: { title: "Ссылка", icon: "external" },
+    phone: { title: "Телефон", icon: "phone" },
+    hidden: { title: "Контакт скрыт", icon: "eye" },
+    none: { title: "Контакт недоступен", icon: "x-circle" },
+};
+
+// Фильтр списка по типам контакта: выбор запоминается в браузере
+const CONTACT_FILTER_KEY = "hirify_contact_filter";
+const contactFilter = loadContactFilter();
 let sourceSettings = {};
-let lastSourceCounts = {};
+let lastContactCounts = {};
 let lastStatusTotal = 0;
 
-function loadSourceFilter() {
+function loadContactFilter() {
     try {
-        const saved = JSON.parse(localStorage.getItem(SOURCE_FILTER_KEY) || "{}");
-        return { selected: new Set(saved.selected || []), onlyApplyable: !!saved.onlyApplyable };
+        const saved = JSON.parse(localStorage.getItem(CONTACT_FILTER_KEY) || "[]");
+        return new Set(saved.filter(t => CONTACT_TYPE_META[t]));
     } catch (e) {
-        return { selected: new Set(), onlyApplyable: false };
+        return new Set();
     }
 }
 
-function saveSourceFilter() {
+function saveContactFilter() {
     try {
-        localStorage.setItem(SOURCE_FILTER_KEY, JSON.stringify({ selected: [...sourceFilter.selected], onlyApplyable: sourceFilter.onlyApplyable }));
+        localStorage.setItem(CONTACT_FILTER_KEY, JSON.stringify([...contactFilter]));
     } catch (e) {}
 }
 
@@ -280,14 +292,9 @@ function isApplyableSource(key) {
     return sourceSettings[key] ? sourceSettings[key].applicable : ["hh", "hirify"].includes(key);
 }
 
-// Ключи источников для запроса /api/jobs; пустой список — без фильтра
-function activeSourceKeys() {
-    if (currentPlatform !== "hirify") return [];
-    if (!sourceFilter.onlyApplyable) return [...sourceFilter.selected];
-    const picked = [...sourceFilter.selected].filter(isApplyableSource);
-    if (picked.length) return picked;
-    const known = Object.keys(sourceSettings);
-    return known.length ? known.filter(isApplyableSource) : ["hh", "hirify"];
+// Типы контакта для запроса /api/jobs; пустой список — без фильтра
+function activeContactTypes() {
+    return currentPlatform === "hirify" ? [...contactFilter] : [];
 }
 
 async function loadSourceSettings() {
@@ -296,39 +303,27 @@ async function loadSourceSettings() {
         if (!response.ok) return;
         const { sources } = await response.json();
         sourceSettings = Object.fromEntries(sources.map(s => [s.key, s]));
-        renderSourceChips(lastSourceCounts);
     } catch (e) {}
 }
 
-// statusTotal — все вакансии под текущим статусом, включая записи без источника
-function renderSourceChips(counts, statusTotal = lastStatusTotal) {
-    lastSourceCounts = counts || {};
+// statusTotal — все вакансии под текущим статусом; вакансия с двумя контактами считается в обоих чипах
+function renderContactChips(counts, statusTotal = lastStatusTotal) {
+    lastContactCounts = counts || {};
     lastStatusTotal = statusTotal;
-    const box = document.getElementById("source-chips");
+    const box = document.getElementById("contact-chips");
     if (!box) return;
-    const keys = [...new Set([...Object.keys(lastSourceCounts), ...sourceFilter.selected])]
-        .filter(k => !sourceFilter.onlyApplyable || isApplyableSource(k));
-    const total = sourceFilter.onlyApplyable
-        ? keys.reduce((sum, k) => sum + (lastSourceCounts[k] || 0), 0)
-        : statusTotal;
-    const chip = (key, label, icon, count, active, off) =>
-        `<button type="button" class="source-chip${active ? " active" : ""}${off ? " disabled-source" : ""}" data-source="${escapeHtml(key)}"` +
-        `${off ? ' title="Выключен в настройках источников: новые вакансии не скачиваются"' : ""}>` +
+    const chip = (key, label, icon, count, active) =>
+        `<button type="button" class="contact-chip${active ? " active" : ""}" data-type="${key}">` +
         `${icon ? ic(icon) : ""}${escapeHtml(label)} <span class="n">${count}</span></button>`;
-    box.innerHTML = chip("", "Все", "", total, !sourceFilter.selected.size, false) + keys.map(k => {
-        const meta = getSourceMeta(k) || { title: k, icon: "globe" };
-        return chip(k, meta.title, meta.icon, lastSourceCounts[k] || 0, sourceFilter.selected.has(k), sourceSettings[k]?.mode === "off");
-    }).join("");
-    const off = [...sourceFilter.selected].filter(k => sourceSettings[k]?.mode === "off").map(k => (getSourceMeta(k) || { title: k }).title);
-    document.getElementById("source-filter-hint").textContent = off.length
-        ? `${off.join(", ")} — выключено в настройках источников, показаны ранее найденные вакансии`
-        : "";
-    document.getElementById("source-only-applyable").checked = sourceFilter.onlyApplyable;
+    const keys = Object.keys(CONTACT_TYPE_META).filter(k => lastContactCounts[k] || contactFilter.has(k));
+    box.innerHTML = chip("", "Все", "", statusTotal, !contactFilter.size) + keys.map(k =>
+        chip(k, CONTACT_TYPE_META[k].title, CONTACT_TYPE_META[k].icon, lastContactCounts[k] || 0, contactFilter.has(k))
+    ).join("");
 }
 
-function reloadForSourceFilter() {
-    saveSourceFilter();
-    renderSourceChips(lastSourceCounts);
+function reloadForContactFilter() {
+    saveContactFilter();
+    renderContactChips(lastContactCounts);
     renderSkeletons();
     loadJobs(true);
 }
@@ -338,6 +333,13 @@ function canAutoApply(job, contactsObj) {
     if (currentPlatform !== "hirify") return true;
     const flag = contactsObj && contactsObj.can_apply !== undefined ? contactsObj.can_apply : job.can_apply;
     return Boolean(flag);
+}
+
+function getContactBadgesHtml(types) {
+    return (types || []).map(t => {
+        const meta = CONTACT_TYPE_META[t];
+        return meta ? `<span class="source-tag contact-tag-${t}" title="Контакт: ${escapeHtml(meta.title)}">${ic(meta.icon)} ${escapeHtml(meta.title)}</span>` : "";
+    }).join("");
 }
 
 function getSourceBadgeHtml(source) {
@@ -356,9 +358,22 @@ function parseContacts(raw) {
     }
 }
 
-const CONTACT_ICONS = { telegram: "telegram", email: "mail", link: "external" };
+const CONTACT_ICONS = { telegram: "telegram", email: "mail", link: "external", phone: "phone" };
 
-// Контакты рекрутера одним списком: Telegram, затем почта, затем ссылки на анкеты
+// Ссылки открывает сервер: window.open в окне pywebview ничего не делает
+async function openExternal(url) {
+    const response = await fetch("/api/open-url", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ url })
+    });
+    if (!response.ok) {
+        const result = await response.json().catch(() => ({}));
+        throw new Error(result.detail || "неизвестная ошибка");
+    }
+}
+
+// Контакты рекрутера одним списком: Telegram, затем почта, ссылки на анкеты и телефоны
 function contactEntries(contactsObj) {
     if (!contactsObj) return [];
     const pick = (list, kind) => (Array.isArray(list) ? list : [])
@@ -369,6 +384,7 @@ function contactEntries(contactsObj) {
         ...pick(contactsObj.telegram, "telegram"),
         ...pick(contactsObj.emails, "email"),
         ...pick(contactsObj.links, "link"),
+        ...pick(contactsObj.phones, "phone"),
     ];
 }
 
@@ -635,21 +651,14 @@ function setupEventListeners() {
         stopBtn.addEventListener("click", stopScanning);
     }
 
-    document.getElementById("source-chips")?.addEventListener("click", (e) => {
-        const btn = e.target.closest(".source-chip");
+    document.getElementById("contact-chips")?.addEventListener("click", (e) => {
+        const btn = e.target.closest(".contact-chip");
         if (!btn) return;
-        const key = btn.dataset.source;
-        if (!key) sourceFilter.selected.clear();
-        else if (sourceFilter.selected.has(key)) sourceFilter.selected.delete(key);
-        else sourceFilter.selected.add(key);
-        reloadForSourceFilter();
-    });
-    document.getElementById("source-only-applyable")?.addEventListener("change", (e) => {
-        sourceFilter.onlyApplyable = e.target.checked;
-        if (sourceFilter.onlyApplyable) {
-            sourceFilter.selected = new Set([...sourceFilter.selected].filter(isApplyableSource));
-        }
-        reloadForSourceFilter();
+        const key = btn.dataset.type;
+        if (!key) contactFilter.clear();
+        else if (contactFilter.has(key)) contactFilter.delete(key);
+        else contactFilter.add(key);
+        reloadForContactFilter();
     });
 
     // Карточки статистики как интерактивные вкладки фильтрации вакансий
@@ -681,6 +690,17 @@ function setupEventListeners() {
             renderSkeletons();
             await loadJobs(true);
         });
+    });
+
+    document.getElementById("sys-resume-dir-pick").addEventListener("click", async () => {
+        try {
+            const response = await fetch("/api/system-settings/pick-folder", { method: "POST" });
+            const result = await response.json().catch(() => ({}));
+            if (!response.ok) throw new Error(result.detail || "неизвестная ошибка");
+            if (result.path) document.getElementById("sys-resume-dir").value = result.path;
+        } catch (e) {
+            showToast(e.message, "info");
+        }
     });
 
     // Кнопка "Переоценить все ошибки"
@@ -3506,7 +3526,8 @@ function hasJobsChanged(oldList, newList, append) {
     for (let i = 0; i < newList.length; i++) {
         if (oldList[i]?.id !== newList[i]?.id || 
             oldList[i]?.status !== newList[i]?.status || 
-            oldList[i]?.match_score !== newList[i]?.match_score) {
+            oldList[i]?.match_score !== newList[i]?.match_score ||
+            String(oldList[i]?.contact_types) !== String(newList[i]?.contact_types)) {
             return true;
         }
     }
@@ -3523,7 +3544,7 @@ async function loadJobs(reset = false, append = false, isSilent = false) {
     const fetchId = ++currentFetchId;
     const requestedFilter = currentFilter;
     const requestedPlatform = currentPlatform;
-    const requestedSources = activeSourceKeys().join(",");
+    const requestedTypes = activeContactTypes().join(",");
     // Догрузка берёт следующую страницу; обычное/фоновое обновление перезапрашивает всё уже загруженное
     // с начала, иначе после «Показать ещё» список заменялся бы одной последней страницей
     const requestedOffset = append ? currentOffset : 0;
@@ -3533,7 +3554,7 @@ async function loadJobs(reset = false, append = false, isSilent = false) {
         if (!isSilent && !append) {
             setStatsLoading(true);
         }
-        const response = await fetch(`/api/jobs?status=${requestedFilter}&limit=${requestedLimit}&offset=${requestedOffset}&sources=${encodeURIComponent(requestedSources)}`);
+        const response = await fetch(`/api/jobs?status=${requestedFilter}&limit=${requestedLimit}&offset=${requestedOffset}&contact_filter=${encodeURIComponent(requestedTypes)}`);
         if (!response.ok) {
             if (append) currentOffset = Math.max(0, currentOffset - itemsPerPage);
             if (fetchId === currentFetchId && !isSilent) {
@@ -3545,7 +3566,7 @@ async function loadJobs(reset = false, append = false, isSilent = false) {
         
         // Отбрасываем устаревший ответ, если пользователь уже переключился на другую вкладку
         if (fetchId !== currentFetchId || requestedFilter !== currentFilter || requestedPlatform !== currentPlatform
-            || requestedSources !== activeSourceKeys().join(",")) {
+            || requestedTypes !== activeContactTypes().join(",")) {
             return;
         }
         
@@ -3559,7 +3580,7 @@ async function loadJobs(reset = false, append = false, isSilent = false) {
         }
         
         // Кэшируем только первую страницу вкладки "Все" (её и показываем при старте)
-        if (requestedFilter === "all" && !requestedSources && !append && currentOffset === 0) {
+        if (requestedFilter === "all" && !requestedTypes && !append && currentOffset === 0) {
             localStorage.setItem(jobsCacheKey("cached_jobs"), JSON.stringify(currentJobs));
             localStorage.setItem(jobsCacheKey("cached_stats"), JSON.stringify(data.stats));
         }
@@ -3568,9 +3589,9 @@ async function loadJobs(reset = false, append = false, isSilent = false) {
             setStatsLoading(false);
         }
         renderStatsDom(data.stats);
-        if (data.source_counts) {
+        if (data.contact_counts) {
             const stats = data.stats || {};
-            renderSourceChips(data.source_counts, requestedFilter === "all" ? stats.total : stats[requestedFilter]);
+            renderContactChips(data.contact_counts, requestedFilter === "all" ? stats.total : stats[requestedFilter]);
         }
         
         if (changed || reset) {
@@ -3651,6 +3672,8 @@ function renderStatsDom(stats) {
     if (needsAnsEl) needsAnsEl.textContent = stats.needs_answers || 0;
     document.getElementById("stat-applied").textContent  = stats.applied || 0;
     document.getElementById("stat-ignored").textContent  = stats.ignored || 0;
+    document.getElementById("stat-unsent").textContent   = stats.unsent || 0;
+    document.getElementById("stat-rejected").textContent = stats.rejected || 0;
     document.getElementById("stat-failed").textContent   = stats.failed || 0;
     // Полоска под числом — доля от общего количества
     const total = stats.total || 0;
@@ -3839,7 +3862,7 @@ function renderJobsList(append = false) {
             const salaryHtml = job.salary
                 ? `<span class="v-salary" title="${escapeHtml(job.salary)}">${ic("wallet")}${escapeHtml(job.salary)}</span>`
                 : "";
-            const sourceBadgeHtml = job.source ? getSourceBadgeHtml(job.source) : "";
+            const contactBadgesHtml = getContactBadgesHtml(job.contact_types);
             
             let scoreTooltip = `${job.match_score}% Match`;
             if (job.scores_data) {
@@ -3857,7 +3880,7 @@ function renderJobsList(append = false) {
                     ${logoHtml}
                     <div class="v-info" style="flex: 1; min-width: 0;">
                         <h4 class="v-title" style="margin-bottom: 3px; font-weight: 600; line-height: 1.3; color: white;">${escapeHtml(job.title)}</h4>
-                        <span class="v-company-salary"><span class="v-company">${escapeHtml(job.company)}</span>${salaryHtml}${sourceBadgeHtml}</span>
+                        <span class="v-company-salary"><span class="v-company">${escapeHtml(job.company)}</span>${salaryHtml}${contactBadgesHtml}</span>
                     </div>
                 </div>
                 <div class="v-actions">
@@ -3886,6 +3909,8 @@ function getFilterLabel(filter) {
         case "matched": return "Релевантные";
         case "needs_answers": return "Требуют ответа";
         case "applied": return "Отправленные";
+        case "unsent": return "Не отправлены";
+        case "rejected": return "Отсеяно вручную";
         case "ignored": return "Не подошли";
         case "failed": return "Ошибки";
         default: return "Все";
@@ -3899,6 +3924,8 @@ function getStatusLabel(status) {
         case "applied":        return "Откликнут";
         case "already_applied":return "Уже откликнут";
         case "ignored":        return "Не подошёл";
+        case "deferred":       return "Отложено";
+        case "rejected":       return "Отсеяно";
         case "failed":         return "Ошибка";
         default:               return status || "Новый";
     }
@@ -4031,6 +4058,11 @@ function openResumeModal(job, data, onChange, autostart = false) {
 
     const setIdle = () => {
         genBtn.disabled = false;
+        // Перегенерация — второстепенное действие; файлы доступны только при готовом резюме
+        const regenerate = Boolean(current && !collectAnswers);
+        genBtn.classList.toggle("btn-primary", !regenerate);
+        genBtn.classList.toggle("btn-secondary", regenerate);
+        modal.querySelectorAll(".resume-file-action").forEach(btn => { btn.hidden = !regenerate; });
         genIcon.innerHTML = ic(collectAnswers ? "check-circle" : current ? "refresh" : "sparkles");
         genText.textContent = collectAnswers ? "Учесть ответы и сгенерировать" : current ? "Сгенерировать заново" : "Сгенерировать";
         status.textContent = collectAnswers ? "Пропущенные вопросы не сохраняются" : current?.provider ? `${current.provider} · ${current.model || ""}` : "";
@@ -4124,12 +4156,7 @@ function renderTailoredResume(container, data, jobId) {
             </span>
         </div>
         <div class="tr-diff" id="modal-resume-diff"></div>
-        <textarea id="modal-resume-text" hidden rows="12">${escapeHtml(data.markdown || "")}</textarea>
-        <div class="tr-actions">
-            <button type="button" class="btn btn-secondary btn-sm" id="modal-resume-copy">${ic("copy")} Копировать</button>
-            <button type="button" class="btn btn-secondary btn-sm" id="modal-resume-pdf">${ic("file")} Скачать PDF</button>
-            <button type="button" class="btn btn-secondary btn-sm" id="modal-resume-download">${ic("save")} Скачать .md</button>
-        </div>`;
+        <textarea id="modal-resume-text" hidden rows="12">${escapeHtml(data.markdown || "")}</textarea>`;
     const textEl = container.querySelector("#modal-resume-text");
     const diffEl = container.querySelector("#modal-resume-diff");
     const showDiff = () => {
@@ -4161,7 +4188,7 @@ function renderTailoredResume(container, data, jobId) {
             console.error("Tailored resume save error:", e);
         }
     };
-    container.querySelector("#modal-resume-copy").onclick = async () => {
+    document.getElementById("modal-resume-copy").onclick = async () => {
         try {
             await navigator.clipboard.writeText(textEl.value);
             showToast("Резюме скопировано", "success");
@@ -4170,29 +4197,23 @@ function renderTailoredResume(container, data, jobId) {
             document.execCommand("copy");
         }
     };
-    container.querySelector("#modal-resume-pdf").onclick = async (ev) => {
+    const saveFile = (format, label) => async (ev) => {
         const btn = ev.currentTarget;
-        if (textEl.value !== savedText) await textEl.onblur();  // в PDF — последняя версия текста
+        if (textEl.value !== savedText) await textEl.onblur();  // в файл — последняя версия текста
         btn.disabled = true;
         try {
-            const res = await fetch(`/api/vacancies/${jobId}/tailored-resume/pdf`, { method: "POST" });
+            const res = await fetch(`/api/vacancies/${jobId}/tailored-resume/${format}`, { method: "POST" });
             const out = await res.json().catch(() => ({}));
             if (!res.ok) throw new Error(out.detail || res.status);
-            showToast(`PDF сохранён: ${out.path}`, "success");
+            showToast(`${label} сохранён: ${out.path}`, "success");
         } catch (e) {
-            showToast("Не удалось сохранить PDF: " + e.message, "error");
+            showToast(`Не удалось сохранить ${label}: ` + e.message, "error");
         } finally {
             btn.disabled = false;
         }
     };
-    container.querySelector("#modal-resume-download").onclick = () => {
-        const url = URL.createObjectURL(new Blob([textEl.value], { type: "text/markdown;charset=utf-8" }));
-        const a = Object.assign(document.createElement("a"), { href: url, download: `resume_${jobId}.md` });
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
-        setTimeout(() => URL.revokeObjectURL(url), 1000);
-    };
+    document.getElementById("modal-resume-pdf").onclick = saveFile("pdf", "PDF");
+    document.getElementById("modal-resume-download").onclick = saveFile("md", "Файл .md");
 }
 
 function openModal(job) {
@@ -4218,7 +4239,7 @@ function openModal(job) {
     const autoApply = canAutoApply(job, contactsObj);
     const contacts = contactEntries(contactsObj);
     // Hirify скрыл контакт — раскрываем только по клику пользователя (сайт считает раскрытия)
-    const contactHidden = !contacts.length && Boolean(contactsObj && contactsObj.hidden);
+    const contactHidden = Boolean(contactsObj && contactsObj.hidden);
     const revealContacts = async (btn) => {
         btn.setAttribute("disabled", "true");
         try {
@@ -4226,8 +4247,9 @@ function openModal(job) {
             const result = await response.json().catch(() => ({}));
             if (!response.ok) throw new Error(result.detail || "неизвестная ошибка");
             job.contacts = result.contacts;
-            if (!contactEntries(result.contacts).length) showToast("Hirify не вернула контакт для этой вакансии", "info");
+            if (!contactEntries(result.contacts).length) showToast("Контакт недоступен: Hirify его не вернула", "info");
             openModal(job);
+            loadJobs(false, false, true);  // на карточке и в счётчиках — новый тип контакта
         } catch (e) {
             showToast("Не удалось показать контакт: " + e.message, "error");
             btn.removeAttribute("disabled");
@@ -4235,12 +4257,20 @@ function openModal(job) {
     };
     if (contactHidden) {
         metaRows.push(`<span class="vm-meta-key">${ic("user")}Контакт</span><button type="button" class="vm-chip vm-contact" data-reveal>${ic("eye")}Показать</button>`);
-    } else if (contacts.length) {
+    }
+    if (contacts.length) {
         const [first, ...rest] = contacts;
         const more = rest.length
             ? `<span class="vm-chip vm-contact-more" title="${escapeHtml(rest.map(c => c.value).join("\n"))}">+${rest.length}</span>`
             : "";
-        metaRows.push(`<span class="vm-meta-key">${ic("user")}Контакт</span><span class="vm-contact-row"><button type="button" class="vm-chip vm-contact ${first.kind}" data-copy="${escapeHtml(first.value)}" title="Скопировать ${escapeHtml(first.value)}">${ic(CONTACT_ICONS[first.kind])}${escapeHtml(first.value)}</button>${more}</span>`);
+        // Ссылка открывается: скопировать из неё можно было бы только домен
+        const chipAction = first.kind === "link"
+            ? `data-open="${escapeHtml(first.url)}" title="Открыть ${escapeHtml(first.url)}"`
+            : `data-copy="${escapeHtml(first.value)}" title="Скопировать ${escapeHtml(first.value)}"`;
+        metaRows.push(`<span class="vm-meta-key">${ic("user")}Контакт</span><span class="vm-contact-row"><button type="button" class="vm-chip vm-contact ${first.kind}" ${chipAction}>${ic(CONTACT_ICONS[first.kind])}${escapeHtml(first.value)}</button>${more}</span>`);
+    }
+    if (currentPlatform === "hirify" && !autoApply && !contactHidden && !contacts.length) {
+        metaRows.push(`<span class="vm-meta-key">${ic("user")}Контакт</span><span class="vm-chip vm-contact-none">${ic("x-circle")}Недоступен</span>`);
     }
     if (job.applied_resume_title) metaRows.push(metaRow(ic("file"), "Резюме", job.applied_resume_title));
     if (job.analyzed_by_provider || job.analyzed_by_model) {
@@ -4253,6 +4283,10 @@ function openModal(job) {
     metaEl.innerHTML = metaRows.map(row => `<span class="vm-meta-item">${row}</span>`).join("");
     metaEl.classList.toggle("hide", metaRows.length === 0);
     metaEl.querySelectorAll("[data-reveal]").forEach(el => { el.onclick = () => revealContacts(el); });
+    metaEl.querySelectorAll("[data-open]").forEach(el => {
+        el.onclick = () => openExternal(el.dataset.open)
+            .catch(e => showToast("Не удалось открыть ссылку: " + e.message, "error"));
+    });
     metaEl.querySelectorAll("[data-copy]").forEach(el => {
         el.onclick = () => navigator.clipboard.writeText(el.dataset.copy)
             .then(() => showToast(`Скопировано: ${el.dataset.copy}`, "success"))
@@ -4598,7 +4632,7 @@ function openModal(job) {
     
     // Площадка без прямого отклика: главная кнопка пишет по контакту, затем отмечает отправку
     const primaryContact = contacts[0] || { kind: "link", value: "", url: vacancyUrl(job.id) };
-    const writeLabel = { telegram: "Написать", email: "Написать на почту", link: "Открыть анкету" }[primaryContact.kind];
+    const writeLabel = { telegram: "Написать", email: "Написать на почту", link: "Открыть анкету", phone: "Скопировать телефон" }[primaryContact.kind];
     let contactOpened = false;
     const setManualLabel = () => {
         if (contactHidden) {
@@ -4632,10 +4666,21 @@ function openModal(job) {
         if (contactHidden) return revealContacts(applyBtn);
         const letter = textarea.value.trim();
         if (!contactOpened) {
-            // Письмо в буфер — вставить в чат/письмо рекрутеру
-            if (letter) await navigator.clipboard.writeText(letter).catch(() => {});
-            window.open(primaryContact.url, "_blank", "noopener,noreferrer");
-            showToast(letter ? "Письмо скопировано — вставьте его в сообщение" : "Контакт открыт", "info");
+            if (primaryContact.kind === "phone") {
+                // Телефон не открыть ссылкой — в буфер идёт номер, а не письмо
+                const copied = await navigator.clipboard.writeText(primaryContact.value).then(() => true, () => false);
+                showToast(copied ? `Номер скопирован: ${primaryContact.value}` : `Телефон: ${primaryContact.value}`, copied ? "success" : "info");
+            } else {
+                // Письмо в буфер — вставить в чат/письмо рекрутеру
+                if (letter) await navigator.clipboard.writeText(letter).catch(() => {});
+                try {
+                    await openExternal(primaryContact.url);
+                } catch (e) {
+                    showToast("Не удалось открыть ссылку: " + e.message, "error");
+                    return;
+                }
+                showToast(letter ? "Письмо скопировано — вставьте его в сообщение" : "Ссылка открыта в браузере", "info");
+            }
             contactOpened = true;
             setManualLabel();
             return;
@@ -4748,6 +4793,43 @@ function openModal(job) {
     ignoreBtn.onclick = () => {
         modal.classList.add("hide");
     };
+
+    // Ручная сортировка: отложить и отсеять; уже разобранную вакансию можно вернуть
+    const deferBtn = document.getElementById("modal-defer-btn");
+    const rejectBtn = document.getElementById("modal-reject-btn");
+    const triage = async (action, doneText) => {
+        deferBtn.setAttribute("disabled", "true");
+        rejectBtn.setAttribute("disabled", "true");
+        try {
+            const response = await fetch(`/api/vacancies/${job.id}/triage`, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ action })
+            });
+            const result = await response.json().catch(() => ({}));
+            if (!response.ok) throw new Error(result.detail || "неизвестная ошибка");
+            modal.classList.add("hide");
+            showToast(doneText, "success");
+            await loadJobs(true);
+        } catch (e) {
+            showToast("Не удалось изменить статус: " + e.message, "error");
+        } finally {
+            deferBtn.removeAttribute("disabled");
+            rejectBtn.removeAttribute("disabled");
+        }
+    };
+    deferBtn.classList.toggle("hide", isSent || job.status === "rejected");
+    rejectBtn.classList.toggle("hide", isSent);
+    deferBtn.textContent = job.status === "deferred" ? "Вернуть из отложенных" : "Отложить";
+    rejectBtn.textContent = job.status === "rejected" ? "Вернуть из отсеянных" : "Отсеять";
+    deferBtn.onclick = () => job.status === "deferred"
+        ? triage("restore", "Вакансия возвращена")
+        : triage("defer", "Вакансия отложена");
+    rejectBtn.onclick = () => job.status === "rejected"
+        ? triage("restore", "Вакансия возвращена")
+        : triage("reject", "Вакансия отсеяна");
+    // Отсеянная вакансия не должна уйти в отклик случайно — сначала её нужно вернуть
+    if (job.status === "rejected") applyBtn.classList.add("hide");
     
     modal.classList.remove("hide");
     // Раскладка аккордеона считается по реальным размерам — только когда модалка видна
@@ -4957,6 +5039,7 @@ async function openSystemSettings() {
             if (promptEditor) promptEditor.value = data.system_prompt || data.default_system_prompt || "";
             if (postfixInput) postfixInput.value = data.cover_letter_postfix || "";
             if (fallbackToggle) fallbackToggle.checked = data.fallback_enabled !== false;
+            document.getElementById("sys-resume-dir").value = data.resume_save_dir || "";
             updatePostfixPreview();
 
             await loadUnifiedProviders();
@@ -4993,7 +5076,8 @@ async function saveSystemSettings(closeModal = true) {
         const payload = {
             system_prompt: promptEditor ? promptEditor.value : "",
             cover_letter_postfix: postfixInput ? postfixInput.value : "",
-            fallback_enabled: fallbackToggle ? fallbackToggle.checked : true
+            fallback_enabled: fallbackToggle ? fallbackToggle.checked : true,
+            resume_save_dir: document.getElementById("sys-resume-dir").value
         };
 
         const response = await fetch("/api/system-settings", {
@@ -5001,6 +5085,11 @@ async function saveSystemSettings(closeModal = true) {
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify(payload)
         });
+        if (response.status === 400) {
+            const result = await response.json().catch(() => ({}));
+            showToast(result.detail || "Ошибка при сохранении настроек", "error");
+            return;
+        }
 
         if (response.ok && limitsOk) {
             showToast("Настройки сохранены", "success");

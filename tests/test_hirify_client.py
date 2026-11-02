@@ -131,6 +131,54 @@ class HirifyClientTests(unittest.TestCase):
         self.assertFalse(merged["hidden"])
         self.assertEqual(merged["primary_snippet"], "@polinaindevworld")
 
+    def test_merge_revealed_contacts_keeps_phone_and_bare_url(self):
+        from src.clients.hirify import merge_revealed_contacts
+        merged = merge_revealed_contacts({"hidden": True}, [
+            {"type": "phone", "value": "+7 (999) 123-45-67"},
+            {"type": "url", "value": "geekjob.ru/vacancy/1"},
+        ])
+        self.assertEqual(merged["phones"], [{"value": "+7 (999) 123-45-67", "url": "tel:+79991234567"}])
+        self.assertEqual(merged["links"], [{"value": "geekjob.ru", "url": "https://geekjob.ru/vacancy/1"}])
+        self.assertEqual(merged["primary_snippet"], "geekjob.ru")
+
+    def test_merge_classifies_by_value_not_by_declared_type(self):
+        from src.clients.hirify import merge_revealed_contacts
+        merged = merge_revealed_contacts({}, [
+            {"type": "telegram", "value": "https://geekjob.ru/v/1"},
+            {"type": "url", "value": "+7 999 123-45-67"},
+            {"type": "phone", "value": "https://t.me/hr_bob, +7 900 111-22-33"},
+        ])
+        self.assertEqual([x["url"] for x in merged["links"]], ["https://geekjob.ru/v/1"])
+        self.assertEqual([x["url"] for x in merged["phones"]], ["tel:+79991234567", "tel:+79001112233"])
+        self.assertEqual(merged["telegram"][0]["value"], "@hr_bob")
+
+    def test_text_parser_finds_phone_but_not_salary_or_url_digits(self):
+        from src.clients.hirify import parse_hirify_contacts
+        found = parse_hirify_contacts("Звоните +7 (999) 123-45-67. Оклад 150 000 - 200 000, 2024-2026, https://x.ru/vacancy/89991234567")
+        self.assertEqual([x["url"] for x in found["phones"]], ["tel:+79991234567"])
+        self.assertEqual(parse_hirify_contacts("Оклад 8000000000 руб")["phones"], [])
+
+    def test_refresh_stored_contacts_fixes_stale_can_apply(self):
+        from src.clients.hirify import refresh_stored_contacts
+        stale = json.dumps({"can_apply": False, "can_apply_directly": True})
+        self.assertTrue(json.loads(refresh_stored_contacts(stale, "hirify"))["can_apply"])
+        self.assertFalse(json.loads(refresh_stored_contacts(stale, "telegram"))["can_apply"])
+        self.assertTrue(json.loads(refresh_stored_contacts(None, "telegram"))["hidden"])
+
+    def test_refresh_stored_contacts_allows_second_reveal_of_lost_phone(self):
+        from src.clients.hirify import refresh_stored_contacts
+        lost = {"revealed": True, "hidden": False, "telegram": [], "emails": [], "links": []}
+        self.assertTrue(json.loads(refresh_stored_contacts(json.dumps(lost), "telegram"))["hidden"])
+        # Новое раскрытие без контактов (phones уже есть) не должно зацикливаться
+        self.assertFalse(json.loads(refresh_stored_contacts(json.dumps({**lost, "phones": []}), "telegram"))["hidden"])
+
+    def test_contact_types_never_revealed_is_hidden_and_empty_reveal_is_none(self):
+        from src.core.contacts import contact_types
+        self.assertEqual(contact_types(json.dumps({"telegram": [], "links": []}), "global"), ["hidden"])
+        self.assertEqual(contact_types(None, "global"), ["hidden"])
+        self.assertEqual(contact_types(json.dumps({"revealed": True, "phones": [], "links": []}), "global"), ["none"])
+        self.assertEqual(contact_types(json.dumps({"can_apply_directly": True}), "hirify"), ["direct"])
+
     def test_reveal_contacts_posts_by_slug(self):
         detail = {"id": 9, "slug": "9-python-dev", "text": "Telegram: %contact_placeholder%", "source_secondary": "telegram"}
         resp = MagicMock(status_code=200)

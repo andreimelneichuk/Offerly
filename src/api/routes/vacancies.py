@@ -1,6 +1,8 @@
 import json
 import logging
 import re
+import urllib.parse
+import webbrowser
 from pathlib import Path
 from typing import List, Dict, Any, Optional
 from fastapi import APIRouter, HTTPException, BackgroundTasks
@@ -9,7 +11,8 @@ from src.db import database
 from src.clients.browser import BrowserBusyError
 from src.clients.factory import PLATFORMS, create_client, get_platform, resume_config_key
 from src.clients.habr import HabrCareerClient
-from src.clients.hirify import ALL_SOURCE_KEYS, APPLYABLE_SOURCES, HirifyClient, HirifyAuthError
+from src.clients.hirify import APPLYABLE_SOURCES, HirifyClient, HirifyAuthError
+from src.core.contacts import CONTACT_TYPES, contact_types, refresh_stored_contacts
 from src.clients.llm import LLMAnalyzer, QuotaExceededError
 from src.pipeline.runner import load_candidate_resumes
 from src.pipeline.processing import decide_and_apply, listing_info
@@ -18,6 +21,9 @@ from src.pipeline.resume_pdf import render_pdf
 from src.api.state import (
     ApplyPayload,
     MarkAppliedPayload,
+    OpenUrlPayload,
+    TriagePayload,
+    resume_save_dir,
     QuickApplyPayload,
     SaveDraftPayload,
     TailoredResumePayload,
@@ -77,17 +83,17 @@ def extract_vacancy_id_from_url(url_or_id: str) -> str:
     return url_or_id
 
 @router.get("/api/jobs")
-def get_jobs(status: str = "all", limit: int = 50, offset: int = 0, sources: str = ""):
+def get_jobs(status: str = "all", limit: int = 50, offset: int = 0, contact_filter: str = ""):
     """Возвращает список обработанных вакансий порциями и общие счётчики.
 
-    sources — ключи источников Hirify через запятую; неизвестные отбрасываются, пусто — без фильтра.
+    contact_filter — типы контакта через запятую; неизвестные отбрасываются, пусто — без фильтра.
     """
     limit = max(1, min(limit, 1000))
     offset = max(0, offset)
     platform = get_platform()
-    source_keys = sorted({s.strip() for s in sources.split(",") if s.strip() in ALL_SOURCE_KEYS})
+    type_keys = sorted({t.strip() for t in contact_filter.split(",") if t.strip() in CONTACT_TYPES})
     rows = database.get_processed_paginated(status=status, limit=limit, offset=offset, platform=platform,
-                                            sources=source_keys)
+                                            types=type_keys)
     jobs = []
     for r in rows:
         jobs.append({
@@ -108,13 +114,14 @@ def get_jobs(status: str = "all", limit: int = 50, offset: int = 0, sources: str
             "salary": r[14] if len(r) > 14 else None,
             "logo_url": r[15] if len(r) > 15 else None,
             "source": r[16] if len(r) > 16 else None,
-            "contacts": r[17] if len(r) > 17 else None
+            "contacts": refresh_stored_contacts(r[17], r[16]) if str(r[0]).startswith(HirifyClient.ID_PREFIX) else r[17],
+            "contact_types": contact_types(r[17], r[16]) if str(r[0]).startswith(HirifyClient.ID_PREFIX) else []
         })
         
     stats = database.get_all_counts(platform)
     result = {"jobs": jobs, "stats": stats}
     if platform == "hirify":
-        result["source_counts"] = database.get_source_counts(status, platform)
+        result["contact_counts"] = database.get_contact_type_counts(status, platform)
     return result
 
 @router.get("/api/vacancies/{vacancy_id}/questions")
@@ -209,6 +216,32 @@ def mark_vacancy_applied(vacancy_id: str, payload: Optional[MarkAppliedPayload] 
         kwargs["cover_letter"] = payload.cover_letter.strip()
     database.update_vacancy_user_data(vacancy_id, **kwargs)
     return {"status": "ok", "vacancy_status": "applied"}
+
+TRIAGE_STATUSES = {"defer": "deferred", "reject": "rejected", "restore": "new"}
+
+@router.post("/api/vacancies/{vacancy_id}/triage")
+def triage_vacancy(vacancy_id: str, payload: TriagePayload):
+    """Ручная сортировка: отложить, отсеять или вернуть вакансию в неотправленные."""
+    new_status = TRIAGE_STATUSES.get(payload.action)
+    if not new_status:
+        raise HTTPException(status_code=400, detail="Неизвестное действие")
+    row = database.get_vacancy(vacancy_id)
+    if not row:
+        raise HTTPException(status_code=404, detail="Вакансия не найдена")
+    if row["status"] in ("applied", "already_applied"):
+        raise HTTPException(status_code=400, detail="Отклик по этой вакансии уже отправлен")
+    database.update_vacancy_user_data(vacancy_id, status=new_status)
+    return {"status": "ok", "vacancy_status": new_status}
+
+@router.post("/api/open-url")
+def open_url(payload: OpenUrlPayload):
+    """Открывает ссылку в системном браузере: window.open в окне pywebview не работает."""
+    url = payload.url.strip()
+    if urllib.parse.urlparse(url).scheme.lower() not in ("http", "https", "mailto", "tg"):
+        raise HTTPException(status_code=400, detail="Недопустимая ссылка")
+    if not webbrowser.open(url):
+        raise HTTPException(status_code=500, detail="Не удалось открыть браузер")
+    return {"status": "ok"}
 
 @router.post("/api/quick-apply")
 async def quick_apply(payload: QuickApplyPayload):
@@ -547,23 +580,42 @@ def save_tailored_resume_text(vacancy_id: str, payload: TailoredResumeTextPayloa
     return {"status": "ok"}
 
 
-@router.post("/api/vacancies/{vacancy_id}/tailored-resume/pdf")
-async def save_tailored_resume_pdf(vacancy_id: str):
-    """Сохраняет текущее резюме под вакансию (с правками пользователя) в PDF в папку «Загрузки»."""
+def _resume_file_path(vacancy_id: str, suffix: str):
+    """Сохранённое резюме под вакансию и путь файла в папке из настроек."""
     saved = database.get_tailored_resume(vacancy_id)
     if not saved:
         raise HTTPException(status_code=404, detail="Резюме под вакансию ещё не сгенерировано")
     row = database.get_vacancy(vacancy_id)
     vacancy_title = (row["title"] if row else "") or vacancy_id
     name = re.sub(r'[\\/:*?"<>|\n]+', " ", f"Резюме — {vacancy_title}").strip()[:120]
-    downloads = Path.home() / "Downloads"
-    downloads.mkdir(exist_ok=True)
-    path = downloads / f"{name}.pdf"
+    folder = Path(resume_save_dir())
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+    except OSError as e:
+        raise HTTPException(status_code=500, detail=f"Папка для резюме недоступна: {e}")
+    return saved, folder / f"{name}.{suffix}", name
+
+
+@router.post("/api/vacancies/{vacancy_id}/tailored-resume/pdf")
+async def save_tailored_resume_pdf(vacancy_id: str):
+    """Сохраняет текущее резюме под вакансию (с правками пользователя) в PDF в папку из настроек."""
+    saved, path, name = _resume_file_path(vacancy_id, "pdf")
     try:
         await run_in_clean_thread(render_pdf, saved["markdown"], path, name)
     except Exception as e:
         logger.error(f"Не удалось сохранить PDF резюме {vacancy_id}: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=f"Не удалось сохранить PDF: {e}")
+    return {"status": "ok", "path": str(path)}
+
+
+@router.post("/api/vacancies/{vacancy_id}/tailored-resume/md")
+def save_tailored_resume_md(vacancy_id: str):
+    """Сохраняет текущее резюме под вакансию в Markdown в папку из настроек."""
+    saved, path, _ = _resume_file_path(vacancy_id, "md")
+    try:
+        path.write_text(saved["markdown"], encoding="utf-8")
+    except OSError as e:
+        raise HTTPException(status_code=500, detail=f"Не удалось сохранить файл: {e}")
     return {"status": "ok", "path": str(path)}
 
 

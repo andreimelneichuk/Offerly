@@ -7,6 +7,7 @@ import uuid
 from typing import Optional, List, Dict, Any
 from src.core.paths import get_app_data_dir, get_bundle_dir
 from src.core.config import Config
+from src.core.contacts import CONTACT_TYPES, contact_types
 import shutil
 
 DB_PATH = os.getenv("HH_DB_PATH", os.path.join(get_app_data_dir(), "jobs.db"))
@@ -20,7 +21,10 @@ def _connect() -> sqlite3.Connection:
     Пайплайн пишет в БД из фонового потока параллельно с запросами UI — без таймаута
     конкурирующая запись сразу падает с "database is locked".
     """
-    return sqlite3.connect(DB_PATH, timeout=DB_BUSY_TIMEOUT_SEC)
+    conn = sqlite3.connect(DB_PATH, timeout=DB_BUSY_TIMEOUT_SEC)
+    # Правила разбора контактов одни на Python: SQL-фильтр и карточки не должны разойтись
+    conn.create_function("contact_types", 2, lambda raw, source: "," + ",".join(contact_types(raw, source)) + ",")
+    return conn
 
 DEFAULT_SYSTEM_PROMPT = """Вы — профессиональный IT-рекрутер и эксперт. Оцените соответствие резюме вакансии по 5 шкалам и при совпадении составьте лаконичное сопроводительное письмо.
 
@@ -682,14 +686,16 @@ def vacancy_platform(vacancy_id: str) -> str:
 
 
 def _filter_clause(status: Optional[str] = None, platform: Optional[str] = None,
-                   sources: Optional[List[str]] = None):
-    """WHERE по статусу, площадке (platform=None — все площадки) и источникам Hirify (пусто — любые)."""
+                   types: Optional[List[str]] = None):
+    """WHERE по статусу, площадке (platform=None — все площадки) и типам контакта (пусто — любые; достаточно одного)."""
     conditions, params = [], []
-    if sources:
-        conditions.append(f"source IN ({','.join('?' * len(sources))})")
-        params.extend(sources)
+    if types:
+        conditions.append("(" + " OR ".join("contact_types(contacts, source) LIKE ?" for _ in types) + ")")
+        params.extend(f"%,{t},%" for t in types)
     if status == "matched":
-        conditions.append("status IN ('new', 'needs_answers', 'applied', 'already_applied')")
+        conditions.append("status IN ('new', 'needs_answers', 'deferred', 'applied', 'already_applied')")
+    elif status == "unsent":
+        conditions.append("status IN ('new', 'needs_answers', 'deferred')")
     elif status == "applied":
         conditions.append("status IN ('applied', 'already_applied')")
     elif status and status != "all":
@@ -706,16 +712,17 @@ def _filter_clause(status: Optional[str] = None, platform: Optional[str] = None,
 
 
 def get_processed_paginated(status: Optional[str] = None, limit: int = 20, offset: int = 0,
-                            platform: Optional[str] = None, sources: Optional[List[str]] = None):
+                            platform: Optional[str] = None, types: Optional[List[str]] = None):
     """Возвращает отфильтрованные вакансии порциями."""
     conn = _connect()
     cursor = conn.cursor()
     
     query = "SELECT id, title, company, status, match_score, analysis_reason, cover_letter, questions_data, applied_resume_id, applied_resume_title, processed_at, scores_data, analyzed_by_provider, analyzed_by_model, salary, logo_url, source, contacts FROM processed_vacancies"
-    where, params = _filter_clause(status, platform, sources)
+    where, params = _filter_clause(status, platform, types)
     query += where
         
-    query += " ORDER BY processed_at DESC LIMIT ? OFFSET ?"
+    # Отложенные — в конце неотправленных, чтобы не мешали разбирать новые
+    query += " ORDER BY " + ("status = 'deferred', " if status == "unsent" else "") + "processed_at DESC LIMIT ? OFFSET ?"
     params.extend([limit, offset])
     
     cursor.execute(query, params)
@@ -734,16 +741,17 @@ def get_processed_count(status: Optional[str] = None, platform: Optional[str] = 
     conn.close()
     return count
 
-def get_source_counts(status: Optional[str] = None, platform: Optional[str] = None) -> Dict[str, int]:
-    """Число вакансий по каждому источнику при текущем фильтре статуса."""
+def get_contact_type_counts(status: Optional[str] = None, platform: Optional[str] = None) -> Dict[str, int]:
+    """Число вакансий по типам контакта при текущем статусе; вакансия с двумя контактами считается в обоих типах."""
     conn = _connect()
-    cursor = conn.cursor()
     where, params = _filter_clause(status, platform)
-    where += (" AND " if where else " WHERE ") + "source IS NOT NULL AND source != ''"
-    cursor.execute("SELECT source, COUNT(*) FROM processed_vacancies" + where + " GROUP BY source", params)
-    counts = {row[0]: row[1] for row in cursor.fetchall()}
+    rows = conn.execute("SELECT contacts, source FROM processed_vacancies" + where, params).fetchall()
     conn.close()
-    return counts
+    counts = dict.fromkeys(CONTACT_TYPES, 0)
+    for contacts, source in rows:
+        for kind in contact_types(contacts, source):
+            counts[kind] += 1
+    return {kind: n for kind, n in counts.items() if n}
 
 
 def get_all_counts(platform: Optional[str] = None) -> dict:
@@ -754,23 +762,28 @@ def get_all_counts(platform: Optional[str] = None) -> dict:
     cursor.execute("""
         SELECT 
             COUNT(*),
-            SUM(CASE WHEN status IN ('new', 'needs_answers', 'applied', 'already_applied') THEN 1 ELSE 0 END),
+            SUM(CASE WHEN status IN ('new', 'needs_answers', 'deferred', 'applied', 'already_applied') THEN 1 ELSE 0 END),
             SUM(CASE WHEN status = 'needs_answers' THEN 1 ELSE 0 END),
             SUM(CASE WHEN status IN ('applied', 'already_applied') THEN 1 ELSE 0 END),
             SUM(CASE WHEN status = 'ignored' THEN 1 ELSE 0 END),
-            SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END)
+            SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END),
+            SUM(CASE WHEN status IN ('new', 'needs_answers', 'deferred') THEN 1 ELSE 0 END),
+            SUM(CASE WHEN status = 'rejected' THEN 1 ELSE 0 END)
         FROM processed_vacancies""" + where, params)
     row = cursor.fetchone()
     conn.close()
     if not row:
-        return {"total": 0, "matched": 0, "needs_answers": 0, "applied": 0, "ignored": 0, "failed": 0}
+        return {"total": 0, "matched": 0, "needs_answers": 0, "applied": 0, "ignored": 0, "failed": 0,
+                "unsent": 0, "rejected": 0}
     return {
         "total": row[0] or 0,
         "matched": row[1] or 0,
         "needs_answers": row[2] or 0,
         "applied": row[3] or 0,
         "ignored": row[4] or 0,
-        "failed": row[5] or 0
+        "failed": row[5] or 0,
+        "unsent": row[6] or 0,
+        "rejected": row[7] or 0
     }
 
 def get_user_profile_answers() -> list:

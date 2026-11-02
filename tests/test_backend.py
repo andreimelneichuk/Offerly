@@ -1283,36 +1283,51 @@ class TestHHApplierComprehensive(unittest.TestCase):
         self.assertNotIn("manual", ApplyPayload.model_fields)
 
 
-class TestHirifySourceFilter(unittest.TestCase):
-    """/api/jobs?sources= фильтрует по источнику и отдаёт source_counts при текущем статусе."""
+class TestHirifyContactFilter(unittest.TestCase):
+    """/api/jobs?contact_filter= фильтрует по реальным контактам и считает типы при текущем статусе."""
 
     def setUp(self):
         database.DB_PATH = TEST_DB_PATH
         if os.path.exists(TEST_DB_PATH):
             os.remove(TEST_DB_PATH)
         database.init_db()
-        for vid, status, source in [("hirify_1", "new", "hh"), ("hirify_2", "new", "telegram"),
-                                    ("hirify_3", "ignored", "telegram"), ("hirify_4", "new", "global")]:
-            database.save_vacancy(vid, f"Вакансия {vid}", "Компания", status, 80, source=source)
+        both = {"links": [{"value": "a.ru", "url": "https://a.ru"}], "phones": [{"value": "+79991234567", "url": "tel:+79991234567"}]}
+        for vid, status, source, contacts in [
+            ("hirify_1", "new", "hirify", {"can_apply_directly": True}),
+            ("hirify_2", "new", "telegram", both),
+            ("hirify_3", "ignored", "telegram", {"telegram": [{"value": "@hr", "url": "https://t.me/hr"}]}),
+            ("hirify_4", "new", "global", {"hidden": True}),
+            ("hirify_5", "new", "global", {"revealed": True, "phones": []}),
+        ]:
+            database.save_vacancy(vid, f"Вакансия {vid}", "Компания", status, 80, source=source,
+                                  contacts=json.dumps(contacts))
         self.client = TestClient(app, base_url="http://127.0.0.1", headers={TOKEN_HEADER: API_TOKEN})
 
     def tearDown(self):
         if os.path.exists(TEST_DB_PATH):
             os.remove(TEST_DB_PATH)
 
-    def test_filter_and_counts(self):
+    def jobs(self, **params):
         with patch("src.api.routes.vacancies.get_platform", return_value="hirify"):
-            data = self.client.get("/api/jobs", params={"status": "matched", "sources": "telegram,global,bogus"}).json()
-            self.assertEqual(sorted(j["id"] for j in data["jobs"]), ["hirify_2", "hirify_4"])
-            self.assertEqual(data["source_counts"], {"hh": 1, "telegram": 1, "global": 1})
+            return self.client.get("/api/jobs", params=params).json()
 
-            data = self.client.get("/api/jobs", params={"status": "all"}).json()
-            self.assertEqual(len(data["jobs"]), 4)
-            self.assertEqual(data["source_counts"]["telegram"], 2)
+    def test_filter_and_counts_use_real_contacts(self):
+        data = self.jobs(status="matched", contact_filter="phone,bogus")
+        self.assertEqual([j["id"] for j in data["jobs"]], ["hirify_2"])
+        self.assertEqual(data["jobs"][0]["contact_types"], ["link", "phone"])
+        self.assertEqual(data["contact_counts"], {"direct": 1, "link": 1, "phone": 1, "hidden": 1, "none": 1})
 
-    def test_no_source_counts_outside_hirify(self):
+    def test_several_types_match_any(self):
+        data = self.jobs(status="all", contact_filter="telegram,direct")
+        self.assertEqual(sorted(j["id"] for j in data["jobs"]), ["hirify_1", "hirify_3"])
+
+    def test_malformed_contacts_can_still_be_revealed(self):
+        database.save_vacancy("hirify_6", "В", "К", "new", 80, source="ru", contacts="не json")
+        self.assertIn("hirify_6", [j["id"] for j in self.jobs(status="all", contact_filter="hidden")["jobs"]])
+
+    def test_no_contact_counts_outside_hirify(self):
         with patch("src.api.routes.vacancies.get_platform", return_value="hh"):
-            self.assertNotIn("source_counts", self.client.get("/api/jobs").json())
+            self.assertNotIn("contact_counts", self.client.get("/api/jobs").json())
 
 class TestTailoredResumeApi(unittest.TestCase):
     """Резюме под вакансию: только внешние источники Hirify, правки проверяются, результат кэшируется."""

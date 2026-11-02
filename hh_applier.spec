@@ -25,6 +25,7 @@ hidden_imports = [
     'src.core',
     'src.core.paths',
     'src.core.config',
+    'src.core.contacts',
     'src.db',
     'src.db.database',
     'src.clients',

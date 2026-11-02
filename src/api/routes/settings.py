@@ -1,3 +1,4 @@
+import os
 from typing import Optional
 from fastapi import APIRouter, HTTPException
 from src.core.config import Config
@@ -7,12 +8,29 @@ from src.clients.llm import LLMAnalyzer, UNIFIED_PROVIDERS
 from src.clients.hirify import HirifyClient, SOURCES_CONFIG_KEY, SPECIALIZATIONS_CONFIG_KEY
 from src.pipeline.runner import FRESHNESS_MODES, FRESHNESS_TIERS
 from src.api.state import (
-    SearchSettings, SystemSettingsPayload, UserProfileAnswerPayload,
+    SearchSettings, SystemSettingsPayload, UserProfileAnswerPayload, resume_save_dir,
     ModelSyncPayload, ModelSelectPayload, ProviderConfigPayload, CustomProviderCreatePayload,
-    ProviderProbePayload, ProviderOrderPayload, ensure_browser_available
+    ProviderProbePayload, ProviderOrderPayload, ensure_browser_available, RESUME_DIR_KEY
 )
 
 router = APIRouter(tags=["Settings"])
+
+
+def _validated_resume_dir(raw: str) -> str:
+    """Абсолютный путь папки для резюме; пустая строка — вернуться к «Загрузкам»."""
+    raw = raw.strip()
+    if not raw:
+        return ""
+    path = os.path.expanduser(raw)
+    if not os.path.isabs(path):
+        raise HTTPException(status_code=400, detail="Укажите полный путь к папке для резюме")
+    try:
+        os.makedirs(path, exist_ok=True)
+    except OSError as e:
+        raise HTTPException(status_code=400, detail=f"Не удалось создать папку для резюме: {e}")
+    if not os.access(path, os.W_OK):
+        raise HTTPException(status_code=400, detail="Нет прав на запись в папку для резюме")
+    return path
 
 
 def _mask_provider(cfg: dict) -> dict:
@@ -164,6 +182,7 @@ def get_system_settings():
         "primary_provider": database.get_primary_provider(),
         "provider_order": database.get_provider_order(),
         "fallback_enabled": fallback_str.lower() in ("true", "1", "yes") if fallback_str else True,
+        "resume_save_dir": resume_save_dir(),
     }
 
 
@@ -447,7 +466,18 @@ def save_system_settings(payload: SystemSettingsPayload):
         database.set_primary_provider(provider_id)
     if payload.fallback_enabled is not None:
         database.set_system_setting("fallback_enabled", str(payload.fallback_enabled).lower())
+    if payload.resume_save_dir is not None:
+        database.set_system_setting(RESUME_DIR_KEY, _validated_resume_dir(payload.resume_save_dir))
     return {"status": "ok"}
+
+@router.post("/api/system-settings/pick-folder")
+def pick_resume_folder():
+    """Системный диалог выбора папки; есть только в окне приложения, в браузере путь вводят вручную."""
+    import webview
+    if not webview.windows:
+        raise HTTPException(status_code=409, detail="Диалог доступен только в приложении — впишите путь вручную")
+    picked = webview.windows[0].create_file_dialog(webview.FileDialog.FOLDER, directory=resume_save_dir())
+    return {"path": picked[0] if picked else None}
 
 @router.post("/api/system-settings/reset-prompt")
 def reset_system_prompt():

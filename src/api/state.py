@@ -1,10 +1,20 @@
 import asyncio
 import copy
+import os
 import queue
 import threading
 from typing import List, Dict, Any, Optional
 from fastapi import HTTPException
 from pydantic import BaseModel
+from src.db import database
+
+RESUME_DIR_KEY = "resume_save_dir"
+
+
+def resume_save_dir() -> str:
+    """Папка для файлов резюме из настроек; по умолчанию — «Загрузки»."""
+    return database.get_system_setting(RESUME_DIR_KEY) or os.path.join(os.path.expanduser("~"), "Downloads")
+
 
 # Глобальный статус выполнения фонового поиска
 pipeline_status = {
@@ -99,6 +109,7 @@ class SystemSettingsPayload(BaseModel):
     cover_letter_postfix: Optional[str] = None
     primary_provider: Optional[str] = None
     fallback_enabled: Optional[bool] = None
+    resume_save_dir: Optional[str] = None
 
 class UserProfileAnswerPayload(BaseModel):
     key: str
@@ -182,6 +193,12 @@ class SaveDraftPayload(BaseModel):
 
 class MarkAppliedPayload(BaseModel):
     cover_letter: Optional[str] = None
+
+class TriagePayload(BaseModel):
+    action: str
+
+class OpenUrlPayload(BaseModel):
+    url: str
 
 async def run_in_clean_thread(func, *args, **kwargs):
     """Выполняет синхронную функцию в чистом потоке без asyncio-окружения."""
