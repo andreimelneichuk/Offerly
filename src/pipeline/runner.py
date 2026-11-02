@@ -8,7 +8,7 @@ from src.core.paths import get_app_data_dir, get_bundle_dir
 from src.db import database
 from src.clients.factory import create_client, resume_config_key
 from src.clients.llm import LLMAnalyzer, QuotaExceededError
-from src.pipeline.processing import decide_and_apply, listing_info
+from src.pipeline.processing import ContactRevealer, decide_and_apply, listing_info
 
 # Настройка логирования
 log_handlers = [logging.StreamHandler(sys.stdout)]
@@ -380,6 +380,7 @@ def run_pipeline(queries: List[str] = None, area_id: str = None,
     
     # Создаем клиенты
     hh_client = create_client()
+    contact_revealer = ContactRevealer(hh_client)
     analyzer = LLMAnalyzer()
     
     try:
@@ -586,6 +587,9 @@ def run_pipeline(queries: List[str] = None, area_id: str = None,
                     logger.info(f"Причина отсева: {analysis.reasoning}")
                     # Письмо для неподходящей вакансии не нужно
                     decision.cover_letter = ""
+
+                if decision.is_eligible:
+                    contact_revealer.reveal_into(vacancy_id, extras)
 
                 decision.save(vacancy_id, title, company, **extras)
 

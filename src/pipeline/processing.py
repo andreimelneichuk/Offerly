@@ -9,6 +9,10 @@ import logging
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional
 
+import requests
+
+from src.clients.hirify import HirifyClient
+from src.core.contacts import contact_types
 from src.db import database
 
 logger = logging.getLogger("VacancyProcessing")
@@ -74,6 +78,31 @@ class VacancyDecision:
             source=source,
             contacts=contacts
         )
+
+
+class ContactRevealer:
+    """Раскрывает скрытые контакты Hirify за один проход сканирования; после лимита или ошибки больше не пытается."""
+
+    def __init__(self, client):
+        self.client = client
+        self.blocked = False
+
+    def reveal_into(self, vacancy_id: str, listing: Dict[str, Optional[str]]) -> None:
+        """Подменяет контакты в данных для списка раскрытыми. Без успеха вакансия остаётся «Контакт скрыт»."""
+        if self.blocked or not vacancy_id.startswith(HirifyClient.ID_PREFIX):
+            return
+        if contact_types(listing.get("contacts"), listing.get("source")) != ["hidden"]:
+            return
+        try:
+            contacts = self.client.reveal_contacts(vacancy_id)
+        except (RuntimeError, ValueError, requests.RequestException) as e:
+            self.blocked = True
+            logger.warning(f"Раскрытие контактов Hirify остановлено до конца сканирования: {e}")
+            return
+        listing["contacts"] = json.dumps(contacts, ensure_ascii=False)
+        if contacts.get("remaining_attempts") == 0:
+            self.blocked = True
+            logger.warning("Раскрытия контактов Hirify закончились — остальные вакансии останутся со скрытым контактом.")
 
 
 def listing_info(details: Dict[str, Any], base_info: Optional[Dict[str, Any]] = None) -> Dict[str, Optional[str]]:
