@@ -146,8 +146,8 @@ if sys.platform == 'darwin':
         info_plist={
             'CFBundleName': 'Offerly',
             'CFBundleDisplayName': 'Offerly',
-            'CFBundleVersion': '2.5.0',
-            'CFBundleShortVersionString': '2.5.0',
+            'CFBundleVersion': '2.5.1',
+            'CFBundleShortVersionString': '2.5.1',
             'NSHighResolutionCapable': 'True',
             'NSRequiresAquaSystemAppearance': 'False',
         }
