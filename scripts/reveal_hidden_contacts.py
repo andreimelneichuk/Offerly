@@ -48,7 +48,7 @@ def main() -> int:
     args = parser.parse_args()
 
     client = HirifyClient()
-    if not client.has_cookies():
+    if not client.has_cookies:
         logger.error("Нет сессии Hirify — войдите в приложении и запустите скрипт снова.")
         return 1
 
