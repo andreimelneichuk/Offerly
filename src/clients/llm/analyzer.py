@@ -368,16 +368,13 @@ class LLMAnalyzer(PromptBuilderMixin):
                                 for m in data:
                                     m_id = m.get("id", "")
                                     if not any(bad in m_id.lower() for bad in ["embed", "moderation", "tts", "ocr"]):
-                                        is_free = "nemo" in m_id.lower() or "8b" in m_id.lower() or "3b" in m_id.lower()
                                         is_def = (m_id == info.get("default_model"))
-                                        label = m_id
-                                        if is_free: label += " (Бесплатная)"
                                         fetched_models.append({
                                             "id": m_id,
-                                            "name": label,
+                                            "name": m_id,
                                             "description": m.get("description", "Mistral AI foundation model"),
                                             "context_window": m.get("max_context_length", 128000),
-                                            "is_free": is_free,
+                                            "is_free": False,
                                             "is_default": is_def
                                         })
                         except Exception as e:

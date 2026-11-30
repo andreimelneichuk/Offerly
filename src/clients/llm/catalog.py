@@ -33,18 +33,18 @@ UNIFIED_PROVIDERS = {
         "protocol": "mistral",
         "base_url": "https://api.mistral.ai/v1",
         "default_model": "ministral-8b-latest",
-        "is_free": True,
+        "is_free": False,
         "models": [
-            {"id": "ministral-8b-latest", "name": "ministral-8b-latest (8B, быстрая и точная)", "is_free": True, "is_default": True, "context_window": 128000},
-            {"id": "open-mistral-nemo", "name": "open-mistral-nemo (12B)", "is_free": True, "context_window": 128000},
-            {"id": "ministral-3b-latest", "name": "ministral-3b-latest (3B)", "is_free": True, "context_window": 128000},
+            {"id": "ministral-8b-latest", "name": "ministral-8b-latest (8B, быстрая и точная)", "is_free": False, "is_default": True, "context_window": 128000},
+            {"id": "open-mistral-nemo", "name": "open-mistral-nemo (12B)", "is_free": False, "context_window": 128000},
+            {"id": "ministral-3b-latest", "name": "ministral-3b-latest (3B)", "is_free": False, "context_window": 128000},
             {"id": "codestral-latest", "name": "codestral-latest (IT и код)", "is_free": False, "context_window": 256000},
             {"id": "mistral-small-latest", "name": "mistral-small-latest", "is_free": False, "context_window": 128000},
             {"id": "mistral-large-latest", "name": "mistral-large-latest (Макс. качество)", "is_free": False, "context_window": 128000}
         ],
         "get_key_url": "https://console.mistral.ai/api-keys/",
         "key_prefix_hint": "mistral_...",
-        "description": "Европейский провайдер моделей Mistral для анализа стека и генерации писем.",
+        "description": "Европейский провайдер моделей Mistral (платный API pay-as-you-go).",
         "badge": "Mistral AI"
     },
     "groq": {
