@@ -436,6 +436,7 @@ class HirifyPipelineTests(unittest.TestCase):
         with patch("src.api.routes.vacancies.create_client") as mock_cc, \
              patch("src.api.routes.vacancies.LLMAnalyzer") as mock_la, \
              patch("src.api.routes.vacancies.get_platform", return_value="hirify"), \
+             patch("src.api.routes.vacancies.ensure_ai_provider_configured"), \
              patch("src.api.routes.vacancies.ensure_browser_available"):
             mock_cl = MagicMock()
             mock_cl.get_vacancy_details.return_value = mock_details

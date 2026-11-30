@@ -8,11 +8,13 @@ from typing import List, Dict, Any, Optional
 from fastapi import APIRouter, HTTPException, BackgroundTasks
 from src.core.config import Config
 from src.db import database
+from src.clients.base import CaptchaRequiredError, SessionExpiredError, StopRequestedError
 from src.clients.browser import BrowserBusyError
 from src.clients.factory import PLATFORMS, create_client, get_platform, resume_config_key
 from src.clients.habr import HabrCareerClient
 from src.clients.hirify import APPLYABLE_SOURCES, HirifyClient, HirifyAuthError, HirifyLimitError
 from src.core.contacts import CONTACT_TYPES, contact_types, refresh_stored_contacts
+from src.core.errors import ERROR_CATEGORIES, describe_vacancy_error
 from src.clients.llm import LLMAnalyzer, QuotaExceededError
 from src.pipeline.runner import load_candidate_resumes
 from src.pipeline.processing import decide_and_apply, listing_info
@@ -29,6 +31,7 @@ from src.api.state import (
     TailoredResumePayload,
     TailoredResumeTextPayload,
     run_in_clean_thread,
+    ensure_ai_provider_configured,
     ensure_browser_available
 )
 import src.api.state as state
@@ -83,45 +86,58 @@ def extract_vacancy_id_from_url(url_or_id: str) -> str:
     return url_or_id
 
 @router.get("/api/jobs")
-def get_jobs(status: str = "all", limit: int = 50, offset: int = 0, contact_filter: str = ""):
+def get_jobs(status: str = "all", limit: int = 50, offset: int = 0, contact_filter: str = "", error_filter: str = ""):
     """Возвращает список обработанных вакансий порциями и общие счётчики.
 
-    contact_filter — типы контакта через запятую; неизвестные отбрасываются, пусто — без фильтра.
+    contact_filter — типы контакта через запятую; error_filter — категория ошибки (llm/apply/session/resume/other).
     """
     limit = max(1, min(limit, 1000))
     offset = max(0, offset)
     platform = get_platform()
     type_keys = sorted({t.strip() for t in contact_filter.split(",") if t.strip() in CONTACT_TYPES})
+    err_cat = error_filter.strip() if error_filter.strip() in ERROR_CATEGORIES else None
     rows = database.get_processed_paginated(status=status, limit=limit, offset=offset, platform=platform,
-                                            types=type_keys)
+                                            types=type_keys, error_category=err_cat)
     jobs = []
     for r in rows:
-        jobs.append({
-            "id": r[0],
-            "title": r[1],
-            "company": r[2],
-            "status": r[3],
-            "match_score": r[4],
-            "reasoning": r[5],
-            "cover_letter": r[6],
-            "questions_data": r[7] if len(r) > 7 else None,
-            "applied_resume_id": r[8] if len(r) > 8 else None,
-            "applied_resume_title": r[9] if len(r) > 9 else None,
-            "processed_at": r[10] if len(r) > 10 else "",
-            "scores_data": r[11] if len(r) > 11 else None,
-            "analyzed_by_provider": r[12] if len(r) > 12 else None,
-            "analyzed_by_model": r[13] if len(r) > 13 else None,
-            "salary": r[14] if len(r) > 14 else None,
-            "logo_url": r[15] if len(r) > 15 else None,
-            "source": r[16] if len(r) > 16 else None,
-            "contacts": refresh_stored_contacts(r[17], r[16]) if str(r[0]).startswith(HirifyClient.ID_PREFIX) else r[17],
-            "contact_types": contact_types(r[17], r[16]) if str(r[0]).startswith(HirifyClient.ID_PREFIX) else []
-        })
+        vid = r["id"]
+        is_hirify = str(vid).startswith(HirifyClient.ID_PREFIX)
+        item = {
+            "id": vid,
+            "title": r["title"],
+            "company": r["company"],
+            "status": r["status"],
+            "match_score": r["match_score"],
+            "reasoning": r["analysis_reason"],
+            "cover_letter": r["cover_letter"],
+            "questions_data": r["questions_data"],
+            "applied_resume_id": r["applied_resume_id"],
+            "applied_resume_title": r["applied_resume_title"],
+            "processed_at": r["processed_at"] or "",
+            "scores_data": r["scores_data"],
+            "analyzed_by_provider": r["analyzed_by_provider"],
+            "analyzed_by_model": r["analyzed_by_model"],
+            "salary": r["salary"],
+            "logo_url": r["logo_url"],
+            "source": r["source"],
+            "contacts": refresh_stored_contacts(r["contacts"], r["source"]) if is_hirify else r["contacts"],
+            "contact_types": contact_types(r["contacts"], r["source"]) if is_hirify else []
+        }
+        if r["status"] == "failed":
+            err_info = describe_vacancy_error(r["analysis_reason"], r["match_score"])
+            item["error_category"] = err_info["category"]
+            item["error_label"] = err_info["label"]
+            item["error_summary"] = err_info["summary"]
+            item["error_action"] = err_info["action"]
+            item["error_action_label"] = err_info["action_label"]
+        jobs.append(item)
         
     stats = database.get_all_counts(platform)
     result = {"jobs": jobs, "stats": stats}
     if platform == "hirify":
         result["contact_counts"] = database.get_contact_type_counts(status, platform)
+    if status == "failed":
+        result["error_counts"] = database.get_error_category_counts(platform)
     return result
 
 @router.get("/api/vacancies/{vacancy_id}/questions")
@@ -255,6 +271,7 @@ async def quick_apply(payload: QuickApplyPayload):
     if vacancy_site != get_platform():
         target = PLATFORMS[vacancy_site]["title"] if vacancy_site != "hh" else "hh.ru"
         raise HTTPException(status_code=400, detail=f"Это вакансия с другой площадки — переключитесь на {target}")
+    ensure_ai_provider_configured()
     ensure_browser_available()
 
     def _do_quick_apply():
@@ -344,7 +361,7 @@ async def quick_apply(payload: QuickApplyPayload):
 
     try:
         return await run_in_clean_thread(_do_quick_apply)
-    except (HTTPException, BrowserBusyError):
+    except (HTTPException, BrowserBusyError, CaptchaRequiredError, SessionExpiredError):
         raise
     except Exception as e:
         logger.error(f"Ошибка в quick_apply: {e}", exc_info=True)
@@ -357,6 +374,7 @@ async def reanalyze_vacancy(vacancy_id: str):
     if not row:
         raise HTTPException(status_code=404, detail="Вакансия не найдена")
     
+    ensure_ai_provider_configured()
     ensure_browser_available()
     if not state.try_claim_pipeline():
         raise HTTPException(status_code=409, detail="Сканирование или переоценка уже запущены, подождите")
@@ -394,7 +412,7 @@ async def reanalyze_vacancy(vacancy_id: str):
 
     try:
         return await run_in_clean_thread(run_reanalyze)
-    except (HTTPException, BrowserBusyError):
+    except (HTTPException, BrowserBusyError, CaptchaRequiredError, SessionExpiredError):
         raise
     except QuotaExceededError as e:
         raise HTTPException(status_code=429, detail=f"Превышена квота запросов к ИИ: {e}")
@@ -407,6 +425,7 @@ async def reanalyze_vacancy(vacancy_id: str):
 @router.post("/api/generate-cover-letter/{vacancy_id}")
 async def generate_cover_letter_endpoint(vacancy_id: str):
     """Генерация персонализированного сопроводительного письма с ИИ для конкретной вакансии."""
+    ensure_ai_provider_configured()
     ensure_browser_available()
     row = database.get_vacancy(vacancy_id)
 
@@ -451,7 +470,7 @@ async def generate_cover_letter_endpoint(vacancy_id: str):
 
     try:
         return await run_in_clean_thread(_do_generate)
-    except (HTTPException, BrowserBusyError):
+    except (HTTPException, BrowserBusyError, CaptchaRequiredError, SessionExpiredError):
         raise
     except QuotaExceededError as e:
         raise HTTPException(status_code=429, detail=f"Превышена квота запросов к ИИ: {e}")
@@ -554,7 +573,7 @@ async def generate_tailored_resume(vacancy_id: str, payload: Optional[TailoredRe
 
     try:
         return await run_in_clean_thread(_do_generate)
-    except (HTTPException, BrowserBusyError):
+    except (HTTPException, BrowserBusyError, CaptchaRequiredError, SessionExpiredError):
         raise
     except HirifyAuthError as e:
         raise HTTPException(status_code=401, detail=str(e))
@@ -629,15 +648,19 @@ def save_vacancy_draft(vacancy_id: str, payload: SaveDraftPayload):
     return {"status": "ok"}
 
 @router.post("/api/reanalyze-all-failed")
-def reanalyze_all_failed(background_tasks: BackgroundTasks):
-    """Повторный анализ всех вакансий с ошибками по очереди в фоне."""
+def reanalyze_all_failed(background_tasks: BackgroundTasks, category: str = ""):
+    """Повторный анализ вакансий с ошибками по очереди в фоне (опционально — только выбранной категории)."""
+    ensure_ai_provider_configured()
     ensure_browser_available()
         
     # Берём снимок всех вакансий с ошибкой: повторно упавшие не попадут в этот же прогон второй раз
     # Только текущая площадка: вакансию другой площадки нечем переоценить
     platform = get_platform()
-    failed_count = database.get_processed_count("failed", platform)
-    failed_rows = database.get_processed_paginated(status="failed", limit=max(failed_count, 1), offset=0, platform=platform)
+    err_cat = category.strip() if category.strip() in ERROR_CATEGORIES else None
+    failed_count = database.get_processed_count("failed", platform, error_category=err_cat)
+    failed_rows = database.get_processed_paginated(
+        status="failed", limit=max(failed_count, 1), offset=0, platform=platform, error_category=err_cat
+    )
     if not failed_rows:
         return {"status": "ok", "processed": 0, "message": "Нет вакансий со статусом Ошибка"}
     if not state.try_claim_pipeline():
@@ -657,27 +680,30 @@ def reanalyze_all_failed(background_tasks: BackgroundTasks):
         stopped_by_user = False
         
         try:
+            if hasattr(hh_client, "set_should_stop"):
+                hh_client.set_should_stop(state.is_stop_requested)
             hh_client.start()
-            candidate_resumes = load_candidate_resumes(hh_client, _target_resume_id())
+            candidate_resumes = load_candidate_resumes(hh_client, _target_resume_id(), should_stop=state.is_stop_requested)
             if not candidate_resumes:
                 logger.error("Резюме не найдено при переоценке.")
                 state.update_pipeline(last_error="Резюме не найдено при переоценке")
                 return
                 
-            analyzer = LLMAnalyzer()
+            analyzer = LLMAnalyzer(should_stop=state.is_stop_requested)
             user_saved_answers = database.get_user_profile_answers()
             
+            stop_status = None
             for row in failed_rows:
                 if state.is_stop_requested():
                     logger.info("Переоценка ошибок остановлена по запросу пользователя.")
                     stopped_by_user = True
                     break
-                vacancy_id = row[0]
+                vacancy_id = row["id"]
                 try:
                     state.update_pipeline(currently_processing={
                         "id": vacancy_id,
-                        "title": row[1] or "Переоценка...",
-                        "company": row[2] or ""
+                        "title": row["title"] or "Переоценка...",
+                        "company": row["company"] or ""
                     })
                     
                     vacancy_details = hh_client.get_vacancy_details(vacancy_id)
@@ -721,16 +747,24 @@ def reanalyze_all_failed(background_tasks: BackgroundTasks):
                         stats["ignored"] += 1
                     elif decision.status == "failed":
                         stats["failed"] += 1
+                except StopRequestedError:
+                    logger.info("Переоценка ошибок остановлена по запросу пользователя.")
+                    stopped_by_user = True
+                    break
                 except QuotaExceededError as qe:
-                    logger.error(f"Превышена квота запросов к Gemini API (429) при переоценке: {qe}")
-                    state.update_pipeline(last_error="Превышена квота запросов к ИИ (429 Quota Exceeded). Переоценка остановлена.")
+                    logger.error(f"Все ИИ-провайдеры недоступны при переоценке: {qe}")
+                    state.update_pipeline(last_error=f"ИИ недоступен: {qe}. Переоценка остановлена.")
+                    stop_status = "error"
                     stats["failed"] += 1
                     break
                 except Exception as e:
                     stats["failed"] += 1
                     logger.error(f"Не удалось переоценить вакансию {vacancy_id}: {e}")
                     
-            state.update_pipeline(last_run_stats=stats, last_status="stopped" if stopped_by_user else "success")
+            state.update_pipeline(
+                last_run_stats=stats,
+                last_status=stop_status or ("stopped" if stopped_by_user else "success"),
+            )
         except Exception as outer_e:
             logger.error(f"Глобальная ошибка в фоновой переоценке: {outer_e}")
             state.update_pipeline(last_error=str(outer_e))

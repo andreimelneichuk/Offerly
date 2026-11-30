@@ -137,7 +137,8 @@ class TestPipelineClaim(unittest.TestCase):
         self.assertTrue(state.try_claim_pipeline())
 
     def test_second_search_rejected(self):
-        with patch("src.api.routes.pipeline.run_pipeline_task") as task:
+        with patch("src.api.routes.pipeline.run_pipeline_task") as task, \
+             patch("src.clients.llm.LLMAnalyzer.has_configured_providers", return_value=True):
             self.assertTrue(state.try_claim_pipeline())
             res = self.client.post("/api/search")
             self.assertEqual(res.json()["status"], "error")

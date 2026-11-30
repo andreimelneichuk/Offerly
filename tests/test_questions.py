@@ -42,6 +42,7 @@ class TestQuestionsAndAnswersSupport(unittest.TestCase):
     def setUp(self):
         database.DB_PATH = TEST_DB_PATH
         database.init_db()
+        database.save_provider_config("gemini", {"api_keys": ["test_gemini_key"], "is_enabled": True})
         conn = sqlite3.connect(TEST_DB_PATH)
         cursor = conn.cursor()
         cursor.execute("DELETE FROM processed_vacancies")

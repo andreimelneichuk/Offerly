@@ -2948,3 +2948,63 @@ button.tb-chip-danger:hover { background: rgba(244, 63, 94, 0.22); border-color:
     .topbar { flex-wrap: wrap; }
     .topbar-right { margin-left: 0; width: 100%; flex-wrap: wrap; }
 }
+
+
+/* Категории и причины ошибок на карточках вакансий */
+.v-error-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: 6px;
+    min-width: 0;
+}
+.error-cat-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 600;
+    white-space: nowrap;
+    flex-shrink: 0;
+    border: 1px solid transparent;
+}
+.error-cat-llm {
+    background: rgba(251, 146, 60, 0.14);
+    border-color: rgba(251, 146, 60, 0.35);
+    color: #fb923c;
+}
+.error-cat-apply {
+    background: rgba(239, 68, 68, 0.14);
+    border-color: rgba(239, 68, 68, 0.35);
+    color: #f87171;
+}
+.error-cat-session {
+    background: rgba(168, 85, 247, 0.16);
+    border-color: rgba(168, 85, 247, 0.38);
+    color: #c084fc;
+}
+.error-cat-resume {
+    background: rgba(56, 189, 248, 0.14);
+    border-color: rgba(56, 189, 248, 0.35);
+    color: #38bdf8;
+}
+.error-cat-other {
+    background: rgb(var(--ink) / 0.08);
+    border-color: rgb(var(--ink) / 0.18);
+    color: var(--text-secondary);
+}
+.v-error-text {
+    font-size: 12px;
+    color: var(--text-secondary);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    min-width: 0;
+}
+.v-error-action-btn {
+    padding: 4px 10px;
+    font-size: 12px;
+    white-space: nowrap;
+}

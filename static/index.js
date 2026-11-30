@@ -1,3 +1,10 @@
+import { ICON_PATHS, ic, installIconSprite, providerCleanName, providerMark } from "./js/icons.js";
+import { PV_EASE, autoFitTextarea, escapeHtml, initLiquidGlassInteractivity, insertAtCursor, motionOk, openExternal, showConfirm, showToast } from "./js/ui.js";
+import { formatContextWindow, formatRetryTime, isMaskedKey, maskApiKey, normalizeKeyStatus, parseKeysList, pluralKeys } from "./js/keys.js";
+import { TIME_GROUPS, getCompanyLogoHtml, getFilterLabel, getJobTimeGroup, getStatusLabel, parseJobDate } from "./js/dates.js";
+import { openResumeModal, renderResumeDiff, renderResumeFacts, renderResumeQuestions, renderTailoredResume } from "./js/tailor.js";
+import { addFaqItem, faqKeyFromHint, loadProfileAnswers, openProfileAnswersModal, renderProfileAnswers } from "./js/faq.js";
+
 // Токен приложения: сервер выдаёт его в index.html и требует в каждом запросе к /api/*
 (function installAppTokenFetch() {
     const meta = document.querySelector('meta[name="app-token"]');
@@ -13,80 +20,6 @@
     };
 })();
 
-// Иконки интерфейса: один набор контурных SVG, цвет берут от текста (currentColor).
-// Спрайт вставляется в начало <body>, разметка ссылается на него через <use href="#i-имя">.
-const ICON_PATHS = {
-    list: '<path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>',
-    "check-circle": '<circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/>',
-    "x-circle": '<circle cx="12" cy="12" r="10"/><path d="m15 9-6 6M9 9l6 6"/>',
-    help: '<circle cx="12" cy="12" r="10"/><path d="M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3M12 17h.01"/>',
-    info: '<circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/>',
-    alert: '<path d="m21.7 18-8-14a2 2 0 0 0-3.4 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.7-3"/><path d="M12 9v4M12 17h.01"/>',
-    ban: '<circle cx="12" cy="12" r="10"/><path d="m4.9 4.9 14.2 14.2"/>',
-    send: '<path d="m22 2-7 20-4-9-9-4z"/><path d="M22 2 11 13"/>',
-    refresh: '<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/>',
-    sync: '<path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/>',
-    zap: '<path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/>',
-    sparkles: '<path d="m12 3 1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/><path d="M19 3v4M17 5h4M5 17v4M3 19h4"/>',
-    flask: '<path d="M9 3h6M10 3v6L4.6 18.5A1.7 1.7 0 0 0 6 21h12a1.7 1.7 0 0 0 1.4-2.5L14 9V3M7.5 15h9"/>',
-    clipboard: '<rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2M12 11h4M12 16h4M8 11h.01M8 16h.01"/>',
-    settings: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>',
-    stop: '<rect x="6" y="6" width="12" height="12" rx="2"/>',
-    building: '<rect x="4" y="2" width="16" height="20" rx="2"/><path d="M9 22v-4h6v4M8 6h.01M12 6h.01M16 6h.01M8 10h.01M12 10h.01M16 10h.01M8 14h.01M12 14h.01M16 14h.01"/>',
-    layers: '<path d="m12 2 10 5-10 5L2 7z"/><path d="m2 17 10 5 10-5M2 12l10 5 10-5"/>',
-    phone: '<path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1 1 .4 1.9.7 2.8a2 2 0 0 1-.5 2.1L8.1 9.9a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.8.7a2 2 0 0 1 1.7 2Z"/>',
-    clock: '<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>',
-    target: '<circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/>',
-    pin: '<path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/>',
-    mail: '<rect x="2" y="4" width="20" height="16" rx="2"/><path d="m22 7-10 5L2 7"/>',
-    chart: '<path d="M3 3v18h18M7 16v-4M12 16V8M17 16v-7"/>',
-    plus: '<path d="M12 5v14M5 12h14"/>',
-    gauge: '<path d="m12 14 4-4M3.34 19a10 10 0 1 1 17.32 0"/>',
-    save: '<path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><path d="M17 21v-8H7v8M7 3v5h8"/>',
-    pen: '<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/>',
-    trash: '<path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>',
-    link: '<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>',
-    key: '<circle cx="7.5" cy="15.5" r="5.5"/><path d="m21 2-9.6 9.6M15.5 7.5l3 3L22 7l-3-3"/>',
-    search: '<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>',
-    bulb: '<path d="M9 18h6M10 22h4M15.1 14c.2-1 .7-1.7 1.4-2.5A4.7 4.7 0 0 0 18 8 6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.8 1.2 1.5 1.4 2.5"/>',
-    eye: '<path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/>',
-    lock: '<rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>',
-    copy: '<rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>',
-    file: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M16 13H8M16 17H8M10 9H8"/>',
-    cpu: '<rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M15 2v2M15 20v2M2 15h2M2 9h2M20 15h2M20 9h2M9 2v2M9 20v2"/>',
-    calendar: '<rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/>',
-    archive: '<rect x="2" y="3" width="20" height="5" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8M10 12h4"/>',
-    grip: '<path d="M9 5h.01M9 12h.01M9 19h.01M15 5h.01M15 12h.01M15 19h.01"/>',
-    chevron: '<path d="m6 9 6 6 6-6"/>',
-    external: '<path d="M15 3h6v6M10 14 21 3M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>',
-    wallet: '<path d="M19 7V5a2 2 0 0 0-2-2H5a2 2 0 0 0 0 4h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5"/><path d="M17 14h.01"/>',
-    telegram: '<path d="m21.5 3-19 8.2c-1.3.5-1.3 1.3-.2 1.6l4.9 1.5 1.7 5.3c.2.6.5.6.8.3l2.5-2.4 5.2 3.8c1 .5 1.6.3 1.9-.8l3.4-16c.3-1.4-.5-2-1.2-1.5zM8.8 13.9l9.6-6.1c.5-.3.9-.1.5.2l-8 7.3-.3 3.6-1.8-5z" fill="currentColor" stroke="none"/>',
-    globe: '<circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/>',
-    user: '<circle cx="12" cy="7" r="4"/><path d="M5 21v-2a7 7 0 0 1 14 0v2"/>',
-};
-
-function ic(name, cls = "") {
-    return `<svg class="ic${cls ? " " + cls : ""}" aria-hidden="true"><use href="#i-${name}"/></svg>`;
-}
-
-(function installIconSprite() {
-    const symbols = Object.entries(ICON_PATHS)
-        .map(([name, body]) => `<symbol id="i-${name}" viewBox="0 0 24 24">${body}</symbol>`)
-        .join("");
-    document.body.insertAdjacentHTML("afterbegin",
-        `<svg xmlns="http://www.w3.org/2000/svg" style="position:absolute;width:0;height:0;overflow:hidden" aria-hidden="true">${symbols}</svg>`);
-})();
-
-// Метка провайдера ИИ: первая буква названия в кружке вместо эмодзи
-function providerMark(p, cls = "") {
-    const name = providerCleanName(p);
-    return `<span class="pv-mark${cls ? " " + cls : ""}">${escapeHtml((name[0] || "?").toUpperCase())}</span>`;
-}
-
-function providerCleanName(p) {
-    return (p && (p.name || "").replace(/^[\p{Extended_Pictographic}☀-➿️\s]+/u, "").trim()) || (p && (p.name || p.id)) || "";
-}
-
 // Глобальное состояние
 let currentJobs = [];
 let userSettings = {};
@@ -94,8 +27,17 @@ let isPolling = false;
 let pollInterval = null;
 let statusInterval = null;
 let currentFilter = "all";
+let currentErrorFilter = "";
 let currentOffset = 0;
 const itemsPerPage = 50;
+
+const ERROR_CATEGORY_META = {
+    llm: { label: "Ошибка ИИ", icon: "cpu", actionLabel: "Переоценить" },
+    apply: { label: "Ошибка отклика", icon: "send", actionLabel: "Повторить отклик" },
+    session: { label: "Сессия / доступ", icon: "lock", actionLabel: "Войти" },
+    resume: { label: "Нет резюме", icon: "file", actionLabel: "Выбрать резюме" },
+    other: { label: "Другая ошибка", icon: "alert", actionLabel: "Переоценить" },
+};
 
 // Единые провайдеры и модели
 let unifiedProvidersMap = {}; // provider_id -> provider object
@@ -107,84 +49,9 @@ let currentDetailProviderId = null;
 let currentDetailKeys = [];
 let currentDetailKeysData = []; // [{ key, masked, status, reason, detail, latency_ms }]
 let expandedProviderId = null; // провайдер, чья строка раскрыта в окне настроек
-const motionOk = () => !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 let currentDetailIsCustom = false;
 
-// Универсальный парсер API ключей (очищает от кавычек, скобок, поддерживает JSON-массивы и списки через запятую)
-// Сохранённые ключи сервер отдаёт только в маскированном виде; открыть или скопировать их нельзя
-function isMaskedKey(key) {
-    return String(key || "").includes("•");
-}
-
-// Статус ключа с сервера ("ok"/"error" + reason) → состояние бейджа в модалке провайдера
-const RATE_LIMIT_REASONS = ["rate_limit_or_quota", "rate_limited", "quota_exceeded"];
-function normalizeKeyStatus(status, reason) {
-    if (status === "rate_limited" || RATE_LIMIT_REASONS.includes(reason)) return "rate_limited";
-    if (status === "ok" || status === "valid") return "valid";
-    if (status === "error" || status === "invalid") return "error";
-    return "untested";
-}
-
-// Та же маска, что у сервера (database.mask_api_key): по ней сопоставляются статусы ключей
-function maskApiKey(key) {
-    const k = String(key || "").trim();
-    if (!k || isMaskedKey(k)) return k;
-    if (k.length <= 10) return k.length >= 4 ? `${k.slice(0, 2)}••••••••${k.slice(-2)}` : "••••••••";
-    return `${k.slice(0, 6)}••••••••${k.slice(-4)}`;
-}
-
-function parseKeysList(raw) {
-    if (!raw) return [];
-    if (Array.isArray(raw)) {
-        const res = [];
-        raw.forEach(item => {
-            if (Array.isArray(item)) {
-                res.push(...parseKeysList(item));
-            } else if (typeof item === 'string') {
-                const s = item.trim();
-                if (s.startsWith("[") && s.endsWith("]")) {
-                    try {
-                        const parsed = JSON.parse(s);
-                        if (Array.isArray(parsed)) {
-                            res.push(...parseKeysList(parsed));
-                            return;
-                        }
-                    } catch (e) {}
-                }
-                const cleaned = s.replace(/^["'\[]+|["'\]]+$/g, '').trim();
-                if (cleaned && !cleaned.toLowerCase().includes("your_")) {
-                    res.push(cleaned);
-                }
-            }
-        });
-        return Array.from(new Set(res));
-    }
-    const str = String(raw).trim();
-    if (str.startsWith("[") && str.endsWith("]")) {
-        try {
-            const parsed = JSON.parse(str);
-            if (Array.isArray(parsed)) {
-                return parseKeysList(parsed);
-            }
-        } catch (e) {}
-    }
-    const parts = str.split(/[\n,;]+/);
-    const res = [];
-    parts.forEach(p => {
-        const cleaned = p.trim().replace(/^["'\[]+|["'\]]+$/g, '').trim();
-        if (cleaned && !cleaned.toLowerCase().includes("your_")) {
-            res.push(cleaned);
-        }
-    });
-    return Array.from(new Set(res));
-}
-
-// Инициализация при загрузке
-document.addEventListener("DOMContentLoaded", () => {
-    initApp();
-    initLiquidGlassInteractivity();
-});
 
 // ===== Площадка (hh.ru / Хабр Карьера) и оформление =====
 const PLATFORM_UI = {
@@ -360,18 +227,6 @@ function parseContacts(raw) {
 
 const CONTACT_ICONS = { telegram: "telegram", email: "mail", link: "external", phone: "phone" };
 
-// Ссылки открывает сервер: window.open в окне pywebview ничего не делает
-async function openExternal(url) {
-    const response = await fetch("/api/open-url", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ url })
-    });
-    if (!response.ok) {
-        const result = await response.json().catch(() => ({}));
-        throw new Error(result.detail || "неизвестная ошибка");
-    }
-}
 
 // Контакты рекрутера одним списком: Telegram, затем почта, ссылки на анкеты и телефоны
 function contactEntries(contactsObj) {
@@ -673,6 +528,7 @@ function setupEventListeners() {
             targetCard.classList.add("active");
             
             currentFilter = filterType;
+            if (currentFilter !== "failed") currentErrorFilter = "";
             currentOffset = 0;
             currentJobs = [];
             
@@ -703,11 +559,16 @@ function setupEventListeners() {
         }
     });
 
-    // Кнопка "Переоценить все ошибки"
+    // Кнопка "Переоценить все ошибки" (учитывает выбранную категорию ошибки)
     const reanalyzeAllBtn = document.getElementById("reanalyze-all-failed-btn");
     if (reanalyzeAllBtn) {
         reanalyzeAllBtn.addEventListener("click", async () => {
-            const confirmed = await showConfirm("Запустить переоценку всех вакансий с ошибками? Это может занять некоторое время.");
+            if (!requireAiReady()) return;
+            const catMeta = currentErrorFilter ? ERROR_CATEGORY_META[currentErrorFilter] : null;
+            const confirmMsg = catMeta
+                ? `Запустить переоценку вакансий с ошибкой «${catMeta.label}»?`
+                : "Запустить переоценку всех вакансий с ошибками? Это может занять некоторое время.";
+            const confirmed = await showConfirm(confirmMsg);
             if (!confirmed) {
                 return;
             }
@@ -716,7 +577,10 @@ function setupEventListeners() {
             reanalyzeAllBtn.textContent = "Запуск переоценки...";
             
             try {
-                const response = await fetch("/api/reanalyze-all-failed", { method: "POST" });
+                const url = currentErrorFilter
+                    ? `/api/reanalyze-all-failed?category=${encodeURIComponent(currentErrorFilter)}`
+                    : "/api/reanalyze-all-failed";
+                const response = await fetch(url, { method: "POST" });
                 const data = await response.json();
                 
                 if (response.ok && data.status === "started") {
@@ -726,17 +590,17 @@ function setupEventListeners() {
                 } else if (response.ok && data.status === "ok") {
                     showToast(data.message || "Нет вакансий для переоценки", "info");
                     reanalyzeAllBtn.removeAttribute("disabled");
-                    reanalyzeAllBtn.innerHTML = `${ic("refresh")} Переоценить все ошибки`;
+                    updateReanalyzeAllButtonLabel();
                 } else {
                     showToast("Ошибка: " + (data.detail || data.message || "не удалось запустить переоценку."), "error");
                     reanalyzeAllBtn.removeAttribute("disabled");
-                    reanalyzeAllBtn.innerHTML = `${ic("refresh")} Переоценить все ошибки`;
+                    updateReanalyzeAllButtonLabel();
                 }
             } catch (e) {
                 console.error("Error reanalyzing all failed:", e);
                 showToast("Сетевая ошибка при запуске переоценки.", "error");
                 reanalyzeAllBtn.removeAttribute("disabled");
-                reanalyzeAllBtn.innerHTML = `${ic("refresh")} Переоценить все ошибки`;
+                updateReanalyzeAllButtonLabel();
             }
         });
     }
@@ -1327,26 +1191,39 @@ async function loadSettingsImpl() {
 
 // Загрузка метаданных всех доступных провайдеров
 // Можно ли запускать анализ: нужен хотя бы один включённый провайдер с доступным ключом.
-// Без ключей вообще работает эвристический mock-анализ.
 function aiStartState() {
     const enabled = Object.values(unifiedProvidersMap).filter(p => p.is_enabled !== false);
     const configured = enabled.filter(p => p.operational_status && p.operational_status !== "unconfigured");
     if (configured.length === 0) {
-        return { canStart: true, mock: true, reason: "" };
+        return {
+            canStart: false,
+            noProviders: true,
+            reason: "Не подключён ни один ИИ-провайдер. Добавьте API-ключ в «Настройки ИИ → Провайдеры»."
+        };
     }
     if (configured.some(p => p.operational_status === "active")) {
-        return { canStart: true, mock: false, reason: "" };
+        return { canStart: true, noProviders: false, reason: "" };
     }
     const limited = configured.filter(p => p.operational_status === "rate_limited");
     if (limited.length > 0) {
         const until = limited.map(p => p.status_info && p.status_info.retry_at).filter(Boolean).sort((a, b) => a - b)[0];
         return {
-            canStart: false, mock: false,
+            canStart: false, noProviders: false,
             reason: until ? `У всех AI-провайдеров исчерпаны лимиты (ближайший освободится в ${formatRetryTime(until)}).`
                           : "У всех AI-провайдеров исчерпаны лимиты."
         };
     }
-    return { canStart: false, mock: false, reason: "Нет рабочих API-ключей: проверьте ключи в настройках AI-провайдеров." };
+    return { canStart: false, noProviders: false, reason: "Нет рабочих API-ключей: проверьте ключи в настройках AI-провайдеров." };
+}
+
+function requireAiReady() {
+    const ai = aiStartState();
+    if (!ai.canStart) {
+        showToast(ai.reason, "error");
+        if (ai.noProviders) openSystemSettings();
+        return false;
+    }
+    return true;
 }
 
 async function loadUnifiedProviders() {
@@ -1373,10 +1250,6 @@ function providerDisplayName(p) {
     return raw.replace(/^[^\wа-яА-ЯёЁ]+/, '').trim() || raw;
 }
 
-function formatRetryTime(retryAt) {
-    if (!retryAt) return "";
-    return new Date(retryAt * 1000).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
-}
 
 // Короткое состояние провайдера: «(2/2)», «лимит до 07:15», «ошибка»
 function providerStateText(p) {
@@ -1507,12 +1380,6 @@ function providerIsConnected(p) {
     return providerKeysCount(p) > 0 || !!p.is_custom;
 }
 
-function pluralKeys(n) {
-    const m10 = n % 10, m100 = n % 100;
-    if (m10 === 1 && m100 !== 11) return `${n} ключ`;
-    if (m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14)) return `${n} ключа`;
-    return `${n} ключей`;
-}
 
 // Роль и состояние в очереди: основной / резерв / лимит / ошибка / отключён
 function providerRowTag(p, idx, fallbackOn) {
@@ -1718,7 +1585,6 @@ function toggleProviderRow(providerId) {
 }
 
 // Плавно раскрыть/свернуть тело строки по измеренной высоте
-const PV_EASE = "cubic-bezier(.4, 0, .2, 1)";
 function animateRowBody(row, open, fromHeight = 0, { chevron = true } = {}) {
     const body = row && row.querySelector(".pv-row-body");
     if (!body) return Promise.resolve(null);
@@ -2580,14 +2446,6 @@ async function loadAndRenderCatalog(providerFilter = "all") {
     renderCatalogCards();
 }
 
-// Контекст в коротком виде: 1000000 → 1M, 128000 → 128K
-function formatContextWindow(v) {
-    const n = Number(String(v || "").replace(/[^\d]/g, ""));
-    if (!n) return v ? String(v) : "";
-    if (n >= 1e6) return `${+(n / 1e6).toFixed(1)}M`;
-    if (n >= 1e3) return `${Math.round(n / 1e3)}K`;
-    return String(n);
-}
 
 function catalogProviderConnected(prov) {
     return !!prov && prov.is_enabled !== false && (prov.keys_count || 0) > 0;
@@ -3344,6 +3202,7 @@ async function saveLimitsSettings() {
 
 // Запуск сканирования
 async function startScanning() {
+    if (!requireAiReady()) return;
     const btn = document.getElementById("start-scan-btn");
     if (btn && btn.hasAttribute("disabled")) {
         const reason = btn.getAttribute("title") || `Запуск анализа недоступен: проверьте авторизацию на ${pfUi().name} и статус AI провайдеров.`;
@@ -3543,6 +3402,7 @@ async function loadJobs(reset = false, append = false, isSilent = false) {
     
     const fetchId = ++currentFetchId;
     const requestedFilter = currentFilter;
+    const requestedErrorFilter = requestedFilter === "failed" ? currentErrorFilter : "";
     const requestedPlatform = currentPlatform;
     const requestedTypes = activeContactTypes().join(",");
     // Догрузка берёт следующую страницу; обычное/фоновое обновление перезапрашивает всё уже загруженное
@@ -3554,7 +3414,11 @@ async function loadJobs(reset = false, append = false, isSilent = false) {
         if (!isSilent && !append) {
             setStatsLoading(true);
         }
-        const response = await fetch(`/api/jobs?status=${requestedFilter}&limit=${requestedLimit}&offset=${requestedOffset}&contact_filter=${encodeURIComponent(requestedTypes)}`);
+        const response = await fetch(
+            `/api/jobs?status=${requestedFilter}&limit=${requestedLimit}&offset=${requestedOffset}`
+            + `&contact_filter=${encodeURIComponent(requestedTypes)}`
+            + `&error_filter=${encodeURIComponent(requestedErrorFilter)}`
+        );
         if (!response.ok) {
             if (append) currentOffset = Math.max(0, currentOffset - itemsPerPage);
             if (fetchId === currentFetchId && !isSilent) {
@@ -3566,7 +3430,8 @@ async function loadJobs(reset = false, append = false, isSilent = false) {
         
         // Отбрасываем устаревший ответ, если пользователь уже переключился на другую вкладку
         if (fetchId !== currentFetchId || requestedFilter !== currentFilter || requestedPlatform !== currentPlatform
-            || requestedTypes !== activeContactTypes().join(",")) {
+            || requestedTypes !== activeContactTypes().join(",")
+            || requestedErrorFilter !== (currentFilter === "failed" ? currentErrorFilter : "")) {
             return;
         }
         
@@ -3593,6 +3458,7 @@ async function loadJobs(reset = false, append = false, isSilent = false) {
             const stats = data.stats || {};
             renderContactChips(data.contact_counts, requestedFilter === "all" ? stats.total : stats[requestedFilter]);
         }
+        renderErrorChips(requestedFilter === "failed" ? (data.error_counts || {}) : null, data.stats?.failed || 0);
         
         if (changed || reset) {
             renderJobsList(append);
@@ -3602,6 +3468,7 @@ async function loadJobs(reset = false, append = false, isSilent = false) {
         const reanalyzeAllBtn = document.getElementById("reanalyze-all-failed-btn");
         if (reanalyzeAllBtn) {
             if (currentFilter === "failed" && data.stats && data.stats.failed > 0) {
+                updateReanalyzeAllButtonLabel();
                 reanalyzeAllBtn.classList.remove("hide");
             } else {
                 reanalyzeAllBtn.classList.add("hide");
@@ -3684,112 +3551,122 @@ function renderStatsDom(stats) {
     });
 }
 
-// Логотип компании: картинка с площадки поверх заглушки-градиента с первой буквой (если картинка не загрузится — останется буква)
-function getCompanyLogoHtml(companyName, logoUrl) {
-    if (!companyName) return `<div class="company-logo-placeholder">${ic("building")}</div>`;
-    const firstLetter = companyName.trim().charAt(0).toUpperCase();
-    
-    // Генерируем уникальный градиент на основе буквы
-    const colors = [
-        ['#3b82f6', '#1d4ed8'], // Blue
-        ['#10b981', '#047857'], // Green
-        ['#a855f7', '#6b21a8'], // Purple
-        ['#f59e0b', '#b45309'], // Orange
-        ['#ec4899', '#be185d'], // Pink
-        ['#06b6d4', '#0891b2']  // Cyan
-    ];
-    const idx = firstLetter.charCodeAt(0) % colors.length;
-    const grad = colors[idx];
-    const img = /^https:\/\//.test(logoUrl || "")
-        ? `<img class="company-logo-img" src="${escapeHtml(logoUrl)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">`
-        : "";
-    
-    return `<div class="company-logo-placeholder" style="background: linear-gradient(135deg, ${grad[0]}, ${grad[1]});">${escapeHtml(firstLetter)}${img}</div>`;
+
+function updateReanalyzeAllButtonLabel() {
+    const btn = document.getElementById("reanalyze-all-failed-btn");
+    if (!btn || btn.disabled) return;
+    const meta = currentErrorFilter ? ERROR_CATEGORY_META[currentErrorFilter] : null;
+    const text = meta ? `Переоценить: ${meta.label}` : "Переоценить все ошибки";
+    btn.innerHTML = `${ic("refresh")} ${text}`;
 }
 
-// Определение временной группы вакансии
-function getJobTimeGroup(processedAtStr) {
-    if (!processedAtStr) return "older";
-    
-    // SQLite пишется в локальном времени: 'YYYY-MM-DD HH:MM:SS'
-    let dateObj;
-    if (processedAtStr.includes("T")) {
-        dateObj = new Date(processedAtStr);
-    } else {
-        const parts = processedAtStr.split(/[- :]/);
-        if (parts.length >= 6) {
-            dateObj = new Date(
-                parseInt(parts[0], 10),
-                parseInt(parts[1], 10) - 1,
-                parseInt(parts[2], 10),
-                parseInt(parts[3], 10),
-                parseInt(parts[4], 10),
-                parseInt(parts[5], 10)
-            );
-        } else {
-            dateObj = new Date(processedAtStr);
+function renderErrorChips(counts, totalFailed) {
+    const wrap = document.getElementById("error-filter");
+    const box = document.getElementById("error-chips");
+    if (!wrap || !box) return;
+    if (!counts || !totalFailed) {
+        wrap.classList.add("hide");
+        return;
+    }
+    const keys = Object.keys(ERROR_CATEGORY_META).filter(k => (counts[k] || 0) > 0);
+    if (!keys.length) {
+        wrap.classList.add("hide");
+        return;
+    }
+    wrap.classList.remove("hide");
+    const chip = (key, title, icon, count, active) =>
+        `<button type="button" class="contact-chip${active ? " active" : ""}" data-error-cat="${key}">`
+        + `${icon ? ic(icon) : ""}<span>${escapeHtml(title)}</span><span class="contact-chip-count">${count}</span></button>`;
+    box.innerHTML = chip("", "Все ошибки", "", totalFailed, !currentErrorFilter) + keys.map(k => {
+        const m = ERROR_CATEGORY_META[k];
+        return chip(k, m.label, m.icon, counts[k], currentErrorFilter === k);
+    }).join("");
+    box.querySelectorAll(".contact-chip").forEach(btn => {
+        btn.addEventListener("click", () => {
+            const cat = btn.dataset.errorCat || "";
+            currentErrorFilter = currentErrorFilter === cat ? "" : cat;
+            renderSkeletons();
+            loadJobs(true);
+        });
+    });
+}
+
+async function runFailedCardAction(job, btn) {
+    const action = job.error_action || "reanalyze";
+    if (action === "login") {
+        triggerBrowserLogin();
+        return;
+    }
+    if (action === "select_resume") {
+        const sel = document.getElementById("resume-select");
+        if (sel) {
+            sel.scrollIntoView({ behavior: "smooth", block: "center" });
+            sel.focus();
         }
+        showToast("Выберите резюме в блоке «Подбор вакансий» слева.", "info");
+        return;
     }
-    
-    if (isNaN(dateObj.getTime())) return "older";
-    
-    const now = new Date();
-    const diffMs = now.getTime() - dateObj.getTime();
-    const diffHours = diffMs / (1000 * 60 * 60);
-    
-    // Последний час (до 60 минут)
-    if (diffHours <= 1.0 && diffHours >= -0.1) {
-        return "last_hour";
+    if (action === "retry_apply") {
+        if (!job.applied_resume_id || !job.cover_letter) {
+            openModal(job);
+            return;
+        }
+        btn.disabled = true;
+        const orig = btn.innerHTML;
+        btn.textContent = "Отправка…";
+        try {
+            let answersObj = null;
+            if (job.questions_data) {
+                const parsed = typeof job.questions_data === "string" ? JSON.parse(job.questions_data) : job.questions_data;
+                if (Array.isArray(parsed) && parsed.length) {
+                    answersObj = Object.fromEntries(parsed.map(q => [q.id, q.answer]));
+                }
+            }
+            const res = await fetch("/api/apply", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                    vacancy_id: job.id,
+                    resume_id: job.applied_resume_id,
+                    cover_letter: job.cover_letter,
+                    answers: answersObj,
+                }),
+            });
+            const data = await res.json().catch(() => ({}));
+            if (res.ok && data.status === "ok") {
+                showToast("Отклик успешно отправлен!", "success");
+                loadJobs(true);
+            } else {
+                showToast("Не удалось отправить отклик: " + (data.detail || data.message || res.status), "error");
+            }
+        } catch (e) {
+            showToast("Сетевая ошибка при повторном отклике.", "error");
+        } finally {
+            btn.disabled = false;
+            btn.innerHTML = orig;
+        }
+        return;
     }
-    
-    // Сегодня (по календарной дате)
-    const isToday = now.getFullYear() === dateObj.getFullYear() &&
-                    now.getMonth() === dateObj.getMonth() &&
-                    now.getDate() === dateObj.getDate();
-    if (isToday) {
-        return "today";
+    // По умолчанию — reanalyze
+    if (!requireAiReady()) return;
+    btn.disabled = true;
+    const orig = btn.innerHTML;
+    btn.textContent = "Анализ…";
+    try {
+        const res = await fetch(`/api/reanalyze/${job.id}`, { method: "POST" });
+        const data = await res.json().catch(() => ({}));
+        if (res.ok) {
+            showToast(`Переоценка завершена: ${data.match_score ?? 0}%`, "success");
+            loadJobs(true);
+        } else {
+            showToast(data.detail || data.message || "Не удалось переоценить вакансию", "error");
+        }
+    } catch (e) {
+        showToast("Сетевая ошибка при переоценке.", "error");
+    } finally {
+        btn.disabled = false;
+        btn.innerHTML = orig;
     }
-    
-    // До 2 дней
-    const diffDays = diffMs / (1000 * 60 * 60 * 24);
-    if (diffDays <= 2) {
-        return "two_days";
-    }
-    
-    // До недели (до 7 дней)
-    if (diffDays <= 7) {
-        return "week";
-    }
-    
-    // Все остальное
-    return "older";
-}
-
-// Заголовки временных групп
-const TIME_GROUPS = [
-    { id: "last_hour", title: "Последний час",  icon: "zap" },
-    { id: "today",     title: "Сегодня",        icon: "calendar" },
-    { id: "two_days",  title: "Последние 2 дня", icon: "clock" },
-    { id: "week",      title: "За эту неделю",  icon: "calendar" },
-    { id: "older",     title: "Ранее",          icon: "archive" }
-];
-
-// Парсинг даты вакансии в миллисекунды
-function parseJobDate(processedAtStr) {
-    if (!processedAtStr) return 0;
-    if (processedAtStr.includes("T")) return new Date(processedAtStr).getTime();
-    const parts = processedAtStr.split(/[- :]/);
-    if (parts.length >= 6) {
-        return new Date(
-            parseInt(parts[0], 10),
-            parseInt(parts[1], 10) - 1,
-            parseInt(parts[2], 10),
-            parseInt(parts[3], 10),
-            parseInt(parts[4], 10),
-            parseInt(parts[5], 10)
-        ).getTime();
-    }
-    return new Date(processedAtStr).getTime();
 }
 
 // Рендеринг списка вакансий на основе currentJobs с группировкой по времени
@@ -3875,20 +3752,45 @@ function renderJobsList(append = false) {
                 } catch (e) {}
             }
 
+            const isFailed = job.status === "failed";
+            const errCat = isFailed ? (job.error_category || "other") : "";
+            const errMeta = isFailed ? (ERROR_CATEGORY_META[errCat] || ERROR_CATEGORY_META.other) : null;
+            const errLabel = isFailed ? (job.error_label || errMeta.label) : "";
+            const errSummary = isFailed ? (job.error_summary || "") : "";
+            const errActionLabel = isFailed ? (job.error_action_label || errMeta.actionLabel) : "";
+            const errorRowHtml = isFailed
+                ? `<div class="v-error-row" title="${escapeHtml(errSummary)}">`
+                  + `<span class="error-cat-badge error-cat-${escapeHtml(errCat)}">${ic(errMeta.icon)}${escapeHtml(errLabel)}</span>`
+                  + `<span class="v-error-text">${escapeHtml(errSummary)}</span>`
+                  + `</div>`
+                : "";
+            const errorActionHtml = isFailed
+                ? `<button type="button" class="btn btn-secondary v-error-action-btn">${escapeHtml(errActionLabel)}</button>`
+                : "";
+
             card.innerHTML = `
                 <div class="v-main">
                     ${logoHtml}
                     <div class="v-info" style="flex: 1; min-width: 0;">
                         <h4 class="v-title" style="margin-bottom: 3px; font-weight: 600; line-height: 1.3; color: white;">${escapeHtml(job.title)}</h4>
                         <span class="v-company-salary"><span class="v-company">${escapeHtml(job.company)}</span>${salaryHtml}${contactBadgesHtml}</span>
+                        ${errorRowHtml}
                     </div>
                 </div>
                 <div class="v-actions">
+                    ${errorActionHtml}
                     <span class="score-badge ${scoreClass}" title="${escapeHtml(scoreTooltip)}">${job.match_score}% Match</span>
                     <span class="status-badge status-${job.status}">${statusLabel}</span>
                 </div>
             `;
             
+            const actionBtn = card.querySelector(".v-error-action-btn");
+            if (actionBtn) {
+                actionBtn.addEventListener("click", (e) => {
+                    e.stopPropagation();
+                    runFailedCardAction(job, actionBtn);
+                });
+            }
             card.addEventListener("click", () => openModal(job));
             fragment.appendChild(card);
         });
@@ -3904,32 +3806,6 @@ function getLoadMoreWrapper() {
     return loadMoreWrapperEl;
 }
 
-function getFilterLabel(filter) {
-    switch(filter) {
-        case "matched": return "Релевантные";
-        case "needs_answers": return "Требуют ответа";
-        case "applied": return "Отправленные";
-        case "unsent": return "Не отправлены";
-        case "rejected": return "Отсеяно вручную";
-        case "ignored": return "Не подошли";
-        case "failed": return "Ошибки";
-        default: return "Все";
-    }
-}
-
-function getStatusLabel(status) {
-    switch(status) {
-        case "new":            return "Ожидает отклика";
-        case "needs_answers":  return "Вопросы";
-        case "applied":        return "Откликнут";
-        case "already_applied":return "Уже откликнут";
-        case "ignored":        return "Не подошёл";
-        case "deferred":       return "Отложено";
-        case "rejected":       return "Отсеяно";
-        case "failed":         return "Ошибка";
-        default:               return status || "Новый";
-    }
-}
 
 // Открытие модального окна просмотра / редактирования вакансии
 // Резюме под вакансию: нужно только внешним источникам Hirify, куда отклик уходит не вашей анкетой
@@ -3937,284 +3813,6 @@ function needsTailoredResume(job) {
     return currentPlatform === "hirify" && !!job.source && !isApplyableSource(job.source);
 }
 
-// Построчный дифф исходного и итогового резюме (LCS), как в git: удалённые строки — красным, добавленные — зелёным
-function diffLines(before, after) {
-    const a = (before || "").split("\n"), b = (after || "").split("\n");
-    const dp = Array.from({ length: a.length + 1 }, () => new Uint16Array(b.length + 1));
-    for (let i = a.length - 1; i >= 0; i--)
-        for (let j = b.length - 1; j >= 0; j--)
-            dp[i][j] = a[i] === b[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
-    const out = [];
-    let i = 0, j = 0;
-    while (i < a.length && j < b.length) {
-        if (a[i] === b[j]) { out.push({ type: "same", text: a[i] }); i++; j++; }
-        else if (dp[i + 1][j] >= dp[i][j + 1]) out.push({ type: "del", text: a[i++] });
-        else out.push({ type: "add", text: b[j++] });
-    }
-    while (i < a.length) out.push({ type: "del", text: a[i++] });
-    while (j < b.length) out.push({ type: "add", text: b[j++] });
-    return out;
-}
-
-// Внутри пары «удалённая → добавленная» строка подсвечиваем изменившиеся слова, чтобы правку было видно сразу
-function diffWords(before, after) {
-    const a = before.split(/(\s+)/), b = after.split(/(\s+)/);
-    const dp = Array.from({ length: a.length + 1 }, () => new Uint16Array(b.length + 1));
-    for (let i = a.length - 1; i >= 0; i--)
-        for (let j = b.length - 1; j >= 0; j--)
-            dp[i][j] = a[i] === b[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
-    let i = 0, j = 0, del = "", add = "";
-    const mark = (w) => /^\s+$/.test(w) ? escapeHtml(w) : `<mark>${escapeHtml(w)}</mark>`;
-    while (i < a.length || j < b.length) {
-        if (i < a.length && j < b.length && a[i] === b[j]) { del += escapeHtml(a[i]); add += escapeHtml(b[j]); i++; j++; }
-        else if (j >= b.length || (i < a.length && dp[i + 1][j] >= dp[i][j + 1])) del += mark(a[i++]);
-        else add += mark(b[j++]);
-    }
-    return [del, add];
-}
-
-function renderResumeDiff(before, after) {
-    const sign = { same: " ", del: "−", add: "+" };
-    const lines = diffLines(before, after).map(d => ({ ...d, html: escapeHtml(d.text) }));
-    for (let k = 0; k < lines.length - 1; k++) {
-        if (lines[k].type === "del" && lines[k + 1].type === "add") [lines[k].html, lines[k + 1].html] = diffWords(lines[k].text, lines[k + 1].text);
-    }
-    return lines.map(d =>
-        `<div class="tr-diff-line ${d.type}"><span class="tr-diff-sign">${sign[d.type]}</span><span>${d.html || "&nbsp;"}</span></div>`
-    ).join("");
-}
-
-// Уточняющие вопросы перед генерацией: опыт, который по резюме правдоподобен, но не написан
-function renderResumeQuestions(container, payload) {
-    const places = [{ id: "", header: "О себе" }, ...(payload.blocks || [])];
-    container.innerHTML = `
-        <p class="tr-note rq-intro">Прежде чем править резюме, ИИ хочет уточнить: по резюме этот опыт у вас может быть, но он не написан.
-        Ответы запомнятся и больше не будут спрашиваться — они попадут в резюме вашими словами, без приукрашивания.</p>
-        ${(payload.questions || []).map((q, i) => `
-            <div class="rq-item" data-index="${i}">
-                <div class="rq-req">${escapeHtml(q.requirement)}</div>
-                <div class="rq-question">${escapeHtml(q.question)}</div>
-                <div class="tr-view-switch rq-choice">
-                    <button type="button" class="tr-view" data-choice="yes">Было</button>
-                    <button type="button" class="tr-view" data-choice="no">Не было</button>
-                    <button type="button" class="tr-view active" data-choice="skip">Пропустить</button>
-                </div>
-                <div class="rq-details" hidden>
-                    <textarea rows="2" placeholder="Где и что именно делали — эти слова попадут в резюме"></textarea>
-                    <label class="rq-where">Куда добавить
-                        <select>${places.map(p => `<option value="${escapeHtml(p.id)}"${p.id === q.where ? " selected" : ""}>${escapeHtml(p.header)}</option>`).join("")}</select>
-                    </label>
-                </div>
-            </div>`).join("")}`;
-    container.querySelectorAll(".rq-item").forEach(item => {
-        item.querySelectorAll("[data-choice]").forEach(btn => btn.onclick = () => {
-            item.querySelectorAll("[data-choice]").forEach(b => b.classList.toggle("active", b === btn));
-            item.querySelector(".rq-details").hidden = btn.dataset.choice !== "yes";
-            if (btn.dataset.choice === "yes") item.querySelector("textarea").focus();
-        });
-    });
-    // Пропущенные и «было» без описания не сохраняем — их спросят в следующий раз
-    return () => [...container.querySelectorAll(".rq-item")].map(item => {
-        const q = payload.questions[+item.dataset.index];
-        const choice = item.querySelector("[data-choice].active").dataset.choice;
-        const answer = item.querySelector("textarea").value.trim();
-        if (choice === "skip" || (choice === "yes" && !answer)) return null;
-        return { requirement: q.requirement, question: q.question, answer: choice === "yes" ? answer : "",
-                 has_experience: choice === "yes", where: item.querySelector("select").value };
-    }).filter(Boolean);
-}
-
-async function renderResumeFacts() {
-    const box = document.getElementById("resume-modal-facts");
-    const list = document.getElementById("resume-modal-facts-list");
-    let facts = [];
-    try { facts = (await (await fetch("/api/resume-facts")).json()).facts || []; } catch (e) { /* список не критичен */ }
-    box.hidden = !facts.length;
-    document.getElementById("resume-modal-facts-title").textContent = `Ваши ответы на уточняющие вопросы: ${facts.length}`;
-    list.innerHTML = facts.map(f => `
-        <div class="tr-fact">
-            <div><b>${escapeHtml(f.requirement)}</b> — ${f.has_experience ? escapeHtml(f.answer) : '<span class="tr-note">не было</span>'}</div>
-            <button type="button" class="btn btn-secondary btn-sm" data-key="${escapeHtml(f.key)}" title="Забыть ответ — вопрос зададут снова">${ic("trash")}</button>
-        </div>`).join("");
-    list.querySelectorAll("[data-key]").forEach(btn => btn.onclick = async () => {
-        await fetch(`/api/resume-facts?key=${encodeURIComponent(btn.dataset.key)}`, { method: "DELETE" });
-        renderResumeFacts();
-    });
-}
-
-// Отдельное окно резюме под вакансию: генерация → (вопросы) → правки и итоговый текст
-function openResumeModal(job, data, onChange, autostart = false) {
-    const modal = document.getElementById("resume-modal");
-    const content = document.getElementById("resume-modal-content");
-    const genBtn = document.getElementById("resume-modal-generate-btn");
-    const genIcon = document.getElementById("resume-modal-generate-icon");
-    const genText = document.getElementById("resume-modal-generate-text");
-    const status = document.getElementById("resume-modal-status");
-    const session = String(Date.now());
-    modal.dataset.session = session;
-    document.getElementById("resume-modal-subtitle").textContent = [job.title, job.company].filter(Boolean).join(" · ");
-    let current = data;
-    let collectAnswers = null;
-
-    const setIdle = () => {
-        genBtn.disabled = false;
-        // Перегенерация — второстепенное действие; файлы доступны только при готовом резюме
-        const regenerate = Boolean(current && !collectAnswers);
-        genBtn.classList.toggle("btn-primary", !regenerate);
-        genBtn.classList.toggle("btn-secondary", regenerate);
-        modal.querySelectorAll(".resume-file-action").forEach(btn => { btn.hidden = !regenerate; });
-        genIcon.innerHTML = ic(collectAnswers ? "check-circle" : current ? "refresh" : "sparkles");
-        genText.textContent = collectAnswers ? "Учесть ответы и сгенерировать" : current ? "Сгенерировать заново" : "Сгенерировать";
-        status.textContent = collectAnswers ? "Пропущенные вопросы не сохраняются" : current?.provider ? `${current.provider} · ${current.model || ""}` : "";
-    };
-    const showResult = (res) => {
-        current = res;
-        collectAnswers = null;
-        renderTailoredResume(content, res, job.id);
-        onChange(res);
-        setIdle();
-    };
-    const run = async (body) => {
-        genBtn.disabled = true;
-        genIcon.innerHTML = '<span class="loader"></span>';
-        genText.textContent = "Генерирую…";
-        status.textContent = body.answers ? "Учитываю ваши ответы и правлю резюме" : "ИИ разбирает требования вакансии";
-        try {
-            const res = await fetch(`/api/vacancies/${job.id}/tailored-resume`, {
-                method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body)
-            });
-            const out = await res.json().catch(() => ({}));
-            if (modal.dataset.session !== session) return;
-            if (!res.ok) throw new Error(out.detail || res.status);
-            if (out.status === "questions") {
-                collectAnswers = renderResumeQuestions(content, out);
-                setIdle();
-            } else {
-                showResult(out);
-            }
-            renderResumeFacts();
-        } catch (e) {
-            if (modal.dataset.session !== session) return;
-            showToast("Не удалось сгенерировать резюме: " + e.message, "error");
-            setIdle();
-        }
-    };
-    genBtn.onclick = () => {
-        if (collectAnswers) {
-            const answers = collectAnswers();
-            run(answers.length ? { answers } : { force: true, skip_questions: true });
-        } else {
-            run({ force: !!current });
-        }
-    };
-    document.getElementById("resume-modal-close-btn").onclick = () => modal.classList.add("hide");
-
-    if (current) renderTailoredResume(content, current, job.id);
-    else content.innerHTML = `<p class="tr-note">ИИ разберёт требования вакансии и спросит про опыт, который у вас может быть, но не написан.
-        Потом аккуратно поправит существующее резюме: вынесет нужное вперёд, переставит места работы, добавит смежные навыки — без приписанного опыта.</p>`;
-    setIdle();
-    renderResumeFacts();
-    modal.classList.remove("hide");
-    if (autostart) genBtn.click();
-}
-
-function renderTailoredResume(container, data, jobId) {
-    const covIcon = { ok: "check-circle", partial: "help", adjacent: "link", missing: "x-circle" };
-    const covLabel = { ok: "есть", partial: "частично", adjacent: "смежный навык", missing: "нет" };
-    const coverage = (data.coverage || []).map(c => {
-        const extra = c.status === "adjacent" ? ` · есть ${c.adjacent_to}` : "";
-        const hint = [covLabel[c.status], c.evidence && c.status !== "adjacent" ? `в резюме: ${c.evidence}` : "", c.why].filter(Boolean).join(" — ");
-        return `<span class="tr-cov ${c.status}" title="${escapeHtml(hint)}">${ic(covIcon[c.status] || "info")}${escapeHtml(c.requirement + extra)}</span>`;
-    }).join("");
-    const editHtml = (e, rejected = false) => {
-        let body;
-        if (e.op === "replace") {
-            body = (e.old_text ? `<div class="tr-old">${escapeHtml(e.old_text)}</div>` : "") + `<div class="tr-new">${escapeHtml(e.new_text || "")}</div>`;
-        } else if (e.op === "move") {
-            body = `<div class="tr-new">${ic("layers")}«${escapeHtml(e.title || e.target_id)}» — на ${e.position} место</div>`;
-        } else if (e.op === "add_line") {
-            body = `<div class="tr-answer">Ваш ответ: ${escapeHtml(e.answer || "")}</div><div class="tr-new">${ic("plus")}${escapeHtml(e.new_text || "")}</div>`;
-        } else {
-            body = `<div class="tr-new">${ic("plus")}Навык ${escapeHtml(e.skill || "")}${e.adjacent_to && !e.fact ? ` — смежный с ${escapeHtml(e.adjacent_to)}` : ""}</div>`;
-        }
-        const reason = rejected ? `Отклонено: ${e.reject_reason}` : e.reason;
-        return `<div class="tr-edit ${escapeHtml(e.op || "")}${rejected ? " rejected" : ""}">${body}${reason ? `<div class="tr-reason">${escapeHtml(reason)}</div>` : ""}</div>`;
-    };
-    const applied = data.applied || [];
-    const rejected = data.rejected || [];
-    container.innerHTML = `
-        ${coverage ? `<div class="tr-label">Требования вакансии${data.used_ai ? " — разбор ИИ, наведите для пояснения" : ""}</div><div class="tr-coverage">${coverage}</div>` : ""}
-        <div class="tr-label">Правки к резюме «${escapeHtml(data.base_resume_title || "")}»: ${applied.length}</div>
-        <div class="tr-edits">${applied.map(e => editHtml(e)).join("") || '<p class="tr-note">ИИ не нашёл, что улучшить: резюме и так подходит.</p>'}</div>
-        ${rejected.length ? `<details class="tr-rejected"><summary>Отклонённые правки: ${rejected.length}</summary><div class="tr-edits">${rejected.map(e => editHtml(e, true)).join("")}</div></details>` : ""}
-        ${data.used_ai ? "" : '<p class="tr-note">ИИ недоступен — только перестановка блоков по стеку вакансии.</p>'}
-        <div class="tr-label tr-label-row">
-            <span>Итоговое резюме${data.edited ? " (с вашими правками)" : ""}</span>
-            <span class="tr-view-switch">
-                <button type="button" class="tr-view active" data-view="diff">Изменения</button>
-                <button type="button" class="tr-view" data-view="edit">Редактировать</button>
-            </span>
-        </div>
-        <div class="tr-diff" id="modal-resume-diff"></div>
-        <textarea id="modal-resume-text" hidden rows="12">${escapeHtml(data.markdown || "")}</textarea>`;
-    const textEl = container.querySelector("#modal-resume-text");
-    const diffEl = container.querySelector("#modal-resume-diff");
-    const showDiff = () => {
-        diffEl.innerHTML = data.original_markdown ? renderResumeDiff(data.original_markdown, textEl.value)
-            : renderResumeDiff(textEl.value, textEl.value);
-    };
-    showDiff();
-    container.querySelectorAll(".tr-view").forEach(btn => btn.onclick = () => {
-        const edit = btn.dataset.view === "edit";
-        container.querySelectorAll(".tr-view").forEach(b => b.classList.toggle("active", b === btn));
-        textEl.hidden = !edit;
-        diffEl.hidden = edit;
-        if (edit) { autoFitTextarea(textEl); textEl.focus(); } else showDiff();
-    });
-    let savedText = textEl.value;
-    textEl.onblur = async () => {
-        if (textEl.value === savedText) return;
-        try {
-            const res = await fetch(`/api/vacancies/${jobId}/tailored-resume`, {
-                method: "PUT", headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ markdown: textEl.value })
-            });
-            if (res.ok) {
-                savedText = textEl.value;
-                data.markdown = textEl.value;
-                data.edited = true;
-            }
-        } catch (e) {
-            console.error("Tailored resume save error:", e);
-        }
-    };
-    document.getElementById("modal-resume-copy").onclick = async () => {
-        try {
-            await navigator.clipboard.writeText(textEl.value);
-            showToast("Резюме скопировано", "success");
-        } catch (e) {
-            textEl.select();
-            document.execCommand("copy");
-        }
-    };
-    const saveFile = (format, label) => async (ev) => {
-        const btn = ev.currentTarget;
-        if (textEl.value !== savedText) await textEl.onblur();  // в файл — последняя версия текста
-        btn.disabled = true;
-        try {
-            const res = await fetch(`/api/vacancies/${jobId}/tailored-resume/${format}`, { method: "POST" });
-            const out = await res.json().catch(() => ({}));
-            if (!res.ok) throw new Error(out.detail || res.status);
-            showToast(`${label} сохранён: ${out.path}`, "success");
-        } catch (e) {
-            showToast(`Не удалось сохранить ${label}: ` + e.message, "error");
-        } finally {
-            btn.disabled = false;
-        }
-    };
-    document.getElementById("modal-resume-pdf").onclick = saveFile("pdf", "PDF");
-    document.getElementById("modal-resume-download").onclick = saveFile("md", "Файл .md");
-}
 
 function openModal(job) {
     const modal = document.getElementById("vacancy-modal");
@@ -4913,101 +4511,6 @@ function updateProcessingStatus(pipeline) {
     fillEl.style.width = hasLimit ? `${Math.min(100, Math.round(ratio * 100))}%` : "";
 }
 
-// Утилита для защиты от XSS
-function escapeHtml(unsafe) {
-    if (unsafe === null || unsafe === undefined) return "";
-    return String(unsafe)
-         .replace(/&/g, "&amp;")
-         .replace(/</g, "&lt;")
-         .replace(/>/g, "&gt;")
-         .replace(/"/g, "&quot;")
-         .replace(/'/g, "&#039;");
-}
-
-// Система Toast уведомлений
-function showToast(message, type = "info") {
-    const container = document.getElementById("toast-container");
-    if (!container) return;
-    
-    const toast = document.createElement("div");
-    toast.className = `toast ${type}`;
-    toast.style.whiteSpace = "pre-line";
-    toast.style.cursor = "pointer";
-    toast.setAttribute("title", "Нажмите, чтобы скрыть");
-    
-    let icon = ic("info", "toast-ic");
-    if (type === "success") icon = ic("check-circle", "toast-ic");
-    if (type === "error") icon = ic("x-circle", "toast-ic");
-    if (type === "warning") icon = ic("alert", "toast-ic");
-    
-    const cleanMsg = escapeHtml(message).replace(/&lt;br\s*\/?&gt;/gi, "\n");
-    toast.innerHTML = `${icon}<span style="line-height: 1.4; flex: 1;">${cleanMsg}</span>`;
-    
-    const dismiss = () => {
-        toast.classList.add("toast-fade-out");
-        setTimeout(() => toast.remove(), 300);
-    };
-
-    toast.addEventListener("click", dismiss);
-    container.appendChild(toast);
-    
-    setTimeout(dismiss, 5000);
-}
-
-// Кастомный confirm с безопасной очисткой обработчиков
-function showConfirm(message) {
-    return new Promise((resolve) => {
-        const modal = document.getElementById("confirm-modal");
-        const msgEl = document.getElementById("confirm-message");
-        const okBtn = document.getElementById("confirm-ok-btn");
-        const cancelBtn = document.getElementById("confirm-cancel-btn");
-        
-        if (!modal || !msgEl || !okBtn || !cancelBtn) {
-            resolve(confirm(message));
-            return;
-        }
-
-        msgEl.textContent = message;
-        modal.classList.remove("hide");
-        
-        let resolved = false;
-        const cleanup = (result) => {
-            if (resolved) return;
-            resolved = true;
-            modal.classList.add("hide");
-            okBtn.removeEventListener("click", onOk);
-            cancelBtn.removeEventListener("click", onCancel);
-            document.removeEventListener("keydown", onKeyDown);
-            modal.removeEventListener("click", onBackdrop);
-            resolve(result);
-        };
-        
-        const onOk = () => cleanup(true);
-        const onCancel = () => cleanup(false);
-        const onKeyDown = (e) => {
-            if (e.key === "Escape") cleanup(false);
-            else if (e.key === "Enter") cleanup(true);
-        };
-        const onBackdrop = (e) => {
-            if (e.target === modal) cleanup(false);
-        };
-        
-        okBtn.addEventListener("click", onOk, { once: true });
-        cancelBtn.addEventListener("click", onCancel, { once: true });
-        document.addEventListener("keydown", onKeyDown);
-        modal.addEventListener("click", onBackdrop);
-    });
-}
-// Вспомогательная функция вставки текста в позицию курсора
-function insertAtCursor(textarea, text) {
-    if (!textarea) return;
-    const start = textarea.selectionStart || 0;
-    const end = textarea.selectionEnd || 0;
-    const val = textarea.value;
-    textarea.value = val.substring(0, start) + text + val.substring(end);
-    textarea.selectionStart = textarea.selectionEnd = start + text.length;
-    textarea.focus();
-}
 
 // Открытие модального окна Системных настроек
 async function openSystemSettings() {
@@ -5139,231 +4642,6 @@ async function resetSystemPrompt() {
 }
 
 // ----------------------------------------------------
-// База ответов профиля кандидата (FAQ)
-// ----------------------------------------------------
-
-async function openProfileAnswersModal() {
-    const modal = document.getElementById("profile-answers-modal");
-    if (!modal) return;
-    modal.classList.remove("hide");
-    await loadProfileAnswers();
-}
-
-// Частые вопросы работодателей: чипы-шаблоны над списком и подсказки в пустых ответах
-const FAQ_TEMPLATES = [
-    { key: "location_city", label: "Город", hint: "Город проживания / Локация", ph: "Россия, г. Пермь, готов к удалённой работе" },
-    { key: "relocation_cities", label: "Релокация", hint: "Города для переезда / релокации", ph: "Москва или Санкт-Петербург при компенсации переезда" },
-    { key: "salary_min", label: "Зарплата", hint: "Зарплатные ожидания", ph: "От 150 000 ₽ на руки, в зависимости от задач" },
-    { key: "work_format", label: "Формат работы", hint: "Формат работы", ph: "Удалёнка или гибрид" },
-    { key: "employment_type", label: "Оформление", hint: "Форма оформления", ph: "ТК РФ, ИП или самозанятость" },
-    { key: "it_accreditation", label: "IT-аккредитация", hint: "Критична ли IT-аккредитация работодателя?", ph: "Нет, не критична" },
-    { key: "test_task", label: "Тестовое", hint: "Готовность к выполнению тестового задания", ph: "Да, если оно занимает до 2–4 часов" },
-    { key: "notice_period", label: "Дата выхода", hint: "Когда готовы выйти на работу?", ph: "Через две недели после оффера" },
-    { key: "english_level", label: "Английский", hint: "Уровень английского", ph: "B1: читаю документацию, общаюсь письменно" },
-    { key: "business_trips", label: "Командировки", hint: "Готовность к командировкам", ph: "Да, до двух раз в месяц" },
-    { key: "candidate_name", label: "Имя", hint: "Имя соискателя (если не указано в резюме)", ph: "Андрей" },
-    { key: "candidate_gender", label: "Пол", hint: "Пол соискателя (если не указано в резюме: Мужской или Женский)", ph: "Мужской" },
-];
-let faqAnswers = [];
-const faqTimers = new Map();
-
-function faqTemplate(key) {
-    return FAQ_TEMPLATES.find(t => t.key === key) || null;
-}
-
-// Ключ для своего вопроса: латиница из текста вопроса, без повторов
-function faqKeyFromHint(hint) {
-    const map = { а: "a", б: "b", в: "v", г: "g", д: "d", е: "e", ё: "e", ж: "zh", з: "z", и: "i", й: "y", к: "k", л: "l", м: "m", н: "n", о: "o", п: "p", р: "r", с: "s", т: "t", у: "u", ф: "f", х: "h", ц: "c", ч: "ch", ш: "sh", щ: "sch", ы: "y", э: "e", ю: "yu", я: "ya" };
-    const base = hint.toLowerCase().split("").map(ch => map[ch] ?? ch).join("")
-        .replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "").split("_").slice(0, 4).join("_") || "custom";
-    let key = base, n = 2;
-    while (faqAnswers.some(a => a.key === key)) key = `${base}_${n++}`;
-    return key;
-}
-
-function setFaqStatus(text, busy = false) {
-    const el = document.getElementById("faq-status");
-    if (!el) return;
-    el.classList.toggle("busy", busy);
-    el.querySelector("span").textContent = text;
-}
-
-async function loadProfileAnswers() {
-    const container = document.getElementById("profile-answers-list");
-    if (!container) return;
-    if (!faqAnswers.length) container.innerHTML = '<div class="pv-empty">Загружаем ответы…</div>';
-    try {
-        const response = await fetch("/api/user-profile-answers");
-        if (!response.ok) throw new Error(String(response.status));
-        const data = await response.json();
-        faqAnswers = (data.answers || []).map(a => ({ key: a.key, hint: a.question_hint || a.key, answer: a.answer || "" }));
-        renderProfileAnswers();
-        setFaqStatus("Сохраняется автоматически");
-    } catch (e) {
-        console.error("Error loading profile answers:", e);
-        container.innerHTML = '<div class="pv-empty">Не удалось загрузить ответы. Проверьте, что приложение запущено.</div>';
-    }
-}
-
-function renderFaqTemplates() {
-    const box = document.getElementById("faq-templates");
-    if (!box) return;
-    box.innerHTML = '<span class="faq-templates-label">Добавить вопрос</span>';
-    FAQ_TEMPLATES.filter(t => !faqAnswers.some(a => a.key === t.key)).forEach(t => {
-        const chip = document.createElement("button");
-        chip.type = "button";
-        chip.className = "pv-chip faq-chip";
-        chip.innerHTML = `${ic("plus")}<span>${escapeHtml(t.label)}</span>`;
-        chip.title = t.hint;
-        chip.addEventListener("click", () => addFaqItem({ key: t.key, hint: t.hint, answer: "" }));
-        box.appendChild(chip);
-    });
-    const custom = document.createElement("button");
-    custom.type = "button";
-    custom.className = "pv-chip faq-chip faq-chip-custom";
-    custom.innerHTML = `${ic("pen")}<span>Свой вопрос</span>`;
-    custom.addEventListener("click", () => addFaqItem({ key: "", hint: "", answer: "", custom: true }));
-    box.appendChild(custom);
-}
-
-function autosizeFaq(textarea) {
-    textarea.style.height = "auto";
-    textarea.style.height = `${textarea.scrollHeight + 2}px`;
-}
-
-function createFaqItem(item) {
-    const tpl = faqTemplate(item.key);
-    const el = document.createElement("div");
-    el.className = "faq-item" + (item.answer.trim() ? "" : " empty");
-    el.innerHTML = `
-        <div class="faq-q">
-            ${item.custom && !item.key
-                ? '<input type="text" class="faq-q-input" placeholder="Как звучит вопрос? Например: Есть ли у вас ИП?">'
-                : `<span class="faq-q-text">${escapeHtml(item.hint)}</span>`}
-            <span class="faq-key">${escapeHtml(item.key)}</span>
-            <span class="faq-item-status"></span>
-            <button type="button" class="pdm-icon-btn pdm-danger faq-del" title="Удалить вопрос" aria-label="Удалить вопрос">${ic("trash")}</button>
-        </div>
-        <textarea class="faq-a" rows="1" placeholder="${escapeHtml(tpl ? tpl.ph : "Ваш ответ работодателю")}"></textarea>`;
-    const textarea = el.querySelector(".faq-a");
-    const hintInput = el.querySelector(".faq-q-input");
-    const status = el.querySelector(".faq-item-status");
-    textarea.value = item.answer;
-
-    const save = async () => {
-        faqTimers.delete(el);
-        if (hintInput) item.hint = hintInput.value.trim();
-        item.answer = textarea.value.trim();
-        if (!item.hint) {
-            if (item.answer) status.textContent = "Сначала сформулируйте вопрос";
-            return;
-        }
-        if (!item.key) {
-            item.key = faqKeyFromHint(item.hint);
-            el.querySelector(".faq-key").textContent = item.key;
-        }
-        status.textContent = "Сохраняю…";
-        setFaqStatus("Сохраняю…", true);
-        try {
-            const res = await fetch("/api/user-profile-answers", {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ key: item.key, question_hint: item.hint, answer: item.answer }),
-            });
-            if (!res.ok) throw new Error(String(res.status));
-            status.textContent = "Сохранено";
-            el.classList.toggle("empty", !item.answer);
-            if (!faqTimers.size) setFaqStatus("Все изменения сохранены");
-            setTimeout(() => { if (status.textContent === "Сохранено") status.textContent = ""; }, 1600);
-        } catch (e) {
-            console.error("Error saving profile answer:", e);
-            status.textContent = "Не сохранилось";
-            setFaqStatus("Не удалось сохранить — проверьте соединение");
-        }
-    };
-    const schedule = () => {
-        clearTimeout(faqTimers.get(el));
-        faqTimers.set(el, setTimeout(save, 700));
-        status.textContent = "";
-        setFaqStatus("Есть несохранённые правки…", true);
-    };
-    const flush = () => {
-        if (!faqTimers.has(el)) return;
-        clearTimeout(faqTimers.get(el));
-        save();
-    };
-    textarea.addEventListener("input", () => { autosizeFaq(textarea); schedule(); });
-    textarea.addEventListener("blur", flush);
-    if (hintInput) {
-        hintInput.addEventListener("input", schedule);
-        hintInput.addEventListener("blur", flush);
-    }
-
-    el.querySelector(".faq-del").addEventListener("click", async () => {
-        const label = item.hint || "этот вопрос";
-        if (item.answer && !(await showConfirm(`Удалить ответ на «${label}»?`))) return;
-        clearTimeout(faqTimers.get(el));
-        faqTimers.delete(el);
-        if (item.key) {
-            try {
-                const res = await fetch(`/api/user-profile-answers/${encodeURIComponent(item.key)}`, { method: "DELETE" });
-                if (!res.ok) throw new Error(String(res.status));
-            } catch (e) {
-                console.error("Error deleting answer:", e);
-                showToast("Не удалось удалить ответ", "error");
-                return;
-            }
-        }
-        faqAnswers = faqAnswers.filter(a => a !== item);
-        const done = () => { renderProfileAnswers(); };
-        if (!motionOk()) return done();
-        el.style.overflow = "hidden";
-        el.animate([{ height: `${el.offsetHeight}px`, opacity: 1 }, { height: "0px", opacity: 0, paddingTop: 0, paddingBottom: 0 }],
-            { duration: 240, easing: PV_EASE, fill: "forwards" }).finished.then(done);
-    });
-    return el;
-}
-
-function renderProfileAnswers() {
-    const container = document.getElementById("profile-answers-list");
-    if (!container) return;
-    renderFaqTemplates();
-    container.innerHTML = "";
-    if (!faqAnswers.length) {
-        container.innerHTML = '<div class="pv-empty">Пока пусто. Добавьте частые вопросы чипами выше — ИИ будет отвечать на них за вас.</div>';
-        return;
-    }
-    const filled = faqAnswers.filter(a => a.answer.trim());
-    const empty = faqAnswers.filter(a => !a.answer.trim());
-    filled.forEach(item => container.appendChild(createFaqItem(item)));
-    if (empty.length) {
-        const label = document.createElement("div");
-        label.className = "pv-group-label";
-        label.textContent = `Не заполнены · ${empty.length} — ИИ ответит на них сам или пропустит`;
-        container.appendChild(label);
-        empty.forEach(item => container.appendChild(createFaqItem(item)));
-    }
-    requestAnimationFrame(() => container.querySelectorAll(".faq-a").forEach(autosizeFaq));
-}
-
-// Новый вопрос появляется первым в списке и сразу получает фокус
-function addFaqItem(item) {
-    faqAnswers.unshift(item);
-    const container = document.getElementById("profile-answers-list");
-    renderFaqTemplates();
-    if (!container) return;
-    if (container.querySelector(".pv-empty")) container.innerHTML = "";
-    const el = createFaqItem(item);
-    container.prepend(el);
-    autosizeFaq(el.querySelector(".faq-a"));
-    if (motionOk()) {
-        el.animate([{ opacity: 0, transform: "translateY(-6px)" }, { opacity: 1, transform: "none" }], { duration: 260, easing: PV_EASE });
-    }
-    container.closest(".settings-body").scrollTo({ top: 0, behavior: "smooth" });
-    (el.querySelector(".faq-q-input") || el.querySelector(".faq-a")).focus();
-}
-
-// ----------------------------------------------------
 // Быстрый ИИ-отклик по ссылке или ID
 // ----------------------------------------------------
 
@@ -5381,6 +4659,7 @@ async function requestQuickApply(body) {
 }
 
 async function handleQuickApply(urlOrId) {
+    if (!requireAiReady()) return;
     if (!urlOrId) {
         showToast("Пожалуйста, вставьте ссылку на вакансию или её ID.", "error");
         return;
@@ -5549,39 +4828,14 @@ async function doGenerateCoverLetter(job, textarea, btn, btnText, btnIcon, hintE
     }
 }
 
-
-/**
- * Liquid Glass Dynamic Specular Highlights & Pointer Morphology
- */
-function initLiquidGlassInteractivity() {
-    let lastMove = 0;
-    document.addEventListener("pointermove", (e) => {
-        const now = performance.now();
-        if (now - lastMove < 32) return; // ~30fps throttle is visually seamless & zero CPU load
-        lastMove = now;
-        
-        const target = (e.target && typeof e.target.closest === "function") 
-            ? e.target.closest(".stat-card, .btn-primary, .modal-content, .auth-box") 
-            : null;
-        if (target) {
-            target.style.setProperty("--mouse-x", `${e.offsetX}px`);
-            target.style.setProperty("--mouse-y", `${e.offsetY}px`);
-        }
-    }, { passive: true });
+// Инициализация при загрузке (в ES-модуле DOMContentLoaded мог уже сработать)
+function bootApp() {
+    installIconSprite();
+    initApp();
+    initLiquidGlassInteractivity();
 }
-
-// Растягивает textarea под текст, чтобы внутри модалки не было вложенных скроллов
-function autoFitTextarea(el) {
-    if (!el) return;
-    el.style.height = "auto";
-    el.style.height = (el.scrollHeight + 2) + "px";
+if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", bootApp);
+} else {
+    bootApp();
 }
-
-document.addEventListener("input", (e) => {
-    if (e.target && (e.target.id === "modal-cover-letter-input" || e.target.id === "queries-input")) autoFitTextarea(e.target);
-});
-window.addEventListener("resize", () => {
-    autoFitTextarea(document.getElementById("queries-input"));
-    const vm = document.getElementById("vacancy-modal");
-    if (vacancyModalRefit && vm && !vm.classList.contains("hide")) vacancyModalRefit();
-});

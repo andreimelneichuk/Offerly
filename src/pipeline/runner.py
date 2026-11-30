@@ -1,4 +1,5 @@
 import os
+import sqlite3
 import sys
 import logging
 from datetime import datetime, timedelta, timezone
@@ -6,9 +7,17 @@ from typing import List, Dict, Any, Optional
 from src.core.config import Config
 from src.core.paths import get_app_data_dir, get_bundle_dir
 from src.db import database
-from src.clients.factory import create_client, resume_config_key
+from src.clients.base import CaptchaRequiredError, SessionExpiredError, StopRequestedError
+from src.clients.factory import PLATFORMS, create_client, get_platform, resume_config_key
 from src.clients.llm import LLMAnalyzer, QuotaExceededError
 from src.pipeline.processing import ContactRevealer, decide_and_apply, listing_info
+
+CONSECUTIVE_FETCH_ERROR_LIMIT = 5
+
+
+def _is_session_error_message(msg: Optional[str]) -> bool:
+    low = (msg or "").lower()
+    return "сессия" in low and any(w in low for w in ("истекла", "не активна", "войдите", "авториз"))
 
 # Настройка логирования
 log_handlers = [logging.StreamHandler(sys.stdout)]
@@ -211,7 +220,7 @@ def _resume_entry(resume_id: str, resume_data: Dict[str, Any], listed: Dict[str,
     }
 
 
-def load_candidate_resumes(hh_client, target_resume_id: str = None) -> List[Dict[str, Any]]:
+def load_candidate_resumes(hh_client, target_resume_id: str = None, should_stop=None) -> List[Dict[str, Any]]:
     """Загружает резюме кандидата для анализа: все резюме профиля или одно выбранное, иначе локальный файл."""
     candidate_resumes: List[Dict[str, Any]] = []
     load_all = not target_resume_id or target_resume_id.lower() in ("all", "__all__")
@@ -220,6 +229,8 @@ def load_candidate_resumes(hh_client, target_resume_id: str = None) -> List[Dict
         listed_resumes = [r for r in hh_client.get_my_resumes() if r.get("id")]
         failed: List[str] = []
         for listed in listed_resumes:
+            if should_stop and should_stop():
+                raise StopRequestedError("Загрузка резюме остановлена пользователем")
             r_id = listed["id"]
             r_data = hh_client.get_resume(r_id)
             entry = _resume_entry(r_id, r_data, listed) if r_data else None
@@ -380,11 +391,15 @@ def run_pipeline(queries: List[str] = None, area_id: str = None,
     
     # Создаем клиенты
     hh_client = create_client()
+    if hasattr(hh_client, "set_should_stop"):
+        hh_client.set_should_stop(should_stop)
     contact_revealer = ContactRevealer(hh_client)
-    analyzer = LLMAnalyzer()
+    analyzer = LLMAnalyzer(should_stop=should_stop)
     
     try:
         hh_client.start()
+        if should_stop and should_stop():
+            return {"status": "stopped", "message": "Сканирование остановлено пользователем", "stats": {}}
         
         # Определение ID резюме (берем переданный, или из БД, или из конфига/env)
         target_resume_id = resume_id
@@ -397,16 +412,21 @@ def run_pipeline(queries: List[str] = None, area_id: str = None,
             target_resume_id = ""
             
         # Проверка авторизации перед запуском
+        site_title = PLATFORMS.get(get_platform(), {}).get("title", "hh.ru")
         if not hh_client.is_logged_in():
-            logger.error("Пользователь не авторизован в браузере. Запуск невозможен. Пройдите авторизацию через интерфейс.")
-            return {"status": "error", "reason": "not_logged_in", "message": "Сессия hh.ru не активна. Войдите заново через кнопку входа."}
+            logger.error(f"Пользователь не авторизован на {site_title}. Запуск невозможен.")
+            return {"status": "error", "reason": "not_logged_in", "message": f"Сессия {site_title} не активна. Войдите заново через кнопку входа."}
             
         # 3. Загрузка резюме пользователя (поддержка режима 'Все резюме')
-        candidate_resumes = load_candidate_resumes(hh_client, target_resume_id)
+        try:
+            candidate_resumes = load_candidate_resumes(hh_client, target_resume_id, should_stop=should_stop)
+        except StopRequestedError:
+            logger.info("Загрузка резюме остановлена пользователем.")
+            return {"status": "stopped", "message": "Сканирование остановлено пользователем", "stats": {}}
 
         if not candidate_resumes:
             logger.error("Текст резюме отсутствует. Запуск конвейера невозможен.")
-            return {"status": "error", "message": "Резюме не найдено: выберите резюме в настройках или проверьте вход в hh.ru."}
+            return {"status": "error", "message": f"Резюме не найдено: выберите резюме в настройках или проверьте вход в {site_title}."}
             
         logger.info(f"К анализу готово резюме: {len(candidate_resumes)} шт. ({', '.join(r['title'] for r in candidate_resumes)})")
         if target_dry_run:
@@ -423,11 +443,14 @@ def run_pipeline(queries: List[str] = None, area_id: str = None,
             "failed": 0
         }
         
-        # 4. Сбор вакансий: рекомендации hh.ru по всем/выбранным резюме + текстовые запросы
+        # 4. Сбор вакансий: рекомендации по всем/выбранным резюме + текстовые запросы
         user_saved_answers = database.get_user_profile_answers()
+        abort_info: Dict[str, Optional[str]] = {"reason": None, "message": None}
+        consecutive_fetch_errors = 0
 
         def process_batch(vacancies: List[Dict[str, Any]]) -> Optional[str]:
             """Обрабатывает вакансии по очереди. Возвращает причину остановки или None, если пачка исчерпана."""
+            nonlocal consecutive_fetch_errors
             for base_info in vacancies:
                 vacancy_id = base_info["id"]
                 if should_stop and should_stop():
@@ -470,6 +493,38 @@ def run_pipeline(queries: List[str] = None, area_id: str = None,
                     logger.info("Сканирование немедленно остановлено по кнопке 'Остановить'.")
                     return "user"
 
+                # Получаем полные детали вакансии через клиент площадки
+                try:
+                    details = hh_client.get_vacancy_details(vacancy_id)
+                except StopRequestedError:
+                    logger.info("Сканирование остановлено пользователем.")
+                    return "user"
+                except SessionExpiredError as se:
+                    msg = str(se) or f"Сессия {site_title} истекла — войдите заново через кнопку входа."
+                    logger.error(f"Сессия истекла при загрузке вакансии {vacancy_id}: {msg}")
+                    abort_info.update(reason="not_logged_in", message=msg)
+                    return "abort"
+                except CaptchaRequiredError as ce:
+                    msg = str(ce) or f"Площадка {site_title} запросила проверку (капчу). Откройте сайт в браузере и пройдите проверку."
+                    logger.error(f"Обнаружена капча при загрузке вакансии {vacancy_id}: {msg}")
+                    abort_info.update(reason="captcha", message=msg)
+                    return "abort"
+                except Exception as fetch_err:
+                    logger.warning(f"Ошибка загрузки вакансии {vacancy_id} с {site_title}: {fetch_err}")
+                    details = None
+
+                if not details:
+                    consecutive_fetch_errors += 1
+                    logger.warning(f"Не удалось получить детали для вакансии {vacancy_id} ({consecutive_fetch_errors}/{CONSECUTIVE_FETCH_ERROR_LIMIT}), пропускаем.")
+                    if consecutive_fetch_errors >= CONSECUTIVE_FETCH_ERROR_LIMIT:
+                        msg = (f"Площадка {site_title} не отвечает ({CONSECUTIVE_FETCH_ERROR_LIMIT} ошибок подряд при загрузке вакансий). "
+                               f"Проверьте интернет или откройте {site_title} в браузере.")
+                        logger.error(msg)
+                        abort_info.update(reason="platform_unavailable", message=msg)
+                        return "abort"
+                    continue
+
+                consecutive_fetch_errors = 0
                 stats["processed"] += 1
                 logger.info(f"\n--- Обработка вакансии [{stats['processed']}]: {title} ({company}) [ID: {vacancy_id}] ---")
 
@@ -485,12 +540,6 @@ def run_pipeline(queries: List[str] = None, area_id: str = None,
                         },
                     })
 
-                # Получаем полные детали вакансии через браузер
-                details = hh_client.get_vacancy_details(vacancy_id)
-                if not details:
-                    logger.warning(f"Не удалось получить детали для вакансии {vacancy_id}, пропускаем.")
-                    continue
-
                 extras = listing_info(details, base_info)
 
                 # Мгновенная проверка остановки перед запросом к LLM
@@ -501,16 +550,22 @@ def run_pipeline(queries: List[str] = None, area_id: str = None,
                 # Проверяем, откликнулись ли уже на эту вакансию ранее
                 if details.get("already_applied"):
                     logger.info(f"На вакансию {vacancy_id} ({title} - {company}) уже откликнулись ранее.")
-                    database.save_vacancy(
-                        vacancy_id=vacancy_id,
-                        title=title,
-                        company=company,
-                        status="already_applied",
-                        match_score=100,
-                        analysis_reason="Уже откликнулись ранее (обнаружено на странице вакансии)",
-                        cover_letter="",
-                        **extras
-                    )
+                    try:
+                        database.save_vacancy(
+                            vacancy_id=vacancy_id,
+                            title=title,
+                            company=company,
+                            status="already_applied",
+                            match_score=100,
+                            analysis_reason="Уже откликнулись ранее (обнаружено на странице вакансии)",
+                            cover_letter="",
+                            **extras
+                        )
+                    except sqlite3.Error as db_err:
+                        _, msg = database.format_db_error(db_err)
+                        logger.error(f"Ошибка БД при сохранении {vacancy_id}: {db_err}")
+                        abort_info.update(reason="db_error", message=msg)
+                        return "abort"
                     continue
 
                 # Анализируем вакансию через LLM со сравнением всех резюме кандидата
@@ -520,42 +575,70 @@ def run_pipeline(queries: List[str] = None, area_id: str = None,
                         vacancy=details,
                         threshold=target_threshold
                     )
+                except StopRequestedError:
+                    logger.info("Сканирование остановлено пользователем во время запроса к ИИ.")
+                    return "user"
                 except QuotaExceededError as qe:
-                    logger.error(f"Все LLM-провайдеры недоступны: {qe}. Принудительная остановка сканирования.")
-                    database.save_vacancy(
-                        vacancy_id=vacancy_id,
-                        title=title,
-                        company=company,
-                        status="failed",
-                        match_score=0,
-                        analysis_reason="Превышена квота запросов к Gemini API (429 Quota Exceeded)",
-                        cover_letter="",
-                        **extras
-                    )
+                    err_text = str(qe) or "Все настроенные ИИ-провайдеры недоступны или исчерпали лимит."
+                    logger.error(f"Все LLM-провайдеры недоступны: {err_text}. Принудительная остановка сканирования.")
+                    try:
+                        database.save_vacancy(
+                            vacancy_id=vacancy_id,
+                            title=title,
+                            company=company,
+                            status="failed",
+                            match_score=0,
+                            analysis_reason=err_text,
+                            cover_letter="",
+                            **extras
+                        )
+                    except sqlite3.Error as db_err:
+                        logger.error(f"Ошибка БД при сохранении статуса failed для {vacancy_id}: {db_err}")
                     stats["failed"] += 1
+                    abort_info.update(reason="quota", message=f"ИИ недоступен: {err_text} Сканирование остановлено.")
                     return "quota"
                 except Exception as llm_err:
                     logger.error(f"Ошибка LLM при анализе вакансии {vacancy_id} ({title}): {llm_err}")
-                    database.save_vacancy(
-                        vacancy_id=vacancy_id,
-                        title=title,
-                        company=company,
-                        status="failed",
-                        match_score=0,
-                        analysis_reason=f"Ошибка LLM: {str(llm_err)}",
-                        cover_letter="",
-                        **extras
-                    )
+                    try:
+                        database.save_vacancy(
+                            vacancy_id=vacancy_id,
+                            title=title,
+                            company=company,
+                            status="failed",
+                            match_score=0,
+                            analysis_reason=f"Ошибка ИИ: {str(llm_err)}",
+                            cover_letter="",
+                            **extras
+                        )
+                    except sqlite3.Error as db_err:
+                        _, msg = database.format_db_error(db_err)
+                        logger.error(f"Ошибка БД при сохранении {vacancy_id}: {db_err}")
+                        abort_info.update(reason="db_error", message=msg)
+                        return "abort"
                     stats["failed"] += 1
                     continue
 
-                decision = decide_and_apply(
-                    hh_client, analyzer, vacancy_id, details, analysis, candidate_resumes,
-                    threshold=target_threshold,
-                    dry_run=target_dry_run or details.get("origin_mode") == "eval" or not details.get("can_apply", True),
-                    user_saved_answers=user_saved_answers,
-                    should_stop=should_stop
-                )
+                try:
+                    decision = decide_and_apply(
+                        hh_client, analyzer, vacancy_id, details, analysis, candidate_resumes,
+                        threshold=target_threshold,
+                        dry_run=target_dry_run or details.get("origin_mode") == "eval" or not details.get("can_apply", True),
+                        user_saved_answers=user_saved_answers,
+                        should_stop=should_stop
+                    )
+                except StopRequestedError:
+                    logger.info("Сканирование остановлено пользователем.")
+                    return "user"
+                except SessionExpiredError as se:
+                    msg = str(se) or f"Сессия {site_title} истекла — войдите заново через кнопку входа."
+                    logger.error(f"Сессия истекла при отклике на {vacancy_id}: {msg}")
+                    abort_info.update(reason="not_logged_in", message=msg)
+                    return "abort"
+                except CaptchaRequiredError as ce:
+                    msg = str(ce) or f"Площадка {site_title} запросила проверку (капчу). Откройте сайт в браузере и пройдите проверку."
+                    logger.error(f"Обнаружена капча при отклике на {vacancy_id}: {msg}")
+                    abort_info.update(reason="captcha", message=msg)
+                    return "abort"
 
                 if decision.is_eligible:
                     stats["matched"] += 1
@@ -591,7 +674,20 @@ def run_pipeline(queries: List[str] = None, area_id: str = None,
                 if decision.is_eligible:
                     contact_revealer.reveal_into(vacancy_id, extras)
 
-                decision.save(vacancy_id, title, company, **extras)
+                try:
+                    decision.save(vacancy_id, title, company, **extras)
+                except sqlite3.Error as db_err:
+                    _, msg = database.format_db_error(db_err)
+                    logger.error(f"Ошибка БД при сохранении решения по {vacancy_id}: {db_err}")
+                    abort_info.update(reason="db_error", message=msg)
+                    return "abort"
+
+                # Если площадка при отклике вернула 401/419 — останавливаем сканирование, чтобы не тратить квоту ИИ
+                if decision.status == "failed" and _is_session_error_message(decision.apply_error):
+                    msg = decision.apply_error or f"Сессия {site_title} истекла — войдите заново через кнопку входа."
+                    logger.error(f"Сессия истекла при отклике на {vacancy_id}: {msg}")
+                    abort_info.update(reason="not_logged_in", message=msg)
+                    return "abort"
 
                 # Проверка достижения лимитов сразу после завершения обработки вакансии
                 effective_applied = stats["applied"] if not target_dry_run else stats["matched"]
@@ -624,53 +720,73 @@ def run_pipeline(queries: List[str] = None, area_id: str = None,
             return found
 
         stop_reason = None
-        if target_freshness_mode == "fresh_first":
-            seen_ids = set()
-            tiers = freshness_tiers(target_freshness_days)
-            for tier_days in tiers:
-                logger.info(f"🕐 Ярус свежести: вакансии, созданные за последние {tier_days} дн.")
-                stats["tiers_reached"] = tier_days
-                found = collect(tier_days, "publication_time", TIER_MAX_PAGES[tier_days], TIER_MAX_PAGES[tier_days])
-                if found is None:
-                    stop_reason = "user"
-                    break
-                batch = select_tier_vacancies(found, tier_days, seen_ids, datetime.now(timezone.utc))
-                seen_ids.update(v["id"] for v in batch)
-                logger.info(f"Ярус ≤{tier_days} дн.: {len(batch)} новых кандидатов (из {len(found)} в выдаче)")
-                stop_reason = process_batch(batch)
-                if stop_reason:
-                    break
-                if tier_days != tiers[-1]:
-                    logger.info(f"Ярус ≤{tier_days} дн. исчерпан, лимит не достигнут — расширяем окно.")
-                else:
-                    logger.info(f"Ярус ≤{tier_days} дн. исчерпан — это максимальная глубина свежести.")
-        else:
-            # Выдача исчерпана, а лимит не набран — расширяем поиск: глубже по страницам и шире по периоду
-            base_pages = 2 if len(candidate_resumes) > 1 else 3
-            has_limit = (
-                (target_stop_condition in ("processed", "both") and target_limit_proc > 0)
-                or (target_stop_condition in ("applications", "both") and target_limit_apps > 0)
-            )
-            rounds = SEARCH_EXPANSION if has_limit else SEARCH_EXPANSION[:1]
-            seen_ids = set()
-            for round_no, (period_days, depth) in enumerate(rounds, start=1):
-                found = collect(period_days, None, base_pages * depth, depth)
-                if found is None:
-                    stop_reason = "user"
-                    break
-                batch = [v for vid, v in found.items() if vid not in seen_ids]
-                seen_ids.update(found)
-                logger.info(f"Всего уникальных вакансий для анализа: {len(found)}, новых в этом проходе: {len(batch)}")
-                stop_reason = process_batch(batch)
-                if stop_reason:
-                    break
-                if round_no < len(rounds):
-                    logger.info("Выдача исчерпана, лимит не достигнут — расширяем поиск.")
+        try:
+            if target_freshness_mode == "fresh_first":
+                seen_ids = set()
+                tiers = freshness_tiers(target_freshness_days)
+                for tier_days in tiers:
+                    logger.info(f"🕐 Ярус свежести: вакансии, созданные за последние {tier_days} дн.")
+                    stats["tiers_reached"] = tier_days
+                    found = collect(tier_days, "publication_time", TIER_MAX_PAGES[tier_days], TIER_MAX_PAGES[tier_days])
+                    if found is None:
+                        stop_reason = "user"
+                        break
+                    batch = select_tier_vacancies(found, tier_days, seen_ids, datetime.now(timezone.utc))
+                    seen_ids.update(v["id"] for v in batch)
+                    logger.info(f"Ярус ≤{tier_days} дн.: {len(batch)} новых кандидатов (из {len(found)} в выдаче)")
+                    stop_reason = process_batch(batch)
+                    if stop_reason:
+                        break
+                    if tier_days != tiers[-1]:
+                        logger.info(f"Ярус ≤{tier_days} дн. исчерпан, лимит не достигнут — расширяем окно.")
+                    else:
+                        logger.info(f"Ярус ≤{tier_days} дн. исчерпан — это максимальная глубина свежести.")
+            else:
+                # Выдача исчерпана, а лимит не набран — расширяем поиск: глубже по страницам и шире по периоду
+                base_pages = 2 if len(candidate_resumes) > 1 else 3
+                has_limit = (
+                    (target_stop_condition in ("processed", "both") and target_limit_proc > 0)
+                    or (target_stop_condition in ("applications", "both") and target_limit_apps > 0)
+                )
+                rounds = SEARCH_EXPANSION if has_limit else SEARCH_EXPANSION[:1]
+                seen_ids = set()
+                for round_no, (period_days, depth) in enumerate(rounds, start=1):
+                    found = collect(period_days, None, base_pages * depth, depth)
+                    if found is None:
+                        stop_reason = "user"
+                        break
+                    batch = [v for vid, v in found.items() if vid not in seen_ids]
+                    seen_ids.update(found)
+                    logger.info(f"Всего уникальных вакансий для анализа: {len(found)}, новых в этом проходе: {len(batch)}")
+                    stop_reason = process_batch(batch)
+                    if stop_reason:
+                        break
+                    if round_no < len(rounds):
+                        logger.info("Выдача исчерпана, лимит не достигнут — расширяем поиск.")
+        except StopRequestedError:
+            logger.info("Сканирование остановлено пользователем.")
+            stop_reason = "user"
+        except SessionExpiredError as se:
+            msg = str(se) or f"Сессия {site_title} истекла — войдите заново через кнопку входа."
+            abort_info.update(reason="not_logged_in", message=msg)
+            stop_reason = "abort"
+        except CaptchaRequiredError as ce:
+            msg = str(ce) or f"Площадка {site_title} запросила проверку (капчу). Откройте сайт в браузере и пройдите проверку."
+            abort_info.update(reason="captcha", message=msg)
+            stop_reason = "abort"
+        except sqlite3.Error as db_err:
+            _, msg = database.format_db_error(db_err)
+            logger.error(f"Ошибка БД в конвейере: {db_err}")
+            abort_info.update(reason="db_error", message=msg)
+            stop_reason = "abort"
 
-        if stop_reason == "quota":
+        if stop_reason in ("quota", "abort"):
+            err_msg = abort_info["message"] or "Сканирование прервано из-за ошибки."
             return {
                 "status": "error",
-                "error": "Превышена квота запросов к Gemini API (429 Quota Exceeded). Сканирование остановлено.",
+                "reason": abort_info["reason"] or stop_reason,
+                "error": err_msg,
+                "message": err_msg,
                 "stats": stats
             }
         stopped_by_user = stop_reason == "user"

@@ -119,6 +119,7 @@ def make_handler(state: FakeHH):
     return Handler
 
 
+@unittest.skipIf(os.environ.get("SKIP_BROWSER_TESTS"), "SKIP_BROWSER_TESTS установлен")
 class BrowserResumeLoadingTests(unittest.TestCase):
     """Реальный Chrome против фейкового hh.ru."""
 
@@ -128,7 +129,11 @@ class BrowserResumeLoadingTests(unittest.TestCase):
         cls.server = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(cls.state))
         cls.server.daemon_threads = True
         threading.Thread(target=cls.server.serve_forever, daemon=True).start()
+        cls.addClassCleanup(cls.server.server_close)
+        cls.addClassCleanup(cls.server.shutdown)
+        cls.addClassCleanup(cls.state.hang.set)
         cls.profile_dir = tempfile.mkdtemp(prefix="hh_resume_test_profile_")
+        cls.addClassCleanup(shutil.rmtree, cls.profile_dir, ignore_errors=True)
         cls.client = HHBrowserClient(user_data_dir=cls.profile_dir)
         cls.client.HH_BASE_URL = f"http://127.0.0.1:{cls.server.server_address[1]}"
         cls.client.RESUME_NAV_TIMEOUT_MS = 1500
@@ -136,14 +141,7 @@ class BrowserResumeLoadingTests(unittest.TestCase):
         cls.client.RESUME_RETRY_DELAY_SEC = 0.1
         cls.client.RESUME_SETTLE_MS = 0
         cls.client.start(headless=True)
-
-    @classmethod
-    def tearDownClass(cls):
-        cls.client.stop()
-        cls.state.hang.set()
-        cls.server.shutdown()
-        cls.server.server_close()
-        shutil.rmtree(cls.profile_dir, ignore_errors=True)
+        cls.addClassCleanup(cls.client.stop)
 
     def setUp(self):
         HHBrowserClient._resumes_cache.clear()

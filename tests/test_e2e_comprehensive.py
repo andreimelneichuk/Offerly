@@ -265,6 +265,8 @@ class TestE2EComprehensive(unittest.TestCase):
         4. Проверка корректности шкал и предупреждения о жестком блокере.
         5. Открытие системных настроек и модального окна лимитов -> интерактивная проверка скрытия/показа полей.
         """
+        if os.environ.get("SKIP_BROWSER_TESTS"):
+            self.skipTest("SKIP_BROWSER_TESTS установлен")
         try:
             with sync_playwright() as p:
                 try:
@@ -380,11 +382,10 @@ class TestE2EComprehensive(unittest.TestCase):
                 # Общая кнопка сохраняет настройки и закрывает окно
                 page.click("#system-settings-save-btn")
                 page.locator("#system-settings-modal").wait_for(state="hidden", timeout=5000)
-
                 browser.close()
         except Exception as e:
             err_str = str(e)
-            if "TargetClosedError" in err_str or "Permission denied" in err_str or "Executable doesn't exist" in err_str or "MachPort" in err_str:
+            if any(k in err_str for k in ("TargetClosedError", "Permission denied", "Executable doesn't exist", "MachPort", "ERR_ACCESS_DENIED")):
                 self.skipTest(f"Браузер недоступен в текущей изолированной среде: {e}")
             raise
 

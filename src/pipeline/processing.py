@@ -178,6 +178,15 @@ def decide_and_apply(
     if not decision.is_eligible and not force:
         return decision
 
+    # При принудительном отклике (force=True) или если анализ не вернул письмо — догенерируем его до отправки
+    if cover_letter is None and not decision.cover_letter.strip() and analyzer is not None and hasattr(analyzer, "generate_cover_letter"):
+        try:
+            generated = analyzer.generate_cover_letter(resume["text"], details, resumes=candidate_resumes)
+            if isinstance(generated, str) and generated.strip():
+                decision.cover_letter = generated.strip()
+        except Exception as gen_err:
+            logger.warning(f"Не удалось догенерировать сопроводительное письмо для {vacancy_id}: {gen_err}")
+
     if should_stop and should_stop():
         decision.stopped = True
         return decision

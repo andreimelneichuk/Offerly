@@ -115,6 +115,7 @@ class TestLegacyColumnOrder(unittest.TestCase):
         with patch("src.api.routes.vacancies.create_client", return_value=mock_hh), \
              patch("src.api.routes.vacancies.load_candidate_resumes",
                    return_value=[{"id": "res_legacy", "title": "Go", "text": "Go developer"}]) as load_resumes, \
+             patch.object(LLMAnalyzer, "has_configured_providers", return_value=True), \
              patch.object(LLMAnalyzer, "generate_cover_letter", return_value="Письмо"):
             res = client.post("/api/generate-cover-letter/800")
         self.assertEqual(res.status_code, 200)

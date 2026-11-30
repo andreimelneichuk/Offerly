@@ -1,6 +1,7 @@
 """Выбор площадки (hh.ru / Хабр Карьера / Hirify) и создание соответствующего клиента."""
-from typing import Optional
+from typing import Optional, Type
 
+from src.clients.base import JobPlatformClient
 from src.db import database
 
 PLATFORM_CONFIG_KEY = "platform"
@@ -23,7 +24,7 @@ def resume_config_key(platform: Optional[str] = None) -> str:
     return "hirify_resume_id" if (platform or get_platform()) == "hirify" else "resume_id"
 
 
-def client_class(platform: Optional[str] = None):
+def client_class(platform: Optional[str] = None) -> Type[JobPlatformClient]:
     """Класс клиента площадки (нужен для classmethod'ов вроде is_busy)."""
     active = platform or get_platform()
     if active == "habr":
@@ -36,6 +37,6 @@ def client_class(platform: Optional[str] = None):
     return HHBrowserClient
 
 
-def create_client(platform: Optional[str] = None):
+def create_client(platform: Optional[str] = None) -> JobPlatformClient:
     """Новый клиент активной (или указанной) площадки с общим интерфейсом."""
     return client_class(platform)()

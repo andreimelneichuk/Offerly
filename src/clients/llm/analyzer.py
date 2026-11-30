@@ -1,508 +1,81 @@
-import os
-import sys
-import re
+"""Маршрутизатор LLM-провайдеров: ротация ключей, fallback, HTTP-вызовы и высокоуровневые задачи."""
 import json
+import logging
+import os
+import re
+import threading
 import time
 import uuid
-import logging
-import threading
-from typing import Dict, Any, List, Tuple, Optional, NamedTuple, Callable
-from pydantic import BaseModel, Field, field_validator
-import requests
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
-def _coerce_to_str(v: Any) -> str:
-    """Преобразует строку, словарь или список от LLM в валидную строку для Pydantic."""
-    if v is None:
-        return ""
-    if isinstance(v, str):
-        return v
-    if isinstance(v, dict):
-        # Если модель вложила текст под типичными ключами
-        for key in ["text", "cover_letter", "letter", "content", "body", "suggestion", "summary", "answer", "reasoning", "note"]:
-            if key in v and isinstance(v[key], str) and v[key].strip():
-                return v[key].strip()
-        # Иначе формируем читаемый текст из полей словаря
-        lines = []
-        for k, val in v.items():
-            if isinstance(val, dict):
-                sub = "; ".join(f"{sk}: {sv}" for sk, sv in val.items())
-                lines.append(f"{k}: {sub}")
-            elif isinstance(val, list):
-                sub = ", ".join(str(item) for item in val)
-                lines.append(f"{k}: {sub}")
-            else:
-                lines.append(f"{k}: {val}")
-        return "\n".join(lines).strip()
-    if isinstance(v, list):
-        return "\n".join(str(item) for item in v if item is not None).strip()
-    return str(v)
+import requests
 
 try:
     from google import genai
     from google.genai import types
 except ImportError:
     genai = None
+
     class _DummyTypes:
         class GenerateContentConfig:
             def __init__(self, *args, **kwargs):
                 pass
+
     types = _DummyTypes
 
+from src.clients.base import StopRequestedError, sleep_interruptible
 from src.core.config import Config
-from src.core.paths import get_bundle_dir
 from src.db import database
+
+from .catalog import (
+    GIGACHAT_CA_BUNDLE,
+    GIGACHAT_OAUTH_URL,
+    GIGACHAT_SCOPE,
+    OPENROUTER_HEADERS,
+    PROTOCOL_DEFAULT_MODELS,
+    UNIFIED_PROVIDERS,
+)
+from .parsers import (
+    _loose_json,
+    _parse_analysis,
+    _parse_cover_letter,
+    _parse_questions,
+    _parse_resume_analysis,
+    _parse_resume_rewrite,
+    _requirements,
+    _resume_id,
+    _strip_code_fence,
+)
+from .prompts import PromptBuilderMixin
+from .schemas import (
+    ANALYSIS_TASK,
+    COVER_LETTER_TASK,
+    QUESTIONS_TASK,
+    RESUME_ANALYSIS_TASK,
+    RESUME_FACTS_TASK,
+    RESUME_REWRITE_TASK,
+    CoverLetterResult,
+    EvaluationScores,
+    KeyCallError,
+    LLMTask,
+    QuestionAnswer,
+    QuestionsAnalysisResult,
+    QuotaExceededError,
+    ResumeAnalysisResult,
+    ResumeHighlight,
+    ResumeLineRewrite,
+    ResumeRequirement,
+    ResumeRewriteResult,
+    VacancyAnalysis,
+    _coerce_to_str,
+)
 
 logger = logging.getLogger("LLMAnalyzer")
 
-class QuotaExceededError(Exception):
-    """Исключение при исчерпании лимитов / квот всех настроенных LLM провайдеров."""
-    pass
-
-class EvaluationScores(BaseModel):
-    stack_score: int = Field(default=0, ge=0, le=30, description="Совпадение стека технологий (от 0 до 30 баллов)")
-    experience_score: int = Field(default=0, ge=0, le=25, description="Релевантный профильный опыт и стаж в годах (от 0 до 25 баллов)")
-    grade_score: int = Field(default=0, ge=0, le=20, description="Соответствие грейду и уровню ответственности (от 0 до 20 баллов)")
-    domain_score: int = Field(default=0, ge=0, le=15, description="Совпадение задач и специфики домена (от 0 до 15 баллов)")
-    format_score: int = Field(default=0, ge=0, le=10, description="Формат работы, локация и условия (от 0 до 10 баллов)")
-
-    @property
-    def total(self) -> int:
-        return self.stack_score + self.experience_score + self.grade_score + self.domain_score + self.format_score
-
-class VacancyAnalysis(BaseModel):
-    reasoning: str = Field(description="Подробный критический разбор (рассуждение вслух, Chain of Thought): сопоставление стека, стажа в годах, грейда, домена и формата работы ПЕРЕД выставлением оценок")
-    scores: Optional[EvaluationScores] = Field(default=None, description="Оценки по 5 шкалам соответствия (суммарно от 0 до 100)")
-    has_hard_blocker: bool = Field(default=False, description="True, если есть критическое непреодолимое противоречие (очный офис без переезда, гражданство/гостайна, полное несовпадение направления)")
-    blocker_reason: Optional[str] = Field(default=None, description="Описание блокирующего фактора, если has_hard_blocker = True")
-    match_score: int = Field(default=0, description="Суммарная оценка соответствия от 0 до 100")
-    is_match: bool = Field(default=False, description="Подходит ли вакансия для отклика (True/False)")
-    cover_letter: str = Field(default="", description="Краткое (3-5 предложений), персонализированное сопроводительное письмо на русском языке на основе выбранного резюме. Заполняется только если нет блокеров и кандидат подходит.")
-    selected_resume_id: Optional[str] = Field(default=None, description="ID выбранного лучшего резюме (если передано несколько резюме)")
-    selected_resume_title: Optional[str] = Field(default=None, description="Название/должность выбранного лучшего резюме")
-    analyzed_by_provider: Optional[str] = Field(default=None, description="ID или имя провайдера LLM, выполнившего анализ")
-    analyzed_by_model: Optional[str] = Field(default=None, description="Название модели LLM, выполнившей анализ")
-
-    @field_validator("reasoning", "cover_letter", mode="before")
-    @classmethod
-    def _coerce_analysis_strings(cls, v: Any) -> str:
-        return _coerce_to_str(v)
-
-    @field_validator("blocker_reason", mode="before")
-    @classmethod
-    def _coerce_blocker_reason(cls, v: Any) -> Optional[str]:
-        if v is None:
-            return None
-        res = _coerce_to_str(v)
-        return res if res.strip() and res.lower() != "null" and res.lower() != "none" else None
-
-    @field_validator("scores", mode="before")
-    @classmethod
-    def _coerce_scores(cls, v: Any) -> Optional[EvaluationScores]:
-        if isinstance(v, EvaluationScores):
-            return v
-        if isinstance(v, dict):
-            return EvaluationScores(
-                stack_score=max(0, min(30, int(v.get("stack_score", 0)))),
-                experience_score=max(0, min(25, int(v.get("experience_score", 0)))),
-                grade_score=max(0, min(20, int(v.get("grade_score", 0)))),
-                domain_score=max(0, min(15, int(v.get("domain_score", 0)))),
-                format_score=max(0, min(10, int(v.get("format_score", 0))))
-            )
-        return None
-
-    def calculate_total_score(self) -> int:
-        """Пересчитывает match_score как сумму баллов по 5 шкалам, если scores задан."""
-        if self.scores:
-            calculated = self.scores.total
-            self.match_score = max(0, min(100, calculated))
-            if self.scores.stack_score < 15:
-                self.is_match = False
-                self.cover_letter = ""
-        return self.match_score
-
-class QuestionAnswer(BaseModel):
-    id: str = Field(description="Уникальный идентификатор вопроса (или имя поля формы, например task_335457717_text)")
-    question_text: str = Field(description="Текст вопроса работодателя")
-    answer: str = Field(description="Точный, профессиональный и емкий ответ на русском языке (или выбранный вариант ответа из вариантов options)")
-    confidence: int = Field(description="Уверенность модели в правильности/соответствии ответа от 0 до 100")
-    requires_user_input: bool = Field(description="True, если вопрос требует индивидуального решения пользователя (например, редкие личные условия, не указанные в резюме/профиле); False, если ответ понятен и уверенно следует из резюме или профиля")
-    reasoning: str = Field(description="Краткое обоснование выбранного ответа")
-
-    @field_validator("answer", "reasoning", mode="before")
-    @classmethod
-    def _coerce_answer_strings(cls, v: Any) -> str:
-        return _coerce_to_str(v)
-
-class QuestionsAnalysisResult(BaseModel):
-    answers: List[QuestionAnswer] = Field(description="Список ответов на каждый заданный вопрос")
-    all_confident: bool = Field(description="True, если все вопросы закрыты уверенно и не требуют ручного ввода")
-
-class CoverLetterResult(BaseModel):
-    cover_letter: str = Field(description="Краткое (3-5 предложений), персонализированное сопроводительное письмо на русском языке на основе выбранного резюме.")
-
-    @field_validator("cover_letter", mode="before")
-    @classmethod
-    def _coerce_cover_letter(cls, v: Any) -> str:
-        return _coerce_to_str(v)
-
-class ResumeRequirement(BaseModel):
-    requirement: str = Field(default="", description="Требование вакансии")
-    status: str = Field(default="нет", description="есть / частично / близко / нет — по резюме",
-                        json_schema_extra={"enum": ["есть", "частично", "близко", "нет"]})
-    evidence: str = Field(default="", description="id строки или навык из резюме, подтверждающий статус")
-    why: str = Field(default="", description="Коротко: почему такой статус")
-    add_skill: str = Field(default="", description="Для «близко»: одно название требуемого инструмента из вакансии")
-    where: str = Field(default="", description="id мест работы (exp:N), где требование видно")
-    question: str = Field(default="", description="Вопрос кандидату, если такой опыт мог быть, но в резюме не написан")
-
-    @field_validator("requirement", "status", "evidence", "why", "add_skill", "where", "question", mode="before")
-    @classmethod
-    def _coerce_requirement_strings(cls, v: Any) -> str:
-        return _coerce_to_str(v)
+NO_AI_PROVIDER_ERROR = "Не подключён ни один ИИ-провайдер. Добавьте API-ключ в «Настройки ИИ → Провайдеры»."
 
 
-class ResumeHighlight(BaseModel):
-    target_id: str = Field(default="", description="id строки summary:N или exp:N:M")
-    parts: List[int] = Field(default_factory=list, description="Номера частей строки {N}, которые нужно вынести вперёд")
-    requirement: str = Field(default="", description="Требование вакансии со статусом «есть», ради которого правка")
-
-    @field_validator("target_id", "requirement", mode="before")
-    @classmethod
-    def _coerce_highlight_strings(cls, v: Any) -> str:
-        return _coerce_to_str(v)
-
-    @field_validator("parts", mode="before")
-    @classmethod
-    def _coerce_parts(cls, v: Any) -> List[int]:
-        """Номера частей: [2, 3], "2,3", "{2}" — слабые модели пишут по-разному."""
-        return [int(n) for n in re.findall(r"\d+", str(v if not isinstance(v, list) else " ".join(map(str, v))))]
-
-
-class ResumeAnalysisResult(BaseModel):
-    requirements: List[ResumeRequirement] = Field(default_factory=list)
-    highlights: List[ResumeHighlight] = Field(default_factory=list)
-
-
-class ResumeLineRewrite(BaseModel):
-    target_id: str = ""
-    new_text: str = ""
-
-    @field_validator("target_id", "new_text", mode="before")
-    @classmethod
-    def _coerce_rewrite_strings(cls, v: Any) -> str:
-        return _coerce_to_str(v)
-
-
-class ResumeRewriteResult(BaseModel):
-    lines: List[ResumeLineRewrite] = Field(default_factory=list)
-
-
-UNIFIED_PROVIDERS = {
-    "gemini": {
-        "id": "gemini",
-        "name": "🔵 Google Gemini API",
-        "icon": "✨",
-        "protocol": "gemini",
-        "base_url": "https://generativelanguage.googleapis.com",
-        "default_model": "gemini-3.6-flash",
-        "is_free": True,
-        "models": [
-            {"id": "gemini-3.6-flash", "name": "gemini-3.6-flash (Рекомендуемая, актуальная)", "is_free": True, "is_default": True, "context_window": 1000000},
-            {"id": "gemini-2.5-flash", "name": "gemini-2.5-flash", "is_free": True, "context_window": 1000000},
-            {"id": "gemini-2.0-flash", "name": "gemini-2.0-flash", "is_free": True, "context_window": 1000000},
-            {"id": "gemini-3.5-flash", "name": "gemini-3.5-flash", "is_free": True, "context_window": 1000000},
-            {"id": "gemini-flash-latest", "name": "gemini-flash-latest", "is_free": True, "context_window": 1000000},
-            {"id": "gemini-3.1-pro-preview", "name": "gemini-3.1-pro-preview", "is_free": True, "context_window": 2000000}
-        ],
-        "get_key_url": "https://aistudio.google.com/app/apikey",
-        "key_prefix_hint": "AIzaSy...",
-        "description": "Мультимодальные модели Google Gemini с длинным контекстом для детального анализа резюме.",
-        "badge": "Gemini Flash"
-    },
-    "mistral": {
-        "id": "mistral",
-        "name": "🟠 Mistral AI",
-        "icon": "🌊",
-        "protocol": "mistral",
-        "base_url": "https://api.mistral.ai/v1",
-        "default_model": "ministral-8b-latest",
-        "is_free": True,
-        "models": [
-            {"id": "ministral-8b-latest", "name": "ministral-8b-latest (8B, быстрая и точная)", "is_free": True, "is_default": True, "context_window": 128000},
-            {"id": "open-mistral-nemo", "name": "open-mistral-nemo (12B)", "is_free": True, "context_window": 128000},
-            {"id": "ministral-3b-latest", "name": "ministral-3b-latest (3B)", "is_free": True, "context_window": 128000},
-            {"id": "codestral-latest", "name": "codestral-latest (IT и код)", "is_free": False, "context_window": 256000},
-            {"id": "mistral-small-latest", "name": "mistral-small-latest", "is_free": False, "context_window": 128000},
-            {"id": "mistral-large-latest", "name": "mistral-large-latest (Макс. качество)", "is_free": False, "context_window": 128000}
-        ],
-        "get_key_url": "https://console.mistral.ai/api-keys/",
-        "key_prefix_hint": "mistral_...",
-        "description": "Европейский провайдер моделей Mistral для анализа стека и генерации писем.",
-        "badge": "Mistral AI"
-    },
-    "groq": {
-        "id": "groq",
-        "name": "⚡ Groq",
-        "icon": "⚡",
-        "protocol": "openai",
-        "base_url": "https://api.groq.com/openai/v1",
-        "default_model": "qwen/qwen3.8-27b",
-        "is_free": True,
-        "models": [
-            {"id": "qwen/qwen3.8-27b", "name": "qwen3.8-27b (Рекомендуемая)", "is_free": True, "is_default": True, "context_window": 131072},
-            {"id": "openai/gpt-oss-120b", "name": "gpt-oss-120b (120B, рассуждающая)", "is_free": True, "context_window": 131072},
-            {"id": "openai/gpt-oss-20b", "name": "gpt-oss-20b (быстрая)", "is_free": True, "context_window": 131072}
-        ],
-        "get_key_url": "https://console.groq.com/keys",
-        "key_prefix_hint": "gsk_...",
-        "description": "Сверхбыстрый LPU-инференс открытых моделей (Qwen, GPT-OSS) с мгновенным откликом.",
-        "badge": "Groq LPU"
-    },
-    "openrouter": {
-        "id": "openrouter",
-        "name": "🌐 OpenRouter",
-        "icon": "🌐",
-        "protocol": "openai",
-        "base_url": "https://openrouter.ai/api/v1",
-        "default_model": "openrouter/free",
-        "is_free": True,
-        "models": [
-            {"id": "openrouter/free", "name": "Free Models Router (Авто-выбор)", "is_free": True, "is_default": True, "context_window": 200000},
-            {"id": "nvidia/nemotron-3-super-120b-a12b:free", "name": "NVIDIA Nemotron 3 Super 120B", "is_free": True, "context_window": 262144},
-            {"id": "minimax/minimax-m2.7:free", "name": "MiniMax M2.7", "is_free": True, "context_window": 196608},
-            {"id": "minimax/minimax-m3:free", "name": "MiniMax M3", "is_free": True, "context_window": 1048576},
-            {"id": "google/gemma-4-31b-it:free", "name": "Google Gemma 4 31B", "is_free": True, "context_window": 262144},
-            {"id": "liquid/lfm-2.5-2.6b:free", "name": "LiquidAI LFM 2.5 2.6B", "is_free": True, "context_window": 65536},
-            {"id": "cohere/north-mini-code:free", "name": "Cohere North Mini Code", "is_free": True, "context_window": 256000}
-        ],
-        "get_key_url": "https://openrouter.ai/keys",
-        "key_prefix_hint": "sk-or-v1-...",
-        "description": "Единый API-шлюз ко множеству нейросетей с автоматической маршрутизацией моделей.",
-        "badge": "OpenRouter"
-    },
-    "cerebras": {
-        "id": "cerebras",
-        "name": "🧠 Cerebras Cloud",
-        "icon": "🧠",
-        "protocol": "openai",
-        "base_url": "https://api.cerebras.ai/v1",
-        "default_model": "qwen-3.8-27b",
-        "is_free": True,
-        "models": [
-            {"id": "qwen-3.8-27b", "name": "qwen-3.8-27b (Рекомендуемая)", "is_free": True, "is_default": True, "context_window": 65536},
-            {"id": "gpt-oss-120b", "name": "gpt-oss-120b (120B, рассуждающая)", "is_free": True, "context_window": 131072}
-        ],
-        "get_key_url": "https://cloud.cerebras.ai/",
-        "key_prefix_hint": "csk-...",
-        "description": "Аппаратный инференс моделей Llama на специализированных чипах Wafer-Scale Engine.",
-        "badge": "Cerebras WSE"
-    },
-    "gigachat": {
-        "id": "gigachat",
-        "name": "🟢 GigaChat (Сбер)",
-        "icon": "🟢",
-        "protocol": "gigachat",
-        "base_url": "https://api.giga.chat/v1",
-        "default_model": "GigaChat-2-Pro",
-        "is_free": True,
-        "models": [
-            {"id": "GigaChat-2-Pro", "name": "GigaChat-2-Pro (Рекомендуемая)", "is_free": True, "is_default": True, "context_window": 131072},
-            {"id": "GigaChat-2-Max", "name": "GigaChat-2-Max (Макс. качество)", "is_free": True, "context_window": 131072},
-            {"id": "GigaChat-2", "name": "GigaChat-2 Lite (быстрая, самая большая квота)", "is_free": True, "context_window": 131072},
-            {"id": "GigaChat-3-Ultra", "name": "GigaChat-3-Ultra", "is_free": True, "context_window": 131072}
-        ],
-        "get_key_url": "https://developers.sber.ru/studio/workspaces",
-        "key_prefix_hint": "Authorization key (Base64)",
-        "description": "Российские модели Сбера с родным русским языком. Freemium для физлиц, работает без VPN.",
-        "badge": "GigaChat"
-    },
-    "custom": {
-        "id": "custom",
-        "name": "🛠️ Пользовательский OpenAI / Ollama",
-        "icon": "🛠️",
-        "protocol": "openai",
-        "base_url": "http://localhost:11434/v1",
-        "default_model": "llama3.2",
-        "is_free": True,
-        "models": [
-            {"id": "llama3.2", "name": "llama3.2 (локальная)", "is_free": True, "is_default": True, "context_window": 128000},
-            {"id": "qwen2.5:14b", "name": "qwen2.5:14b (локальная)", "is_free": True, "context_window": 32768},
-            {"id": "gpt-4o-mini", "name": "gpt-4o-mini", "is_free": False, "context_window": 128000}
-        ],
-        "get_key_url": "https://platform.openai.com/api-keys",
-        "key_prefix_hint": "sk-...",
-        "description": "Любой совместимый с OpenAI API сервер (локальный Ollama, LM Studio, vLLM или прокси).",
-        "badge": "Custom API"
-    }
-}
-
-PROTOCOL_DEFAULT_MODELS = {"gemini": "gemini-2.5-flash", "mistral": "open-mistral-nemo", "openai": "llama-3.3-70b-versatile",
-                           "gigachat": "GigaChat-2-Pro"}
-
-# GigaChat авторизуется в два шага: Authorization key обменивается на Access token, который живёт 30 минут
-GIGACHAT_OAUTH_URL = "https://ngw.devices.sberbank.ru:9443/api/v2/oauth"
-GIGACHAT_SCOPE = "GIGACHAT_API_PERS"
-# Серверы GigaChat подписаны НУЦ Минцифры, которого нет в стандартном наборе сертификатов.
-# Ему доверяют только запросы к GigaChat, остальные провайдеры проверяются как обычно.
-GIGACHAT_CA_BUNDLE = os.path.join(get_bundle_dir(), "assets", "certs", "russian_trusted_root_ca.pem")
-OPENROUTER_HEADERS = {"HTTP-Referer": "https://github.com/andreimelneichuk/hh_job_applier", "X-Title": "HH Job Applier"}
-
-
-class KeyCallError(Exception):
-    """Сбой запроса с конкретным ключом.
-
-    kind: rate_limit (429/квота) | auth (ключ невалиден) | unavailable (5xx/перегрузка, повторяется)
-          | network (сеть/таймаут) | error (некорректный запрос — другие ключи не помогут).
-    """
-
-    def __init__(self, kind: str, detail: str = "", retry_after: Optional[float] = None):
-        super().__init__(detail)
-        self.kind = kind
-        self.detail = detail
-        self.retry_after = retry_after
-
-
-class LLMTask(NamedTuple):
-    label: str          # для логов
-    schema: Any         # pydantic-схема ответа (structured output Gemini)
-    system_prompt: str  # системное сообщение для chat/completions
-
-
-ANALYSIS_TASK = LLMTask(
-    "анализ вакансии", VacancyAnalysis,
-    "You are a professional HR recruiter evaluating candidate resumes against job vacancy. Always respond strictly in valid JSON format."
-)
-QUESTIONS_TASK = LLMTask(
-    "ответы на вопросы", QuestionsAnalysisResult,
-    "You are a professional career assistant answering job applicant screening questions in Russian. Always return valid JSON matching schema: "
-    "{\"answers\": [{\"id\": str, \"question_text\": str, \"answer\": str, \"confidence\": int, \"requires_user_input\": bool, \"reasoning\": str}], \"all_confident\": bool}."
-)
-COVER_LETTER_TASK = LLMTask(
-    "сопроводительное письмо", CoverLetterResult,
-    "You are a professional career consultant writing a personalized cover letter in Russian. Return valid JSON matching schema: {\"cover_letter\": str}."
-)
-
-
-RESUME_ANALYSIS_TASK = LLMTask(
-    "разбор резюме под вакансию", ResumeAnalysisResult,
-    "You are a careful career consultant. Compare an EXISTING resume with a job vacancy honestly: what is there, "
-    "what has an equivalent substitute, what is missing, and which resume lines show the matching requirements. "
-    "You do not edit anything. Return valid JSON matching schema: {\"requirements\": [{\"requirement\": str, "
-    "\"status\": \"есть|частично|близко|нет\", \"evidence\": str, \"where\": str, \"why\": str, \"add_skill\": str, "
-    "\"question\": str}], "
-    "\"highlights\": [{\"target_id\": str, \"parts\": [int], \"requirement\": str}]}."
-)
-RESUME_FACTS_TASK = LLMTask(
-    "оформление ответов кандидата", ResumeRewriteResult,
-    "You are an editor. You turn a candidate's own short answer into one resume line, using only the facts of the "
-    "answer. You add nothing. Return valid JSON matching schema: {\"lines\": [{\"target_id\": str, \"new_text\": str}]}."
-)
-RESUME_REWRITE_TASK = LLMTask(
-    "переформулировка строк резюме", ResumeRewriteResult,
-    "You are an editor. You rephrase resume lines so that a given point comes first, using only the words and facts "
-    "of the line itself. You add nothing. Return valid JSON matching schema: {\"lines\": [{\"target_id\": str, \"new_text\": str}]}."
-)
-
-
-def _strip_code_fence(text: str) -> str:
-    """Убирает markdown-обёртку ```json ... ``` вокруг ответа модели."""
-    raw = (text or "").strip()
-    if raw.startswith("```"):
-        lines = raw.splitlines()[1:]
-        if lines and lines[-1].startswith("```"):
-            lines = lines[:-1]
-        raw = "\n".join(lines).strip()
-    return raw
-
-
-def _parse_analysis(text: str) -> VacancyAnalysis:
-    return VacancyAnalysis.model_validate_json(_strip_code_fence(text))
-
-
-def _parse_questions(text: str) -> QuestionsAnalysisResult:
-    """Разбирает ответы на вопросы, допуская типичные отклонения моделей от схемы."""
-    parsed = json.loads(_strip_code_fence(text))
-    if isinstance(parsed, list):
-        parsed = {"answers": parsed}
-    elif isinstance(parsed, dict) and "answers" not in parsed:
-        alt = next((parsed[k] for k in ("questions_analysis", "questions", "results", "items", "data")
-                    if isinstance(parsed.get(k), list)), None)
-        parsed = {**parsed, "answers": alt} if alt is not None else {"answers": [parsed]}
-    if "all_confident" not in parsed:
-        parsed["all_confident"] = all(
-            isinstance(a, dict) and a.get("confidence", 100) >= 85 and not a.get("requires_user_input", False)
-            for a in parsed.get("answers", [])
-        )
-    return QuestionsAnalysisResult.model_validate(parsed)
-
-
-RESUME_ID_RE = re.compile(r"^\[?(\w+(?::\d+)*)\]?((?::\d+)*)\]?$")
-REQUIREMENT_STATUS_RE = re.compile(r"\s*\((есть|частично|близко|нет)\)\s*$", re.I)
-
-
-def _resume_id(value: Any) -> str:
-    """Слабые модели пишут id как в резюме: [exp:1], [summary]:1 — приводим к exp:1."""
-    raw = re.sub(r"\s+", "", _coerce_to_str(value)).strip("«»\"'")
-    m = RESUME_ID_RE.match(raw)
-    return m.group(1) + m.group(2) if m else raw
-
-
-def _loose_json(text: str) -> Any:
-    """JSON из ответа модели: без обёртки ```, без текста до и после объекта."""
-    raw = _strip_code_fence(text)
-    raw = raw[min((i for i in (raw.find("{"), raw.find("[")) if i >= 0), default=0):]
-    return json.JSONDecoder().raw_decode(raw)[0]
-
-
-def _parse_resume_analysis(text: str) -> ResumeAnalysisResult:
-    parsed = _loose_json(text)
-    if isinstance(parsed, list):
-        parsed = {"requirements": parsed}
-    highlights = [{**h, "target_id": _resume_id(h.get("target_id"))}
-                  for h in parsed.get("highlights") or [] if isinstance(h, dict)]
-    return ResumeAnalysisResult.model_validate({"requirements": _requirements(parsed.get("requirements")),
-                                                "highlights": highlights})
-
-
-def _parse_resume_rewrite(text: str) -> ResumeRewriteResult:
-    parsed = _loose_json(text)
-    if isinstance(parsed, list):
-        parsed = {"lines": parsed}
-    lines = [{**l, "target_id": _resume_id(l.get("target_id"))} for l in parsed.get("lines") or [] if isinstance(l, dict)]
-    return ResumeRewriteResult.model_validate({"lines": lines})
-
-
-def _requirements(items: Any) -> List[Dict[str, Any]]:
-    """Требования из ответа модели; слабые модели пишут их строкой «Python 5+ лет (есть)»."""
-    out = []
-    for r in items or []:
-        if isinstance(r, str):
-            m = REQUIREMENT_STATUS_RE.search(r)
-            r = {"requirement": REQUIREMENT_STATUS_RE.sub("", r), "status": m.group(1).lower() if m else "нет"}
-        if isinstance(r, dict):
-            out.append(r)
-    return out
-
-
-def _parse_cover_letter(text: str) -> str:
-    """Текст письма из JSON {"cover_letter": ...}; если модель вернула не JSON — сам текст."""
-    raw = _strip_code_fence(text)
-    try:
-        parsed = json.loads(raw)
-    except ValueError:
-        letter = raw
-    else:
-        if isinstance(parsed, dict):
-            letter = _coerce_to_str(parsed["cover_letter"] if "cover_letter" in parsed else next(iter(parsed.values()), ""))
-        else:
-            letter = _coerce_to_str(parsed)
-    letter = letter.strip()
-    if not letter:
-        raise ValueError("Модель вернула пустое сопроводительное письмо")
-    return letter
-
-
-class LLMAnalyzer:
+class LLMAnalyzer(PromptBuilderMixin):
     # Статусы ключей всех провайдеров:
     # key -> {"status": "ok"|"error", "reason", "detail", "last_checked", "provider_id", "latency_ms", "retry_at"?}
     _key_statuses: Dict[str, dict] = {}
@@ -704,7 +277,8 @@ class LLMAnalyzer:
                 "message": f"Готов к работе. В пуле {len(keys_list)} {('ключ' if len(keys_list) == 1 else 'ключа' if len(keys_list) in (2,3,4) else 'ключей')}."
             }
 
-    def __init__(self, gemini_api_keys: List[str] = None, mistral_api_keys: List[str] = None, openai_api_keys: List[str] = None):
+    def __init__(self, gemini_api_keys: List[str] = None, mistral_api_keys: List[str] = None, openai_api_keys: List[str] = None,
+                 should_stop: Optional[Callable[[], bool]] = None):
         """Источник ключей — providers_config. Явно переданные ключи (скрипты, тесты) подставляются
         провайдерам этого протокола, у которых своих ключей нет; OpenAI-совместимые — провайдеру
         OPENAI_PROVIDER_PRESET (по умолчанию Groq)."""
@@ -714,6 +288,7 @@ class LLMAnalyzer:
             "openai": database._parse_keys_field(openai_api_keys or []),
         }
         self._gemini_clients: Dict[str, Any] = {}
+        self._should_stop = should_stop
 
     @staticmethod
     def _key_tag(key: str) -> str:
@@ -945,141 +520,6 @@ class LLMAnalyzer:
         return [m for m in database.get_provider_models(provider, is_free_only=free_only) if m["provider"] in known]
 
     @staticmethod
-    def _extract_candidate_meta(resume_text: str = "", resumes: List[Dict[str, Any]] = None, user_saved_answers: List[Dict[str, Any]] = None) -> Dict[str, str]:
-        """Извлекает имя (first_name, full_name) и пол кандидата из резюме или ответов профиля."""
-        from unittest.mock import MagicMock
-        first_name = ""
-        full_name = ""
-        gender = ""
-
-        # 1. Из структурированного списка резюме
-        if resumes and isinstance(resumes, list):
-            for r in resumes:
-                if isinstance(r, dict):
-                    f = r.get("first_name")
-                    if f and not isinstance(f, MagicMock):
-                        first_name = str(f).strip()
-                    l = r.get("last_name")
-                    if l and not isinstance(l, MagicMock):
-                        full_name = f"{first_name} {str(l).strip()}".strip()
-                    g = r.get("gender")
-                    if g and not isinstance(g, MagicMock):
-                        gender = str(g).strip()
-                    if first_name or gender:
-                        break
-
-        # 2. Из текста резюме (по меткам ФИО: и Пол:)
-        if resume_text and (not first_name or not gender):
-            match_fio = re.search(r'ФИО:\s*([^\n]+)', resume_text)
-            if match_fio and not first_name:
-                fio = match_fio.group(1).strip()
-                full_name = fio
-                parts = fio.split()
-                if parts:
-                    first_name = parts[0]
-
-            match_gender = re.search(r'Пол:\s*(Мужской|Женский|Мужчина|Женщина)', resume_text, re.IGNORECASE)
-            if match_gender and not gender:
-                g_raw = match_gender.group(1).lower()
-                gender = "Женский" if "жен" in g_raw else "Мужской"
-
-        # 3. Из ответов профиля (user_saved_answers или БД)
-        if not first_name or not gender:
-            answers = user_saved_answers
-            if answers is None:
-                try:
-                    answers = database.get_user_profile_answers()
-                except Exception:
-                    answers = []
-            if answers:
-                for item in answers:
-                    k = (item.get("key") or "").lower()
-                    ans = str(item.get("answer") or "").strip()
-                    if k in ("candidate_name", "first_name", "name") and ans and not first_name:
-                        first_name = ans.split()[0]
-                        full_name = ans
-                    elif k in ("candidate_gender", "gender", "пол") and ans and not gender:
-                        gender = "Женский" if "жен" in ans.lower() else "Мужской"
-
-        return {
-            "first_name": first_name,
-            "full_name": full_name or first_name,
-            "gender": gender
-        }
-
-    def _build_prompt(self, resume_text: str, vacancy: Dict[str, Any], match_threshold: int, resumes: List[Dict[str, Any]] = None) -> str:
-        """Формирует промпт для анализа вакансии на основе системного шаблона из БД."""
-        template = database.get_system_setting("system_prompt") or database.DEFAULT_SYSTEM_PROMPT
-        skills_raw = vacancy.get('skills', [])
-        skills_str = ', '.join(skills_raw) if isinstance(skills_raw, list) else str(skills_raw or '')
-        
-        final_resume_text = str(resume_text or "")
-        multi_resume_instructions = ""
-        
-        if resumes and len(resumes) > 1:
-            res_blocks = []
-            for idx, r in enumerate(resumes, 1):
-                r_id = r.get("id", f"resume_{idx}")
-                r_title = r.get("title", f"Резюме {idx}")
-                r_text = r.get("text", "")
-                res_blocks.append(f"=== [РЕЗЮМЕ #{idx}] ID: {r_id} | Должность: {r_title} ===\n{r_text}\n")
-            
-            final_resume_text = "\n".join(res_blocks)
-            multi_resume_instructions = (
-                "\n\nВНИМАНИЕ (КАНДИДАТ ИМЕЕТ НЕСКОЛЬКО РЕЗЮМЕ):\n"
-                "1. Сравните требования вакансии со ВСЕМИ представленными выше резюме кандидата.\n"
-                "2. Выберите ТОЛЬКО ТО резюме, которое РЕАЛЬНО соответствует технологическому стеку и специализации вакансии.\n"
-                "3. КРИТИЧЕСКОЕ ПРАВИЛО: Если НИ ОДНО резюме кандидата НЕ соответствует ключевому стеку вакансии "
-                "(например, вакансия требует C/C++, Linux Kernel, Embedded, Oracle PL/SQL, 1С, биоинформатику NGS, геймдев/видеодизайн, преподавание, "
-                "а в резюме только Python Backend / Data Engineering / LLM / ML):\n"
-                "   - НЕ ПЫТАЙТЕСЬ искусственно привязать неподходящее резюме!\n"
-                "   - Обязательно укажите: stack_score: 0-5, match_score < 40, is_match: false, cover_letter: \"\"\n"
-                "   - В reasoning напишите: 'Ни одно резюме не содержит требуемого стека'\n"
-                "4. Если подходящее резюме найдено, укажите его точный ID в поле `selected_resume_id` и должность в `selected_resume_title`.\n"
-                "5. Рассчитайте `match_score` (0-100) и `is_match` строго на основе выбранного резюме.\n"
-                "6. Составьте `cover_letter`, опираясь ТОЛЬКО на факты, опыт и стек из выбранного резюме. Категорически запрещено выдумывать опыт, которого нет в резюме.\n"
-                "7. В `reasoning` укажите, почему выбрано именно это резюме и как оно подходит."
-            )
-        elif resumes and len(resumes) == 1:
-            if resumes[0].get("text"):
-                final_resume_text = resumes[0].get("text")
-
-        meta = self._extract_candidate_meta(final_resume_text, resumes)
-        candidate_name = meta.get("first_name") or ""
-
-        prompt = template
-        if candidate_name:
-            prompt = prompt.replace("{candidate_name}", candidate_name)
-        else:
-            # Если имя неизвестно, заменяем связку ", {candidate_name}" на пустую строку, чтобы осталось просто "С уважением"
-            prompt = prompt.replace(", {candidate_name}", "").replace("{candidate_name}", "")
-
-        replacements = {
-            "{resume_text}": final_resume_text,
-            "{resume}": final_resume_text,
-            "{vacancy_title}": str(vacancy.get('title', '')),
-            "{title}": str(vacancy.get('title', '')),
-            "{company}": str(vacancy.get('company', '')),
-            "{salary}": str(vacancy.get('salary', 'Не указана') or 'Не указана'),
-            "{skills}": skills_str,
-            "{description}": str(vacancy.get('description', '')),
-            "{experience_required}": str(vacancy.get('experience', 'Не указан') or 'Не указан'),
-            "{experience}": str(vacancy.get('experience', 'Не указан') or 'Не указан'),
-            "{employment}": str(vacancy.get('employment', 'Не указана') or 'Не указана'),
-            "{schedule}": str(vacancy.get('schedule', 'Не указан') or 'Не указан'),
-            "{location}": str(vacancy.get('location', 'Не указана') or 'Не указана'),
-            "{threshold}": str(match_threshold),
-            "{match_threshold}": str(match_threshold)
-        }
-        for tag, val in replacements.items():
-            prompt = prompt.replace(tag, val)
-            
-        if multi_resume_instructions:
-            prompt += multi_resume_instructions
-            
-        return prompt
-
-    @staticmethod
     def _classify_error(text: str, status_code: Optional[int] = None) -> str:
         """Вид сбоя по HTTP-коду ответа, а для ошибок SDK без кода — по тексту исключения.
         "model" — модель недоступна (убрана провайдером или платная): ключ при этом исправен."""
@@ -1260,6 +700,8 @@ class LLMAnalyzer:
 
         attempts = self.OVERLOAD_RETRIES + 1 if retry else 1
         for attempt in range(attempts):
+            if self._should_stop and self._should_stop():
+                raise StopRequestedError("Запрос к ИИ прерван по запросу пользователя")
             try:
                 return call()
             except KeyCallError as e:
@@ -1268,7 +710,8 @@ class LLMAnalyzer:
                 delay = self.OVERLOAD_BACKOFF_SEC * (attempt + 1)
                 logger.warning(f"Сервер {cfg.get('name', cfg.get('id'))} перегружен на ключе {self._key_tag(key)}. "
                                f"Повтор {attempt + 1}/{self.OVERLOAD_RETRIES} через {delay:.0f} сек...")
-                time.sleep(delay)
+                if sleep_interruptible(delay, self._should_stop):
+                    raise StopRequestedError("Ожидание повтора ИИ прервано по запросу пользователя")
 
     @staticmethod
     def _resolve_model(cfg: Dict[str, Any]) -> str:
@@ -1293,6 +736,8 @@ class LLMAnalyzer:
         last_reason = ""
         sent = False
         for i in range(len(keys)):
+            if self._should_stop and self._should_stop():
+                raise StopRequestedError("Перебор ключей ИИ прерван по запросу пользователя")
             idx = (start + i) % len(keys)
             key = keys[idx]
             if not self._key_selectable(self._key_statuses.get(key)):
@@ -1348,9 +793,13 @@ class LLMAnalyzer:
             return None
         last_error: Optional[Exception] = None
         for cfg in providers:
+            if self._should_stop and self._should_stop():
+                raise StopRequestedError("Перебор провайдеров ИИ прерван по запросу пользователя")
             model = self._resolve_model(cfg)
             try:
                 return parse(self._complete(cfg, model, prompt, task)), cfg, model
+            except StopRequestedError:
+                raise
             except Exception as e:
                 last_error = e
                 logger.warning(f"Провайдер {cfg.get('name', cfg['id'])} не выполнил задачу «{task.label}» ({e}). Переходим к следующему провайдеру...")
@@ -1384,6 +833,11 @@ class LLMAnalyzer:
             self.record_key_status(key, status, reason=reason, detail=detail, provider_id=pid, latency_ms=latency_ms,
                                    retry_after=retry_after)
         return status, reason, detail, latency_ms
+
+    @classmethod
+    def has_configured_providers(cls) -> bool:
+        """Есть ли хотя бы один включённый ИИ-провайдер с настроенными ключами."""
+        return bool(cls()._get_execution_providers())
 
     def _get_execution_providers(self, fallback_enabled: bool = None) -> List[Dict[str, Any]]:
         """Провайдеры с ключами в порядке использования (первый — основной). Без fallback — только первый из них."""
@@ -1478,6 +932,22 @@ class LLMAnalyzer:
                     result.selected_resume_id = actual_resumes[0].get("id")
                     result.selected_resume_title = actual_resumes[0].get("title")
 
+        # Если вакансия подошла (например, после сброса блокера по локации или пересчёта 5 шкал),
+        # но модель вернула пустое письмо — догенерируем его до отправки отклика
+        if result.is_match and not (result.cover_letter or "").strip():
+            chosen_text = resume_text
+            if actual_resumes:
+                chosen_res = next(
+                    (r for r in actual_resumes if r.get("id") == result.selected_resume_id),
+                    actual_resumes[0],
+                )
+                chosen_text = chosen_res.get("text") or resume_text
+            logger.info(f"Вакансия '{vacancy.get('title')}' подошла после пересчёта, но письмо пустое — догенерируем сопроводительное...")
+            try:
+                result.cover_letter = self.generate_cover_letter(chosen_text, vacancy, resumes=actual_resumes)
+            except QuotaExceededError as gen_err:
+                logger.warning(f"Не удалось догенерировать сопроводительное письмо для '{vacancy.get('title')}': {gen_err}")
+
         # Применение постфикса сопроводительного письма (если настроен)
         postfix = database.get_system_setting("cover_letter_postfix") or ""
         if postfix and postfix.strip() and result.is_match and result.cover_letter:
@@ -1568,103 +1038,6 @@ class LLMAnalyzer:
             analyzed_by_model="heuristic"
         )
 
-    def _build_questions_prompt(self, resume_text: str, vacancy: Dict[str, Any], questions: List[Dict[str, Any]], user_saved_answers: List[Dict[str, Any]] = None) -> str:
-        """Формирует промпт для генерации ответов на вопросы работодателя."""
-        faq_parts = []
-        if user_saved_answers:
-            for item in user_saved_answers:
-                hint = item.get("question_hint") or item.get("key")
-                ans = item.get("answer")
-                if hint and ans:
-                    faq_parts.append(f"- {hint}: {ans}")
-        faq_text = "\n".join(faq_parts) if faq_parts else "Не задано"
-
-        questions_formatted = []
-        for i, q in enumerate(questions, 1):
-            q_id = q.get("id", f"q_{i}")
-            q_text = q.get("text", "")
-            q_type = q.get("type", "text")
-            options = q.get("options", [])
-            opt_str = f" (Варианты выбора: {', '.join(options)})" if options else ""
-            questions_formatted.append(f"{i}. [ID: {q_id}] [Тип: {q_type}] Вопрос: \"{q_text}\"{opt_str}")
-        questions_str = "\n".join(questions_formatted)
-
-        meta = self._extract_candidate_meta(resume_text, None, user_saved_answers)
-        gender = meta.get("gender", "").lower()
-        if "жен" in gender:
-            gender_rule = (
-                "1. ПОЛ КАНДИДАТА — ЖЕНСКИЙ: Все глаголы, местоимения и формулировки ответов формулируйте СТРОГО в женском роде "
-                "(например: «разрабатывала», «настраивала», «применяла», «готова», «изучала»). КАТЕГОРИЧЕСКИ ЗАПРЕЩЕНО "
-                "использовать формы со скобками вроде «(а)» или слэшами («разрабатывал(а)», «готов/а»)."
-            )
-            exp_gender_note = " строго в женском роде"
-        elif "муж" in gender:
-            gender_rule = (
-                "1. ПОЛ КАНДИДАТА — МУЖСКОЙ: Все глаголы, местоимения и формулировки ответов формулируйте СТРОГО в мужском роде "
-                "(например: «разрабатывал», «настраивал», «применял», «готов», «изучал»). КАТЕГОРИЧЕСКИ ЗАПРЕЩЕНО "
-                "использовать формы со скобками вроде «(а)» или слэшами («разрабатывал(а)», «готов/а»)."
-            )
-            exp_gender_note = " строго в мужском роде"
-        else:
-            gender_rule = (
-                "1. СТИЛЬ ОТВЕТОВ: Формулируйте ответы от первого лица в естественном стиле, "
-                "категорически избегая скобок вроде «(а)» и слэшей («разрабатывал(а)», «готов/а»)."
-            )
-            exp_gender_note = ""
-
-        return f"""Вы — профессиональный карьерный ассистент кандидата. Ваша задача — подготовить точные, емкие и выверенные ответы на вопросы работодателя при отклике на вакансию на hh.ru.
-
-РЕЗЮМЕ КАНДИДАТА:
-{resume_text}
-
----
-БАЗОВЫЕ ПРЕДПОЧТЕНИЯ И ПРОФИЛЬ КАНДИДАТА (FAQ):
-{faq_text}
-
----
-ВАКАНСИЯ:
-Название: {vacancy.get('title', '')}
-Компания: {vacancy.get('company', '')}
-Зарплата: {vacancy.get('salary', 'Не указана')}
-Описание:
-{vacancy.get('description', '')[:2500]}
-
----
-СПИСОК ВОПРОСОВ РАБОТОДАТЕЛЯ:
-{questions_str}
-
----
-ПРАВИЛА И ИНСТРУКЦИИ ДЛЯ ОТВЕТОВ:
-{gender_rule}
-2. ПРЕЗУМПЦИЯ ОТСУТСТВИЯ ОПЫТА: Если конкретная технология, инструмент, архитектурный паттерн или библиотека (например, Row-Level Security / RLS, Data Lineage, Data Contracts, SDF, Parquet-пайплайны, конкретная БД) ПРЯМО НЕ УКАЗАНЫ в резюме кандидата или в FAQ — КАТЕГОРИЧЕСКИ ЗАПРЕЩЕНО утверждать о наличии коммерческого опыта или применения в проде!
-   - В вопросах с вариантами выбора (single_choice / multi_choice): выбирайте вариант об отсутствии опыта («Не использовал», «Слышал в теории, но на практике не применял», «Нет опыта», «Не работал»).
-   - В открытых вопросах: честно укажите, что в коммерческих проектах с этой конкретной технологией пока не сталкивались, но готовы быстро освоить.
-3. Используйте ТОЛЬКО достоверную информацию из резюме и базовых предпочтений кандидата. Не выдумывайте факты, которых нет.
-4. Для вопросов о локации/городе/гражданстве: используйте город и страну из резюме или профиля кандидата.
-5. Для вопросов об IT-аккредитации, тестовом задании, формате работы: опирайтесь на базовые предпочтения кандидата. Если в профиле указано «не критична» или «готов выполнить тестовое», формулируйте вежливый и четкий ответ.
-6. Для открытых технических/опытных вопросов: кратко (1-3 емких предложения) опишите реальный опыт кандидата с релевантными технологиями{exp_gender_note}.
-7. Для вопросов с вариантами выбора (single_choice / multi_choice): выберите наиболее подходящий точный вариант из предложенных.
-8. Флаг `requires_user_input`:
-   - Установите `requires_user_input = False` (confidence 85-100%), если ответ однозначно следует из резюме, базы ответов кандидата (FAQ) или стандартных правил вежливости.
-   - Установите `requires_user_input = True` (confidence < 85%), ТОЛЬКО если вопрос требует индивидуального личного решения кандидата, которого нет ни в резюме, ни в профиле (например: «Готовы ли вы выйти в офис в другом городе с понедельника?», «Какой размер опциона вас интересует?»).
-9. Поле `all_confident`:
-   - Должно быть `True`, ТОЛЬКО ЕСЛИ по ВСЕМ вопросам confidence >= 85% и `requires_user_input = False` для каждого вопроса. Если хотя бы на один вопрос ИИ не уверен — установите `all_confident = False`.
-
-Верните строго валидный JSON в следующем формате (без лишнего текста вокруг):
-{{
-  "answers": [
-    {{
-      "id": "ID_вопроса",
-      "question_text": "Текст вопроса",
-      "answer": "Сформулированный ответ",
-      "confidence": 95,
-      "requires_user_input": false,
-      "reasoning": "Пояснение"
-    }}
-  ],
-  "all_confident": true
-}}"""
-
     def _mock_questions_analysis(self, questions: List[Dict[str, Any]], user_saved_answers: List[Dict[str, Any]] = None) -> QuestionsAnalysisResult:
         """Эвристическая генерация ответов на вопросы при отсутствии LLM ключей."""
         answers = []
@@ -1741,57 +1114,6 @@ class LLMAnalyzer:
         logger.info(f"Ответы на вопросы от {prov_cfg.get('name', prov_cfg['id'])} получены: {len(result.answers)} шт., all_confident={result.all_confident}")
         return result
 
-    def _build_cover_letter_prompt(self, resume_text: str, vacancy: Dict[str, Any], resumes: List[Dict[str, Any]] = None) -> str:
-        """Формирует целевой промпт для генерации сопроводительного письма."""
-        skills_raw = vacancy.get('skills', [])
-        skills_str = ', '.join(skills_raw) if isinstance(skills_raw, list) else str(skills_raw or '')
-        
-        final_resume_text = str(resume_text or "")
-        multi_info = ""
-        if resumes and len(resumes) > 1:
-            res_blocks = []
-            for idx, r in enumerate(resumes, 1):
-                r_id = r.get("id", f"resume_{idx}")
-                r_title = r.get("title", f"Резюме {idx}")
-                r_text = r.get("text", "")
-                res_blocks.append(f"=== [РЕЗЮМЕ #{idx}] ID: {r_id} | Должность: {r_title} ===\n{r_text}\n")
-            final_resume_text = "\n".join(res_blocks)
-            multi_info = "\nВыберите факты и стек из наиболее подходящего резюме кандидата."
-        elif resumes and len(resumes) == 1:
-            final_resume_text = resumes[0].get("text", "")
-
-        meta = self._extract_candidate_meta(final_resume_text, resumes)
-        candidate_name = meta.get("first_name") or ""
-        sign_str = f"«С уважением, {candidate_name}»" if candidate_name else "«С уважением»"
-
-        return f"""Напишите живое персонализированное сопроводительное письмо от имени кандидата на hh.ru (3–5 предложений, до 500 символов).
-
-РЕЗЮМЕ:
-{final_resume_text}
-{multi_info}
-
-ВАКАНСИЯ:
-{vacancy.get('title', 'Вакансия')} | {vacancy.get('company', '')}
-З/П: {vacancy.get('salary', 'Не указана')} | Опыт: {vacancy.get('experience', 'Не указан')} | Формат: {vacancy.get('employment', '')}, {vacancy.get('schedule', '')}, {vacancy.get('location', '')}
-Навыки: {skills_str}
-Описание:
-{vacancy.get('description', '')}
-
-ПРАВИЛА:
-- СТРОГИЙ ЗАПРЕТ: НЕ писать название позиции («Откликаюсь на позицию...»), НЕ использовать штампы («мой опыт решает задачи», «прошу рассмотреть», «с интересом ознакомился»), НЕ писать название компании в лоб.
-- СТРУКТУРА:
-  1. Вход сразу в суть и инженерный вызов проекта (например: «Здравствуйте! Обратил внимание на задачу по оптимизации пайплайнов и снижению latency: как раз недавно переводил сервис на асинхронный стек...»).
-  2. Фактура и инструмент из РЕЗЮМЕ (1–2 предложения с подтвержденным кейсом под задачу компании).
-  3. Партнерское приглашение к диалогу («Буду рад созвониться и обсудить технические решения. {sign_str}»).
-- ПОДПИСЬ: СТРОГО {sign_str} (НЕ писать «Кандидат»).
-- ТОН: уверенный диалог сильного инженера с нанимающим тимлидом, только реальные факты из резюме.
-
-Верните строго JSON в формате:
-{{
-  "cover_letter": "текст сопроводительного письма"
-}}
-"""
-
     def _mock_cover_letter(self, resume_text: str, vacancy: Dict[str, Any]) -> str:
         """Эвристическая генерация письма при отсутствии или сбое LLM API."""
         title = vacancy.get('title', 'позицию разработчика')
@@ -1829,11 +1151,7 @@ class LLMAnalyzer:
             resume_text = resumes[0].get("text", "")
 
         prompt = self._build_cover_letter_prompt(resume_text, vacancy, resumes)
-        try:
-            outcome = self._run_task(COVER_LETTER_TASK, prompt, _parse_cover_letter)
-        except QuotaExceededError as e:
-            logger.warning(f"Не удалось сгенерировать письмо через LLM ({e}). Используется эвристическое письмо.")
-            outcome = None
+        outcome = self._run_task(COVER_LETTER_TASK, prompt, _parse_cover_letter)
         if outcome is None:
             letter = self._mock_cover_letter(resume_text, vacancy)
         else:
@@ -1848,108 +1166,6 @@ class LLMAnalyzer:
                 letter = f"{clean_letter}\n\n{clean_postfix}"
 
         return letter
-
-    def _build_resume_analysis_prompt(self, resume_doc: str, vacancy: Dict[str, Any], facts: str = "") -> str:
-        skills_raw = vacancy.get('skills', [])
-        skills_str = ', '.join(skills_raw) if isinstance(skills_raw, list) else str(skills_raw or '')
-        return f"""Задача: дотянуть СУЩЕСТВУЮЩЕЕ резюме до этой вакансии, насколько это честно возможно, — без перегибов.
-Дотянуть = показать работодателю в первую очередь то, что у кандидата уже есть и что важно вакансии, и назвать
-равноценные замены нужных инструментов. Перегиб = приписать опыт, навык, масштаб или уровень, которого в резюме нет.
-Сейчас только разбор: по нему код переставит места работы, добавит смежные навыки, а отдельный шаг вынесет
-нужное в начало выбранных строк. Кандидат и вакансия могут быть из любой профессии.
-
-РЕЗЮМЕ (в квадратных скобках — id строк и блоков; {{N}} — номера частей строки; строки **жирным** без id — подзаголовки):
-{resume_doc}
-
-ВАКАНСИЯ:
-{vacancy.get('title', 'Вакансия')} | {vacancy.get('company', '')}
-Ключевые навыки: {skills_str or '(не указаны — возьмите из описания)'}
-Описание:
-{(vacancy.get('description') or '')[:4000]}
-{f"""
-УТОЧНЕНИЯ КАНДИДАТА (ответы на прошлые вопросы; это правда о кандидате, хотя в резюме этого нет):
-{facts}
-""" if facts else ""}
-1. requirements — до 12 требований вакансии. ОДНО требование = ОДИН навык, инструмент, обязанность или условие.
-   Каждый навык из «Ключевых навыков» — отдельное требование, requirement — ровно как он написан в списке
-   (по смыслу, а не по буквам: «ai agents» = «AI-агенты» в резюме — это "есть").
-   Перечисления разбивайте: «Linux, cloud (AWS/GCP)» → «Linux», «AWS или GCP»; «ML: tree-based, transformers» →
-   «tree-based модели», «transformers». Альтернативы из вакансии («LangGraph или AutoGen») — одно требование.
-   Для каждого статус:
-- "есть" — прямо видно в резюме. evidence — id строки или навык из резюме; where — id всех мест работы
-  (exp:N через запятую), где это видно; нет такого места работы — пусто.
-- "частично" — в резюме есть что-то родственное, но не это (другая часть области, тот же уровень без нужного
-  инструмента, опыт без нужного масштаба). Ничего не добавляется. evidence — что есть.
-- "близко" — только для конкретного инструмента (программа, библиотека, фреймворк, сервис, стандарт). Ответьте
-  на вопрос: «Какой КОНКРЕТНЫЙ инструмент из резюме работодатель примет вместо требуемого, потому что он того
-  же класса и решает ту же задачу?» evidence — название этого инструмента, буквально как в резюме (одно слово
-  или название, не строка и не описание). Ответа нет — это "частично" или "нет".
-  add_skill — требуемый инструмент из вакансии, ровно одно название.
-  Проверка: «Revit → ArchiCAD», «СБИС → Контур.Экстерн», «RabbitMQ → Kafka» — близко.
-  «PostgreSQL → AWS», «Langfuse → drift detection», «Python → tree-based модели», «агенты → MARL» — НЕ близко:
-  другой класс задач; это "частично" или "нет".
-  Стаж, масштаб, образование, языки, качества, предметная область, тип данных, обязанности — никогда не «близко»,
-  даже если в резюме есть похожее: это "есть" или "частично".
-- "нет" — в резюме ничего родственного; evidence пусто.
-   Уточнение кандидата, подтверждающее требование, — это "есть", evidence — его id (fact:N). Уточнение
-   «нет опыта» — статус по резюме, вопрос повторно не задавайте.
-   question — для "нет" и "частично", когда по резюме такой опыт ПРАВДОПОДОБЕН, но не написан (смежная работа,
-   те же задачи, тот же стек рядом): короткий конкретный вопрос кандидату, на который можно ответить фактом,
-   например «Писали ли вы Helm-чарты для деплоя сервисов в Kubernetes? Где и что именно?». Если опыта по
-   резюме быть не может или требование уже "есть" — пусто. Не больше 4 вопросов на всю вакансию.
-   Не спрашивайте про стаж, образование, языки и уровень — это видно из резюме; только про конкретный опыт.
-
-2. highlights — до 6 строк резюме (id вида summary:N или exp:N:M), где требование со статусом "есть" уже написано,
-   но теряется среди второстепенного, и его стоит вынести вперёд. parts — номера частей {{N}} этой строки, где
-   видно требование (обычно 1–2 номера), requirement — это требование из списка выше. Текст не пишите — только
-   номера. Если нужное уже в части {{1}}, строку не берите. Нечего подсвечивать — пустой список.
-
-Верните строго JSON:
-{{"requirements": [{{"requirement": "...", "status": "есть|частично|близко|нет", "evidence": "...", "where": "exp:1", "why": "...", "add_skill": "...", "question": ""}}],
- "highlights": [{{"target_id": "exp:1:2", "parts": [3], "requirement": "..."}}]}}
-"""
-
-    def _build_resume_rewrite_prompt(self, items: List[Dict[str, str]]) -> str:
-        blocks = "\n".join(f"[{i['target_id']}] {i['text']}\n   вынести вперёд: {i['phrase']}" for i in items)
-        return f"""Переформулируйте каждую строку резюме так, чтобы указанное было в начале строки.
-Начинайте с самого названия или сути, без предлога; строка должна читаться естественно, как в резюме.
-
-{blocks}
-
-Правила:
-- ничего не выбрасывайте: каждая часть исходной строки остаётся, меняются только порядок и связки
-  (в том числе начало строки — если оно уходит со своего места, поставьте его дальше);
-- только слова и факты самой строки: все числа, названия, аббревиатуры остаются; новых чисел, инструментов,
-  результатов и оценок («эксперт», «высоконагруженный») нет;
-- можно переставить части, заменить глагол на существительное («Готовлю документацию» → «Подготовка документации»),
-  убрать служебные слова; смысл и длина примерно те же;
-- язык — язык строки.
-Примеры: «Вёл закупки упаковки у 12 поставщиков, договоры в 1С», вынести «1С»
-  → «1С: закупки упаковки у 12 поставщиков и договоры».
-  «Перевёл учёт с бумаги на складскую систему», вынести «складскую систему»
-  → «Складская система: перевод учёта с бумаги» — направление «с … на …» не менять.
-Строку нельзя улучшить без новых слов — верните её как есть.
-
-Верните строго JSON: {{"lines": [{{"target_id": "...", "new_text": "..."}}]}}
-"""
-
-    def _build_resume_facts_prompt(self, items: List[Dict[str, str]]) -> str:
-        blocks = "\n".join(f"[{i['target_id']}] требование: {i['requirement']}\n   ответ кандидата: {i['answer']}" for i in items)
-        return f"""Оформите каждый ответ кандидата как одну строку резюме (пункт в описании места работы).
-
-{blocks}
-
-Правила:
-- только факты из ответа: все названия, числа и детали из него остаются; новых инструментов, чисел, результатов,
-  масштаба и оценок («эксперт», «успешно») нет;
-- уберите разговорное («да», «было дело», «немного»), начните с сути — действия или названия;
-- если из ответа не следует, что опыт был, верните пустой new_text;
-- язык — язык ответа, длина — одна строка.
-Пример: требование «Helm», ответ «да, писал чарты для пары своих сервисов в гриндате»
-  → «Helm-чарты для деплоя своих сервисов».
-
-Верните строго JSON: {{"lines": [{{"target_id": "...", "new_text": "..."}}]}}
-"""
 
     def phrase_resume_facts(self, items: List[Dict[str, str]]) -> Optional[List[Dict[str, str]]]:
         """Ответы кандидата (target_id, requirement, answer) → строки резюме. None — ИИ недоступен."""

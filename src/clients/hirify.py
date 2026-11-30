@@ -19,6 +19,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import requests
 
+from src.clients.base import StopRequestedError, sleep_interruptible
 from src.clients.habr import _parse_iso, _strip_html
 from src.core.contacts import APPLY_SUPPORTED, APPLYABLE_SOURCES, refresh_stored_contacts  # noqa: F401
 from src.core.paths import get_app_data_dir
@@ -243,17 +244,50 @@ class HirifyClient:
             self._http = http
         return self._http
 
+    RETRY_ATTEMPTS = 3
+    RETRY_BACKOFF_SEC = (0.5, 1.5)
+    RETRY_STATUS_CODES = {429, 500, 502, 503, 504}
+
+    def set_should_stop(self, should_stop) -> None:
+        self._should_stop = should_stop
+
     def _request(self, method: str, url: str, **kwargs) -> requests.Response:
-        with self._lock:
-            wait = self.REQUEST_DELAY_SEC - (time.time() - self._last_request)
-            if wait > 0:
-                time.sleep(wait)
-            kwargs.setdefault("timeout", self.REQUEST_TIMEOUT_SEC)
-            if not url.startswith("http"):
-                url = f"{self.BASE_URL}{url}"
-            resp = self._session().request(method, url, **kwargs)
-            self._last_request = time.time()
+        is_get = method.upper() == "GET"
+        attempts = self.RETRY_ATTEMPTS if is_get else 1
+        kwargs.setdefault("timeout", self.REQUEST_TIMEOUT_SEC)
+        if not url.startswith("http"):
+            url = f"{self.BASE_URL}{url}"
+        stop_fn = getattr(self, "_should_stop", None)
+
+        last_exc = None
+        for attempt in range(attempts):
+            if stop_fn and stop_fn():
+                raise StopRequestedError("Запрос к Hirify прерван пользователем")
+            with self._lock:
+                wait = self.REQUEST_DELAY_SEC - (time.time() - self._last_request)
+                if wait > 0 and sleep_interruptible(wait, stop_fn):
+                    raise StopRequestedError("Ожидание Hirify прервано пользователем")
+                try:
+                    resp = self._session().request(method, url, **kwargs)
+                    self._last_request = time.time()
+                except (requests.Timeout, requests.ConnectionError) as e:
+                    self._last_request = time.time()
+                    last_exc = e
+                    if attempt + 1 >= attempts:
+                        raise
+                    delay = self.RETRY_BACKOFF_SEC[min(attempt, len(self.RETRY_BACKOFF_SEC) - 1)]
+                    logger.warning(f"Сетевой сбой Hirify ({e}), повтор через {delay}с ({attempt + 1}/{attempts})...")
+                    if sleep_interruptible(delay, stop_fn):
+                        raise StopRequestedError("Повтор запроса Hirify прерван пользователем")
+                    continue
+            if is_get and resp.status_code in self.RETRY_STATUS_CODES and attempt + 1 < attempts:
+                delay = self.RETRY_BACKOFF_SEC[min(attempt, len(self.RETRY_BACKOFF_SEC) - 1)]
+                logger.warning(f"Hirify вернула {resp.status_code} для {url}, повтор через {delay}с ({attempt + 1}/{attempts})...")
+                if sleep_interruptible(delay, stop_fn):
+                    raise StopRequestedError("Повтор запроса Hirify прерван пользователем")
+                continue
             return resp
+        raise last_exc
 
     def _get_json(self, path: str, params: Dict[str, Any] = None) -> Dict[str, Any]:
         resp = self._request("GET", path, params=params, headers={"Accept": "application/json"})

@@ -1,13 +1,17 @@
 import os
 import logging
+import sqlite3
 from fastapi import FastAPI
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from src.core.paths import get_bundle_dir
 from src.db import database
+from src.db.connection import format_db_error
 from src.api.security import API_TOKEN, local_only_middleware
+from src.clients.base import CaptchaRequiredError, SessionExpiredError
 from src.clients.browser import BrowserBusyError
+from src.clients.llm import QuotaExceededError
 from src.api.routes import (
     auth_router,
     settings_router,
@@ -36,6 +40,27 @@ def create_app() -> FastAPI:
     @app.exception_handler(BrowserBusyError)
     async def browser_busy_handler(request, exc: BrowserBusyError):
         return JSONResponse(status_code=409, content={"detail": str(exc), "message": str(exc)})
+
+    @app.exception_handler(SessionExpiredError)
+    async def session_expired_handler(request, exc: SessionExpiredError):
+        msg = str(exc) or "Сессия площадки истекла — войдите заново через кнопку входа."
+        return JSONResponse(status_code=401, content={"detail": msg, "message": msg})
+
+    @app.exception_handler(CaptchaRequiredError)
+    async def captcha_required_handler(request, exc: CaptchaRequiredError):
+        msg = str(exc) or "Площадка запросила проверку (капчу) — откройте сайт в браузере и пройдите проверку."
+        return JSONResponse(status_code=429, content={"detail": msg, "message": msg})
+
+    @app.exception_handler(QuotaExceededError)
+    async def quota_exceeded_handler(request, exc: QuotaExceededError):
+        msg = str(exc) or "Все настроенные ИИ-провайдеры сейчас недоступны или исчерпали лимит."
+        return JSONResponse(status_code=503, content={"detail": msg, "message": msg})
+
+    @app.exception_handler(sqlite3.Error)
+    async def sqlite_error_handler(request, exc: sqlite3.Error):
+        logging.getLogger("API").exception(f"Ошибка БД на {request.method} {request.url.path}: {exc}")
+        status_code, message = format_db_error(exc)
+        return JSONResponse(status_code=status_code, content={"detail": message, "message": message})
 
     @app.exception_handler(Exception)
     async def unhandled_error_handler(request, exc: Exception):

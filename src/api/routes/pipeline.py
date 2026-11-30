@@ -1,6 +1,9 @@
 import logging
+import sqlite3
 from typing import List
 from fastapi import APIRouter, BackgroundTasks
+from src.clients.factory import PLATFORMS, get_platform
+from src.db.connection import format_db_error
 from src.pipeline.runner import run_pipeline
 from src.api.routes.settings import get_settings
 import src.api.state as state
@@ -41,19 +44,27 @@ def run_pipeline_task(queries: List[str], area_id: str, threshold: int, resume_i
                 state.cached_login_status = False
                 state.cached_user_info = None
                 state.last_login_check_time = 0.0
+    except sqlite3.Error as db_err:
+        logger.exception(f"Ошибка БД в фоновой задаче сканирования: {db_err}")
+        _, msg = format_db_error(db_err)
+        state.update_pipeline(last_status="error", last_error=msg)
     except Exception as e:
         logger.exception(f"Error in pipeline background task: {e}")
-        state.update_pipeline(last_error=str(e))
+        state.update_pipeline(last_status="error", last_error=str(e) or "Неожиданная ошибка при сканировании.")
     finally:
         state.release_pipeline()
 
 @router.post("/api/search")
 def trigger_search(background_tasks: BackgroundTasks):
     """Запускает процесс фонового сканирования."""
+    from src.clients.llm import LLMAnalyzer, NO_AI_PROVIDER_ERROR
+    if not LLMAnalyzer.has_configured_providers():
+        return {"status": "error", "reason": "no_ai_provider", "message": NO_AI_PROVIDER_ERROR}
     if state.login_browser_active:
-        return {"status": "error", "message": "Открыто окно входа в hh.ru — завершите вход и закройте его."}
+        site_title = PLATFORMS.get(get_platform(), {}).get("title", "площадку")
+        return {"status": "error", "message": f"Открыто окно входа в {site_title} — завершите вход и закройте его."}
     if not state.try_claim_pipeline():
-        return {"status": "error", "message": "Search is already running"}
+        return {"status": "error", "message": "Сканирование уже запущено."}
 
     try:
         settings = get_settings()

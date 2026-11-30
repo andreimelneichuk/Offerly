@@ -10,6 +10,7 @@ import threading
 from datetime import datetime, timedelta, timezone
 from typing import List, Dict, Any, Tuple, Optional
 from playwright.sync_api import sync_playwright
+from src.clients.base import CaptchaRequiredError, SessionExpiredError
 from src.core.paths import get_app_data_dir
 
 logger = logging.getLogger("HHBrowserClient")
@@ -901,15 +902,51 @@ class HHBrowserClient:
             })
         return vacancies
 
-    def _collect_serp(self, base_url: str, max_pages: int, label: str, wait_timeout: int) -> List[Dict[str, Any]]:
+    @staticmethod
+    def _check_page_blockers(page, *, check_login: bool = False) -> None:
+        """Проверяет, не показала ли страница hh.ru капчу/антибот или редирект на вход."""
+        try:
+            url = (page.url or "").lower()
+        except Exception:
+            url = ""
+        try:
+            title = (page.title() or "").lower()
+        except Exception:
+            title = ""
+
+        captcha_in_url = any(k in url for k in ("captcha", "ddos-guard", "/blocked"))
+        captcha_in_title = any(k in title for k in ("captcha", "не робот", "проверка браузера", "доступ ограничен"))
+        has_captcha_dom = False
+        if not (captcha_in_url or captcha_in_title):
+            try:
+                has_captcha_dom = bool(page.query_selector('[data-qa="account-captcha"], [data-qa="captcha"], img[src*="captcha"]'))
+            except Exception:
+                has_captcha_dom = False
+
+        if captcha_in_url or captcha_in_title or has_captcha_dom:
+            raise CaptchaRequiredError(
+                "hh.ru запросил проверку (капчу). Откройте hh.ru в браузере, пройдите проверку и повторите сканирование."
+            )
+        if check_login and "/account/login" in url:
+            raise SessionExpiredError("Сессия hh.ru истекла — войдите заново через кнопку входа.")
+
+    def set_should_stop(self, should_stop) -> None:
+        self._should_stop = should_stop
+
+    def _collect_serp(self, base_url: str, max_pages: int, label: str, wait_timeout: int,
+                      should_stop=None) -> List[Dict[str, Any]]:
         """Обходит страницы выдачи hh.ru и собирает вакансии (с датами, если доступно состояние страницы)."""
         vacancies = []
+        stop_fn = should_stop or getattr(self, "_should_stop", None)
         try:
             with self._lock:
                 self._ensure_started()
                 page = self.context.new_page()
 
                 for current_page in range(max_pages):
+                    if stop_fn and stop_fn():
+                        logger.info(f"Сбор {label} остановлен пользователем на странице {current_page}.")
+                        break
                     url = f"{base_url}&page={current_page}"
                     logger.info(f"Переход на страницу {label} {current_page}: {url}")
                     try:
@@ -922,6 +959,8 @@ class HHBrowserClient:
                     except Exception:
                         logger.info(f"Не удалось дождаться карточек вакансий на странице {label}.")
 
+                    self._check_page_blockers(page)
+
                     found = self._read_serp_state(page)
                     if found is None:
                         found = self._read_serp_dom(page)
@@ -932,6 +971,10 @@ class HHBrowserClient:
                     vacancies.extend(found)
 
                 page.close()
+        except (CaptchaRequiredError, SessionExpiredError):
+            if 'page' in locals() and not page.is_closed():
+                page.close()
+            raise
         except Exception as e:
             logger.error(f"Исключение при сборе {label}: {e}")
             if 'page' in locals() and not page.is_closed():
@@ -977,6 +1020,8 @@ class HHBrowserClient:
                     page.goto(f"https://hh.ru/vacancy/{vacancy_id}", wait_until="domcontentloaded", timeout=15000)
                 except Exception as goto_err:
                     logger.warning(f"Предупреждение навигации в get_vacancy_details {vacancy_id}: {goto_err}")
+
+                self._check_page_blockers(page)
                 
                 title_elem = page.query_selector('[data-qa="vacancy-title"]')
                 title = title_elem.text_content().strip() if title_elem else "Вакансия"
@@ -1037,6 +1082,10 @@ class HHBrowserClient:
                     "alternate_url": f"https://hh.ru/vacancy/{vacancy_id}",
                     "already_applied": already_applied
                 }
+        except (CaptchaRequiredError, SessionExpiredError):
+            if 'page' in locals() and not page.is_closed():
+                page.close()
+            raise
         except Exception as e:
             logger.error(f"Не удалось получить детали вакансии {vacancy_id}: {e}")
             if 'page' in locals() and not page.is_closed():
@@ -1167,6 +1216,7 @@ class HHBrowserClient:
                 except Exception as goto_err:
                     logger.warning(f"Предупреждение навигации в apply_to_vacancy {vacancy_id}: {goto_err}")
                 page.wait_for_load_state("domcontentloaded")
+                self._check_page_blockers(page, check_login=True)
             
                 # 1. Проверяем, откликнулись ли уже или получен отказ
                 viewed = page.query_selector('[data-qa="vacancy-response-link-viewed"], [data-qa="vacancy-response-link-rejected"]')
@@ -1292,6 +1342,12 @@ class HHBrowserClient:
                                                 pass
 
                 # 6. Раскрываем поле сопроводительного письма (на новой верстке это [data-qa="add-cover-letter"])
+                letter_selector = (
+                    '[data-qa="vacancy-response-popup-form-letter-input"], '
+                    '[data-qa="vacancy-response-letter-input"], '
+                    'textarea[data-qa*="letter"], '
+                    'textarea:not([name*="task"])'
+                )
                 letter_toggles = page.query_selector_all(
                     '[data-qa="add-cover-letter"], [data-qa="vacancy-response-letter-toggle"], button:has-text("Добавить сопроводительное"), button:has-text("Написать сопроводительное"), button:has-text("Сопроводительное письмо"), a:has-text("сопроводительное"), [data-qa="vacancy-response-letter-informer"]'
                 )
@@ -1299,15 +1355,16 @@ class HHBrowserClient:
                     try:
                         if toggle.is_visible():
                             toggle.click()
-                            page.wait_for_timeout(400)
+                            try:
+                                page.wait_for_selector(letter_selector, state="visible", timeout=2500)
+                            except Exception:
+                                page.wait_for_timeout(400)
                             break
                     except Exception:
                         pass
 
                 # 7. Ищем поле ввода сопроводительного письма
-                letter_input = page.query_selector(
-                    '[data-qa="vacancy-response-popup-form-letter-input"], [data-qa="vacancy-response-letter-input"], textarea[data-qa*="letter"], textarea:not([name*="task"])'
-                )
+                letter_input = page.query_selector(letter_selector)
                 if not letter_input:
                     # Резервный поиск textarea
                     all_textareas = page.query_selector_all('textarea')
@@ -1316,24 +1373,31 @@ class HHBrowserClient:
                     elif len(all_textareas) > 1:
                         # Берем последний textarea (обычно письмо в конце)
                         letter_input = all_textareas[-1]
-                
+
+                letter_filled = False
                 if letter_input and cover_letter:
                     try:
                         letter_input.scroll_into_view_if_needed()
                         letter_input.click()
                         letter_input.fill("")
                         letter_input.fill(cover_letter)
+                        letter_filled = True
                         logger.info(f"Сопроводительное письмо успешно вставлено в форму ({len(cover_letter)} симв.).")
                     except Exception as input_err:
                         logger.warning(f"Не удалось заполнить поле письма: {input_err}")
-                else:
-                    logger.warning("Поле сопроводительного письма не найдено или письмо пустое, отправляем отклик без него.")
-                    
+                elif cover_letter:
+                    logger.warning("Поле сопроводительного письма не найдено на форме отклика hh.ru.")
+
                 # 8. Отправка отклика
                 if dry_run:
                     logger.info(f"[DRY RUN] Отклик на {vacancy_id} не отправлен. Письмо:\n{cover_letter}\nОтветы:\n{answers}")
                     page.close()
                     return True, "DRY_RUN_SUCCESS"
+
+                if cover_letter and not letter_filled:
+                    logger.error(f"Отклик на {vacancy_id} отменён: поле сопроводительного письма не найдено или не заполнилось.")
+                    page.close()
+                    return False, "Не удалось вставить сопроводительное письмо в форму hh.ru — отклик отменён, чтобы не отправлять без письма"
                     
                 submit_btn = page.query_selector(
                     '[data-qa="vacancy-response-submit-popup"], [data-qa="vacancy-response-popup-submit"], button:has-text("Отправить отклик"), button:has-text("Откликнуться")'
@@ -1354,6 +1418,10 @@ class HHBrowserClient:
                 logger.info(f"Отклик успешно отправлен на вакансию {vacancy_id}!")
                 page.close()
                 return True, ""
+        except (CaptchaRequiredError, SessionExpiredError):
+            if 'page' in locals() and not page.is_closed():
+                page.close()
+            raise
         except Exception as e:
             logger.exception(f"Исключение при отклике на вакансию {vacancy_id}: {e}")
             if 'page' in locals() and not page.is_closed():

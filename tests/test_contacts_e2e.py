@@ -55,12 +55,15 @@ def fake_get_json(self, path, params=None):
     return {"id": int(vid), "slug": f"{vid}-job", "text": "Описание", "source_secondary": "telegram"}
 
 
+@unittest.skipIf(os.environ.get("SKIP_BROWSER_TESTS"), "SKIP_BROWSER_TESTS установлен")
 class ContactsE2E(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls.tmp.cleanup)
         cls.old_db = database.DB_PATH
         database.DB_PATH = os.path.join(cls.tmp.name, "e2e.db")
+        cls.addClassCleanup(setattr, database, "DB_PATH", cls.old_db)
         database.init_db()
         database.set_config_value("platform", "hirify")
         for vid, source, contacts in VACANCIES:
@@ -68,34 +71,30 @@ class ContactsE2E(unittest.TestCase):
         cls.patches = [patch.object(HirifyClient, "_request", fake_request),
                        patch.object(HirifyClient, "_get_json", fake_get_json),
                        patch("src.api.routes.vacancies.webbrowser.open", return_value=True)]
-        started = [p.start() for p in cls.patches]
+        started = []
+        for p in cls.patches:
+            started.append(p.start())
+            cls.addClassCleanup(p.stop)
         cls.opened = started[2]
         with socket.socket() as s:
             s.bind(("127.0.0.1", 0))
             port = s.getsockname()[1]
         cls.server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="error"))
         threading.Thread(target=cls.server.run, daemon=True).start()
+        cls.addClassCleanup(setattr, cls.server, "should_exit", True)
         while not cls.server.started:
             time.sleep(0.05)
         cls.pw = sync_playwright().start()
+        cls.addClassCleanup(cls.pw.stop)
         try:
             cls.browser = cls.pw.chromium.launch(headless=True)
         except Exception:
             cls.browser = cls.pw.chromium.launch(channel="chrome", headless=True)
+        cls.addClassCleanup(cls.browser.close)
         ctx = cls.browser.new_context(viewport={"width": 1280, "height": 850}, permissions=["clipboard-read", "clipboard-write"])
         cls.page = ctx.new_page()
         cls.page.goto(f"http://127.0.0.1:{port}")
         cls.page.wait_for_selector(".vacancy-card[data-id='hirify_11']")
-
-    @classmethod
-    def tearDownClass(cls):
-        cls.browser.close()
-        cls.pw.stop()
-        cls.server.should_exit = True
-        for p in cls.patches:
-            p.stop()
-        database.DB_PATH = cls.old_db
-        cls.tmp.cleanup()
 
     def setUp(self):
         self.page.evaluate("document.getElementById('vacancy-modal').classList.add('hide')")

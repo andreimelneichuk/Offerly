@@ -147,6 +147,7 @@ class TestHHApplierComprehensive(unittest.TestCase):
 
         with patch("src.api.routes.vacancies.create_client", return_value=mock_hh_client), \
              patch("src.pipeline.runner.load_resume_text", return_value="Senior Python Engineer"), \
+             patch.object(LLMAnalyzer, "has_configured_providers", return_value=True), \
              patch.object(LLMAnalyzer, "analyze_vacancy", return_value=mock_analysis):
             
             # Запускаем переоценку одной вакансии
@@ -165,7 +166,8 @@ class TestHHApplierComprehensive(unittest.TestCase):
         database.save_vacancy("err_1", "Backend Dev", "CompA", "failed", 0)
         database.save_vacancy("err_2", "Fullstack Dev", "CompB", "failed", 0)
 
-        res = self.client.post("/api/reanalyze-all-failed")
+        with patch.object(LLMAnalyzer, "has_configured_providers", return_value=True):
+            res = self.client.post("/api/reanalyze-all-failed")
         self.assertEqual(res.status_code, 200)
         data = res.json()
         self.assertEqual(data["status"], "started")
@@ -589,7 +591,8 @@ class TestHHApplierComprehensive(unittest.TestCase):
         conn.close()
 
         # Вызываем эндпоинт генерации письма
-        res = self.client.post("/api/generate-cover-letter/vac_ignored_1")
+        with patch.object(LLMAnalyzer, "has_configured_providers", return_value=True):
+            res = self.client.post("/api/generate-cover-letter/vac_ignored_1")
         self.assertEqual(res.status_code, 200)
         data = res.json()
         self.assertEqual(data["status"], "ok")

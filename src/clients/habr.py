@@ -19,6 +19,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import requests
 
+from src.clients.base import StopRequestedError, sleep_interruptible
 from src.core.paths import get_app_data_dir
 from src.db import database
 
@@ -105,16 +106,49 @@ class HabrCareerClient:
             self._http = http
         return self._http
 
+    RETRY_ATTEMPTS = 3
+    RETRY_BACKOFF_SEC = (0.5, 1.5)
+    RETRY_STATUS_CODES = {429, 500, 502, 503, 504}
+
+    def set_should_stop(self, should_stop) -> None:
+        self._should_stop = should_stop
+
     def _request(self, method: str, path: str, **kwargs) -> requests.Response:
-        with self._lock:
-            wait = self.REQUEST_DELAY_SEC - (time.time() - self._last_request)
-            if wait > 0:
-                time.sleep(wait)
-            kwargs.setdefault("timeout", self.REQUEST_TIMEOUT_SEC)
-            url = path if path.startswith("http") else f"{self.BASE_URL}{path}"
-            resp = self._session().request(method, url, **kwargs)
-            self._last_request = time.time()
+        is_get = method.upper() == "GET"
+        attempts = self.RETRY_ATTEMPTS if is_get else 1
+        url = path if path.startswith("http") else f"{self.BASE_URL}{path}"
+        kwargs.setdefault("timeout", self.REQUEST_TIMEOUT_SEC)
+        stop_fn = getattr(self, "_should_stop", None)
+
+        last_exc = None
+        for attempt in range(attempts):
+            if stop_fn and stop_fn():
+                raise StopRequestedError("Запрос к Хабр Карьере прерван пользователем")
+            with self._lock:
+                wait = self.REQUEST_DELAY_SEC - (time.time() - self._last_request)
+                if wait > 0 and sleep_interruptible(wait, stop_fn):
+                    raise StopRequestedError("Ожидание Хабр Карьеры прервано пользователем")
+                try:
+                    resp = self._session().request(method, url, **kwargs)
+                    self._last_request = time.time()
+                except (requests.Timeout, requests.ConnectionError) as e:
+                    self._last_request = time.time()
+                    last_exc = e
+                    if attempt + 1 >= attempts:
+                        raise
+                    delay = self.RETRY_BACKOFF_SEC[min(attempt, len(self.RETRY_BACKOFF_SEC) - 1)]
+                    logger.warning(f"Сетевой сбой Хабр Карьеры ({e}), повтор через {delay}с ({attempt + 1}/{attempts})...")
+                    if sleep_interruptible(delay, stop_fn):
+                        raise StopRequestedError("Повтор запроса Хабр Карьеры прерван пользователем")
+                    continue
+            if is_get and resp.status_code in self.RETRY_STATUS_CODES and attempt + 1 < attempts:
+                delay = self.RETRY_BACKOFF_SEC[min(attempt, len(self.RETRY_BACKOFF_SEC) - 1)]
+                logger.warning(f"Хабр Карьера вернула {resp.status_code} для {path}, повтор через {delay}с ({attempt + 1}/{attempts})...")
+                if sleep_interruptible(delay, stop_fn):
+                    raise StopRequestedError("Повтор запроса Хабр Карьеры прерван пользователем")
+                continue
             return resp
+        raise last_exc
 
     def _get_json(self, path: str, params: Dict[str, Any] = None) -> Dict[str, Any]:
         resp = self._request("GET", path, params=params, headers={"Accept": "application/json"})
@@ -550,10 +584,19 @@ class HabrCareerClient:
                 again, _ = self._get_page(f"/vacancies/{bare}")
                 response_id = ((self._ssr_state(again or "").get("createResponse") or {}).get("response") or {}).get("id")
             if cover_letter and response_id:
-                patched = self._request(
-                    "PATCH", f"/api/frontend/vacancies/{bare}/responses/{response_id}",
-                    headers=headers, files={"body": (None, cover_letter)})
-                if patched.status_code != 200:
+                patched = None
+                for attempt in range(2):
+                    try:
+                        patched = self._request(
+                            "PATCH", f"/api/frontend/vacancies/{bare}/responses/{response_id}",
+                            headers=headers, files={"body": (None, cover_letter)})
+                        if patched.status_code == 200:
+                            break
+                    except requests.RequestException as patch_err:
+                        logger.warning(f"Сбой прикрепления письма на Хабр Карьере ({patch_err}), попытка {attempt + 1}/2")
+                    if attempt == 0:
+                        time.sleep(0.5)
+                if not patched or patched.status_code != 200:
                     return True, "Отклик создан, но сопроводительное не сохранилось"
             return True, ""
         except (requests.RequestException, ValueError) as e:

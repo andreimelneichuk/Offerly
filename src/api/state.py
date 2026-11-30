@@ -1,7 +1,6 @@
 import asyncio
 import copy
 import os
-import queue
 import threading
 from typing import List, Dict, Any, Optional
 from fastapi import HTTPException
@@ -29,12 +28,14 @@ pipeline_status = {
 # Состояние меняют фоновые потоки (сканирование, переоценка) и обработчики запросов одновременно,
 # поэтому все изменения и чтения для ответа API идут через эти функции под одной блокировкой
 _pipeline_lock = threading.RLock()
+_stop_event = threading.Event()
 
 def try_claim_pipeline() -> bool:
     """Атомарно помечает фоновую задачу как запущенную. False — если уже что-то выполняется."""
     with _pipeline_lock:
         if pipeline_status["is_running"]:
             return False
+        _stop_event.clear()
         pipeline_status.update(
             is_running=True,
             stop_requested=False,
@@ -49,6 +50,7 @@ def try_claim_pipeline() -> bool:
 def release_pipeline():
     """Снимает отметку о выполнении фоновой задачи."""
     with _pipeline_lock:
+        _stop_event.clear()
         pipeline_status.update(is_running=False, stop_requested=False, currently_processing=None)
 
 def update_pipeline(**fields):
@@ -61,10 +63,14 @@ def request_stop() -> bool:
         if not pipeline_status["is_running"]:
             return False
         pipeline_status["stop_requested"] = True
+        _stop_event.set()
         return True
 
 def is_stop_requested() -> bool:
-    return bool(pipeline_status.get("stop_requested"))
+    return _stop_event.is_set() or bool(pipeline_status.get("stop_requested"))
+
+# Позволяет sleep_interruptible использовать мгновенный Event.wait() вместо polling
+is_stop_requested.event = _stop_event
 
 def pipeline_snapshot() -> Dict[str, Any]:
     """Согласованная копия состояния для ответа API."""
@@ -86,7 +92,14 @@ def ensure_browser_available():
     if pipeline_status.get("is_running"):
         raise HTTPException(status_code=409, detail="Идёт сканирование или переоценка — дождитесь завершения или остановите его.")
     if login_browser_active:
-        raise HTTPException(status_code=409, detail="Открыто окно входа в hh.ru — завершите вход и закройте его.")
+        raise HTTPException(status_code=409, detail="Открыто окно входа на площадку — завершите вход и закройте его.")
+
+
+def ensure_ai_provider_configured():
+    """Отклоняет запрос (400), если не подключён ни один ИИ-провайдер."""
+    from src.clients.llm import LLMAnalyzer, NO_AI_PROVIDER_ERROR
+    if not LLMAnalyzer.has_configured_providers():
+        raise HTTPException(status_code=400, detail=NO_AI_PROVIDER_ERROR)
 
 class SearchSettings(BaseModel):
     queries: List[str] = []
@@ -202,22 +215,18 @@ class OpenUrlPayload(BaseModel):
 
 async def run_in_clean_thread(func, *args, **kwargs):
     """Выполняет синхронную функцию в чистом потоке без asyncio-окружения."""
-    q = queue.Queue()
-    
+    loop = asyncio.get_running_loop()
+    future = loop.create_future()
+
     def worker():
         try:
             res = func(*args, **kwargs)
-            q.put((True, res))
-        except Exception as err:
-            q.put((False, err))
-            
-    thread = threading.Thread(target=worker)
-    thread.start()
-    
-    while thread.is_alive():
-        await asyncio.sleep(0.05)
-        
-    success, val = q.get()
-    if not success:
-        raise val
-    return val
+        except BaseException as err:
+            if not future.done():
+                loop.call_soon_threadsafe(future.set_exception, err)
+        else:
+            if not future.done():
+                loop.call_soon_threadsafe(future.set_result, res)
+
+    threading.Thread(target=worker, daemon=True).start()
+    return await future
