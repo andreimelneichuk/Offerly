@@ -388,9 +388,10 @@ class HHBrowserClient:
 
                 # Если авторизован, сразу извлекаем email и имя
                 email = str(auth_info.get("login", "")) if auth_info and auth_info.get("login") else "Не указан"
-                name_elem = page.query_selector('.resume-header-name, .applicant-name, [data-qa="mainmenu_applicantInfo"], [data-qa="profileAndResumes-button"]')
-                name = name_elem.text_content().strip() if name_elem else "Пользователь HH"
-                if not name or "Резюме" in name:
+                name_elem = page.query_selector('.resume-header-name, .applicant-name, [data-qa="mainmenu_applicantInfo"]')
+                name = name_elem.text_content().strip() if name_elem else ""
+                name_lower = name.lower()
+                if not name or any(w in name_lower for w in ("резюме", "resume", "профил", "profile")):
                     name = email.split("@")[0] if "@" in email else "Пользователь HH"
                 avatar = self._read_user_avatar(page)
 
