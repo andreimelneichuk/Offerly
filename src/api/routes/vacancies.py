@@ -13,11 +13,17 @@ from src.clients.browser import BrowserBusyError
 from src.clients.factory import PLATFORMS, create_client, get_platform, resume_config_key
 from src.clients.habr import HabrCareerClient
 from src.clients.hirify import APPLYABLE_SOURCES, HirifyClient, HirifyAuthError, HirifyLimitError
+from src.clients.telegram import (
+    ID_PREFIX as TG_ID_PREFIX,
+    make_vacancy_id as make_tg_vacancy_id,
+    merge_parsed_tg_post,
+    parse_vacancy_id as parse_tg_vacancy_id,
+)
 from src.core.contacts import CONTACT_TYPES, contact_types, refresh_stored_contacts
 from src.core.errors import ERROR_CATEGORIES, describe_vacancy_error
 from src.clients.llm import LLMAnalyzer, QuotaExceededError
 from src.pipeline.runner import load_candidate_resumes
-from src.pipeline.processing import decide_and_apply, listing_info
+from src.pipeline.processing import decide_and_apply, listing_info, prepare_telegram_vacancy
 from src.pipeline import resume_tailor
 from src.pipeline.resume_pdf import render_pdf
 from src.api.state import (
@@ -60,7 +66,7 @@ def _require_resumes(hh_client, target_resume_id: str) -> List[Dict[str, Any]]:
     return candidate_resumes
 
 def extract_vacancy_id_from_url(url_or_id: str) -> str:
-    """Извлекает ID вакансии из URL или сырой строки. Вакансии Хабр Карьеры получают префикс habr_."""
+    """Извлекает ID вакансии из URL или сырой строки. Вакансии Хабр Карьеры получают префикс habr_, Telegram — tg_."""
     url_or_id = url_or_id.strip()
     import re
     habr = re.search(r'career\.habr\.com/vacancies/(\d+)', url_or_id)
@@ -69,7 +75,10 @@ def extract_vacancy_id_from_url(url_or_id: str) -> str:
     hirify = re.search(r'hirify\.me/jobs/(\d+)', url_or_id)
     if hirify:
         return f"{HirifyClient.ID_PREFIX}{hirify.group(1)}"
-    if url_or_id.startswith((HabrCareerClient.ID_PREFIX, HirifyClient.ID_PREFIX)):
+    tg = re.search(r'(?:t|telegram)\.me/(?:s/)?([a-zA-Z][a-zA-Z0-9_]{3,63})/(\d+)', url_or_id, re.I)
+    if tg:
+        return make_tg_vacancy_id(tg.group(1), int(tg.group(2)))
+    if url_or_id.startswith((HabrCareerClient.ID_PREFIX, HirifyClient.ID_PREFIX, TG_ID_PREFIX)):
         return url_or_id
     if get_platform() == "habr" and url_or_id.isdigit():
         return f"{HabrCareerClient.ID_PREFIX}{url_or_id}"
@@ -101,7 +110,7 @@ def get_jobs(status: str = "all", limit: int = 50, offset: int = 0, contact_filt
     jobs = []
     for r in rows:
         vid = r["id"]
-        is_hirify = str(vid).startswith(HirifyClient.ID_PREFIX)
+        has_contacts = str(vid).startswith((HirifyClient.ID_PREFIX, TG_ID_PREFIX))
         item = {
             "id": vid,
             "title": r["title"],
@@ -120,8 +129,8 @@ def get_jobs(status: str = "all", limit: int = 50, offset: int = 0, contact_filt
             "salary": r["salary"],
             "logo_url": r["logo_url"],
             "source": r["source"],
-            "contacts": refresh_stored_contacts(r["contacts"], r["source"]) if is_hirify else r["contacts"],
-            "contact_types": contact_types(r["contacts"], r["source"]) if is_hirify else []
+            "contacts": refresh_stored_contacts(r["contacts"], r["source"]) if has_contacts else r["contacts"],
+            "contact_types": contact_types(r["contacts"], r["source"]) if has_contacts else []
         }
         if r["status"] == "failed":
             err_info = describe_vacancy_error(r["analysis_reason"], r["match_score"])
@@ -134,7 +143,7 @@ def get_jobs(status: str = "all", limit: int = 50, offset: int = 0, contact_filt
         
     stats = database.get_all_counts(platform)
     result = {"jobs": jobs, "stats": stats}
-    if platform == "hirify":
+    if platform in ("hirify", "telegram"):
         result["contact_counts"] = database.get_contact_type_counts(status, platform)
     if status == "failed":
         result["error_counts"] = database.get_error_category_counts(platform)
@@ -266,7 +275,12 @@ async def quick_apply(payload: QuickApplyPayload):
     """Быстрый ИИ-отклик по ссылке/ID вакансии."""
     vacancy_id = extract_vacancy_id_from_url(payload.url_or_id)
     vacancy_site = database.vacancy_platform(vacancy_id)
-    if not vacancy_id or not vacancy_id.removeprefix(database.PLATFORM_ID_PREFIXES.get(vacancy_site, "")).isdigit():
+    is_valid_id = (
+        parse_tg_vacancy_id(vacancy_id) is not None
+        if vacancy_site == "telegram"
+        else bool(vacancy_id and vacancy_id.removeprefix(database.PLATFORM_ID_PREFIXES.get(vacancy_site, "")).isdigit())
+    )
+    if not is_valid_id:
         raise HTTPException(status_code=400, detail="Некорректная ссылка или ID вакансии")
     if vacancy_site != get_platform():
         target = PLATFORMS[vacancy_site]["title"] if vacancy_site != "hh" else "hh.ru"
@@ -283,12 +297,22 @@ async def quick_apply(payload: QuickApplyPayload):
             if not details or not details.get("title"):
                 raise HTTPException(status_code=404, detail=f"Вакансия {vacancy_id} не найдена или недоступна")
 
-            title = details.get("title", "Без названия")
-            company = details.get("company", "")
             threshold = _match_threshold()
             is_dry_run = _is_dry_run()
 
             analyzer = LLMAnalyzer()
+            if vacancy_id.startswith(TG_ID_PREFIX):
+                tg_parsed = analyzer.parse_telegram_post(
+                    raw_text=details.get("description", ""),
+                    extracted_contacts=details.get("contacts"),
+                    html_links=details.get("html_links"),
+                    channel_name=details.get("source_title", ""),
+                )
+                details = merge_parsed_tg_post(details, tg_parsed)
+
+            title = details.get("title", "Без названия")
+            company = details.get("company", "")
+
             try:
                 analysis = analyzer.analyze_vacancy(resumes=candidate_resumes, vacancy=details, threshold=threshold)
             except Exception as e:
@@ -396,6 +420,16 @@ async def reanalyze_vacancy(vacancy_id: str):
 
             threshold = _match_threshold()
             analyzer = LLMAnalyzer()
+            vacancy_details, tg_parsed, is_tg_vac = prepare_telegram_vacancy(analyzer, vacancy_id, vacancy_details)
+            if not is_tg_vac:
+                reason = f"[{getattr(tg_parsed, 'post_kind', 'other')}] {getattr(tg_parsed, 'non_vacancy_reason', '') or 'Пост не является вакансией'}"
+                database.save_vacancy(
+                    vacancy_id=vacancy_id, title=vacancy_details.get("title", row["title"] or "Пост Telegram"),
+                    company=vacancy_details.get("company", row["company"] or ""),
+                    status="ignored", match_score=0, analysis_reason=reason, cover_letter="",
+                    **listing_info(vacancy_details)
+                )
+                return {"status": "ok", "new_status": "ignored", "score": 0, "resume": None}
             analysis = analyzer.analyze_vacancy(resumes=candidate_resumes, vacancy=vacancy_details, threshold=threshold)
             decision = decide_and_apply(
                 hh_client, analyzer, vacancy_id, vacancy_details, analysis, candidate_resumes,
@@ -496,13 +530,16 @@ def _tailored_payload(saved: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
-def _require_external_hirify_vacancy(vacancy_id: str):
-    """Подгонка резюме — только для внешних источников Hirify: на hh и Hirify отклик уходит вашей анкетой."""
+def _require_external_vacancy(vacancy_id: str):
+    """Подгонка резюме — для внешних источников Hirify и Telegram-каналов (где нет прямой анкеты площадки)."""
     row = database.get_vacancy(vacancy_id)
     if not row:
         raise HTTPException(status_code=404, detail="Вакансия не найдена")
-    if get_platform() != "hirify" or not row["source"] or row["source"] in APPLYABLE_SOURCES:
-        raise HTTPException(status_code=400, detail="Резюме под вакансию нужно только для внешних источников Hirify")
+    platform = get_platform()
+    is_tg = platform == "telegram" or str(vacancy_id).startswith(TG_ID_PREFIX)
+    is_external_hirify = platform == "hirify" and bool(row["source"]) and row["source"] not in APPLYABLE_SOURCES
+    if not is_tg and not is_external_hirify:
+        raise HTTPException(status_code=400, detail="Резюме под вакансию нужно только для внешних источников Hirify и Telegram")
     return row
 
 
@@ -517,7 +554,7 @@ def get_tailored_resume(vacancy_id: str):
 @router.post("/api/vacancies/{vacancy_id}/tailored-resume")
 async def generate_tailored_resume(vacancy_id: str, payload: Optional[TailoredResumePayload] = None):
     """Правки существующего резюме под вакансию: ИИ предлагает, код проверяет и применяет."""
-    row = _require_external_hirify_vacancy(vacancy_id)
+    row = _require_external_vacancy(vacancy_id)
     payload = payload or TailoredResumePayload()
     for a in payload.answers:
         if a.requirement.strip():
@@ -530,7 +567,17 @@ async def generate_tailored_resume(vacancy_id: str, payload: Optional[TailoredRe
         client = create_client()
         try:
             resume_id = _target_resume_id(row["applied_resume_id"])
-            resume = client.get_resume(resume_id, full=True)
+            if hasattr(client, "get_resume"):
+                try:
+                    resume = client.get_resume(resume_id, full=True)
+                except TypeError:
+                    resume = client.get_resume(resume_id)
+            else:
+                resume = {}
+            if not resume:
+                fallback = load_candidate_resumes(client, resume_id)
+                if fallback:
+                    resume = {"title": fallback[0].get("title", "Резюме"), "skills": fallback[0].get("text", "")}
             if not resume:
                 raise HTTPException(status_code=400, detail=RESUME_NOT_FOUND)
             doc = resume_tailor.build_document(resume)
@@ -719,6 +766,17 @@ def reanalyze_all_failed(background_tasks: BackgroundTasks, category: str = ""):
                         break
 
                     threshold = _match_threshold()
+                    vacancy_details, tg_parsed, is_tg_vac = prepare_telegram_vacancy(analyzer, vacancy_id, vacancy_details)
+                    if not is_tg_vac:
+                        reason = f"[{getattr(tg_parsed, 'post_kind', 'other')}] {getattr(tg_parsed, 'non_vacancy_reason', '') or 'Пост не является вакансией'}"
+                        database.save_vacancy(
+                            vacancy_id=vacancy_id, title=vacancy_details.get("title", row["title"] or "Пост Telegram"),
+                            company=vacancy_details.get("company", row["company"] or ""),
+                            status="ignored", match_score=0, analysis_reason=reason, cover_letter="",
+                            **listing_info(vacancy_details)
+                        )
+                        stats["ignored"] += 1
+                        continue
                     analysis = analyzer.analyze_vacancy(
                         resumes=candidate_resumes,
                         vacancy=vacancy_details,

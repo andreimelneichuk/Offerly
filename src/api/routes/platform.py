@@ -50,6 +50,9 @@ def get_platform_info():
         "hirify": {
             "session_saved": bool(database.get_config_value(HIRIFY_SESSION_CONFIG_KEY)),
         },
+        "telegram": {
+            "channels_count": len(database.list_tg_channels(enabled_only=True)),
+        },
     }
 
 

@@ -3,7 +3,7 @@ from typing import Optional
 from fastapi import APIRouter, HTTPException
 from src.core.config import Config
 from src.db import database
-from src.clients.factory import create_client, resume_config_key
+from src.clients.factory import create_client, get_platform, resume_config_key
 from src.clients.llm import LLMAnalyzer, UNIFIED_PROVIDERS
 from src.clients.hirify import HirifyClient, SOURCES_CONFIG_KEY, SPECIALIZATIONS_CONFIG_KEY
 from src.pipeline.runner import FRESHNESS_MODES, FRESHNESS_TIERS
@@ -512,7 +512,8 @@ def get_available_models(provider: str = "all", free_only: bool = False):
 @router.get("/api/resumes")
 def get_resumes():
     """Возвращает список резюме со страницы пользователя."""
-    ensure_browser_available()
+    if get_platform() != "telegram":
+        ensure_browser_available()
     hh_client = create_client()
     try:
         resumes = hh_client.get_my_resumes()

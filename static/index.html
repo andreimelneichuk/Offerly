@@ -10,8 +10,8 @@
     <link rel="icon" type="image/png" href="/static/icon.png">
     <link rel="shortcut icon" href="/static/favicon.ico">
     <link rel="apple-touch-icon" href="/static/icon.png">
-    <link rel="stylesheet" href="/static/index.css?v=79">
-    <link rel="stylesheet" href="/static/theme.css?v=79">
+    <link rel="stylesheet" href="/static/index.css?v=81">
+    <link rel="stylesheet" href="/static/theme.css?v=81">
     <script>
         // Тема и площадка выставляются до отрисовки, чтобы не мигали цвета
         (function () {
@@ -19,7 +19,7 @@
             try { mode = localStorage.getItem('appearance') || 'system'; pf = localStorage.getItem('platform') || 'hh'; } catch (e) {}
             if (mode === 'system') mode = matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
             d.dataset.theme = mode;
-            d.dataset.platform = ['habr', 'hirify'].includes(pf) ? pf : 'hh';
+            d.dataset.platform = ['habr', 'hirify', 'telegram'].includes(pf) ? pf : 'hh';
             d.classList.add('boot');
         })();
     </script>
@@ -43,6 +43,7 @@
                 <button type="button" data-p="hh" role="tab"><span class="pf-mark"><img src="/static/logos/hh.svg" alt=""></span>hh.ru</button>
                 <button type="button" data-p="habr" role="tab"><span class="pf-mark"><img src="/static/logos/habr-mark-32.png" alt=""></span>Хабр Карьера</button>
                 <button type="button" data-p="hirify" role="tab"><span class="pf-mark"><img src="/static/logos/hirify-mark.png" alt=""></span>Hirify</button>
+                <button type="button" data-p="telegram" role="tab"><span class="pf-mark pf-mark-tg"><svg class="ic" aria-hidden="true"><use href="#i-telegram"/></svg></span>Telegram</button>
             </div>
             <span id="dryrun-badge" class="topbar-dryrun hide" title="Отклики не отправляются работодателям"><svg class="ic" aria-hidden="true"><use href="#i-flask"/></svg> Без отправки</span>
 
@@ -100,6 +101,15 @@
                             <option value="">Загрузка резюме...</option>
                         </select>
                         <p class="platform-note only-habr">На Хабр Карьере одно резюме — профиль аккаунта.</p>
+                        <button type="button" class="tg-resume-inline-btn only-telegram" id="open-tg-resume-btn">+ Добавить резюме текстом</button>
+                    </div>
+
+                    <div class="form-group only-telegram">
+                        <label>Telegram-каналы</label>
+                        <button type="button" class="btn btn-secondary filter-trigger" id="open-tg-channels-modal-btn">
+                            <svg class="ic" aria-hidden="true"><use href="#i-telegram"/></svg>
+                            <span id="tg-channels-summary">Не добавлены</span>
+                        </button>
                     </div>
 
                     <div class="form-group">
@@ -264,8 +274,8 @@
                     </div>
                 </div>
 
-                <!-- Фильтр списка по источникам Hirify -->
-                <div class="contact-filter only-hirify" id="contact-filter">
+                <!-- Фильтр списка по типам контакта (Hirify и Telegram) -->
+                <div class="contact-filter only-contacts-filter" id="contact-filter">
                     <span class="contact-filter-label">Контакт</span>
                     <div class="contact-chips" id="contact-chips" role="group" aria-label="Фильтр по типу контакта"></div>
                 </div>
@@ -391,8 +401,15 @@
                         </div>
                     </div>
 
-                    <!-- Правая колонка: Вопросы работодателя и Сопроводительное письмо -->
+                    <!-- Правая колонка: Куда откликнуться, Вопросы работодателя и Сопроводительное письмо -->
                     <div class="modal-right">
+                        <div id="modal-tg-guide" class="tg-apply-guide hide">
+                            <div class="tg-guide-head">
+                                <span><svg class="ic" aria-hidden="true"><use href="#i-send"/></svg> Куда откликнуться</span>
+                            </div>
+                            <p id="modal-tg-advice" class="tg-guide-advice"></p>
+                            <div id="modal-tg-channels" class="tg-guide-channels"></div>
+                        </div>
                         <!-- Вопросы, письмо и разбор ИИ — аккордеон: если всё помещается, открыто всё;
                              иначе открыт один блок, остальные свёрнуты в строку -->
                         <div id="modal-questions-container" class="acc-panel acc-questions hide">
@@ -895,9 +912,68 @@
         </div>
     </div>
 
+    <!-- Управление подписками на Telegram-каналы -->
+    <div id="tg-channels-modal" class="modal hide" style="z-index: 1700;">
+        <div class="modal-content glass-panel settings-modal filter-modal" role="dialog" aria-labelledby="tg-channels-title">
+            <header class="settings-head">
+                <div class="faq-title-wrap">
+                    <h2 class="settings-title" id="tg-channels-title">Telegram-каналы</h2>
+                    <span class="faq-subtitle">Добавьте публичные каналы (@username или t.me/...) — ИИ достанет вакансии, контакты рекрутеров и подскажет, куда откликнуться</span>
+                </div>
+                <button type="button" class="close-btn" id="tg-channels-close-btn" aria-label="Закрыть">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+                </button>
+            </header>
+            <div class="settings-body">
+                <div class="tg-ch-add-row">
+                    <input type="text" id="tg-channel-input" class="pdm-field" placeholder="@python_vakansii_jobs или https://t.me/young_june (можно через запятую)" autocomplete="off">
+                    <button type="button" id="tg-channel-add-btn" class="btn btn-primary">Добавить</button>
+                </div>
+                <div id="tg-channels-list" class="tg-ch-list"></div>
+                <div class="tg-presets-head">Популярные каналы для быстрого старта</div>
+                <div id="tg-presets-grid" class="tg-presets-grid"></div>
+            </div>
+            <footer class="settings-foot">
+                <span class="faq-status"><svg class="ic" aria-hidden="true"><use href="#i-check-circle"/></svg><span>Подписки сохраняются локально</span></span>
+                <button type="button" id="tg-channels-done-btn" class="btn btn-primary">Готово</button>
+            </footer>
+        </div>
+    </div>
+
+    <!-- Добавление текстового резюме для оценки ТГ-вакансий -->
+    <div id="tg-resume-modal" class="modal hide" style="z-index: 1750;">
+        <div class="modal-content glass-panel settings-modal acp-modal" role="dialog" aria-labelledby="tg-resume-title">
+            <header class="settings-head">
+                <div class="faq-title-wrap">
+                    <h2 class="settings-title" id="tg-resume-title">Резюме для Telegram</h2>
+                    <span class="faq-subtitle">Резюме с hh.ru, Хабр Карьеры и Hirify подхватываются автоматически после сканирования. Здесь можно добавить своё текстом.</span>
+                </div>
+                <button type="button" class="close-btn" id="tg-resume-close-btn" aria-label="Закрыть">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+                </button>
+            </header>
+            <div class="settings-body acp-form">
+                <label class="acp-field">
+                    <span class="settings-label">Название / Должность</span>
+                    <input type="text" id="tg-resume-title-input" class="pdm-field" placeholder="Senior Python Developer">
+                </label>
+                <label class="acp-field">
+                    <span class="settings-label">Текст резюме</span>
+                    <textarea id="tg-resume-text-input" class="settings-code settings-code-sm" rows="8" placeholder="Стек, опыт работы, проекты и достижения..."></textarea>
+                </label>
+                <div id="tg-manual-resumes-list" class="tg-manual-list"></div>
+            </div>
+            <footer class="settings-foot">
+                <span class="settings-foot-spacer"></span>
+                <button type="button" id="tg-resume-cancel-btn" class="btn btn-secondary">Закрыть</button>
+                <button type="button" id="tg-resume-save-btn" class="btn btn-primary">Сохранить резюме</button>
+            </footer>
+        </div>
+    </div>
+
     <!-- Контейнер для Toast-уведомлений -->
     <div id="toast-container" class="toast-container"></div>
 
-    <script type="module" src="/static/index.js?v=80"></script>
+    <script type="module" src="/static/index.js?v=81"></script>
 </body>
 </html>

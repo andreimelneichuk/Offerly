@@ -7,11 +7,12 @@
 import json
 import logging
 from dataclasses import dataclass, field
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import requests
 
 from src.clients.hirify import HirifyClient, HirifyPremiumVacancy
+from src.clients.telegram import ID_PREFIX as TG_ID_PREFIX, merge_parsed_tg_post
 from src.core.contacts import contact_types
 from src.db import database
 
@@ -140,6 +141,31 @@ def choose_resume(analysis, candidate_resumes: List[Dict[str, Any]]) -> Dict[str
         "title": analysis.selected_resume_title or chosen.get("title") or "Резюме",
         "text": chosen.get("text", "")
     }
+
+
+def prepare_telegram_vacancy(
+    analyzer,
+    vacancy_id: str,
+    details: Dict[str, Any],
+) -> Tuple[Dict[str, Any], Optional[Any], bool]:
+    """Для постов Telegram запускает LLM-разбор: выделяет поля вакансии и проверяет каналы отклика.
+
+    Возвращает (обогащённый details, результат parse_telegram_post, is_vacancy).
+    Для других площадок сразу возвращает (details, None, True).
+    """
+    if not str(vacancy_id or "").startswith(TG_ID_PREFIX):
+        return details, None, True
+    if analyzer is None or not hasattr(analyzer, "parse_telegram_post"):
+        return details, None, True
+    parsed = analyzer.parse_telegram_post(
+        raw_text=details.get("description", ""),
+        extracted_contacts=details.get("contacts"),
+        html_links=details.get("html_links"),
+        channel_name=details.get("source_title", ""),
+    )
+    if not getattr(parsed, "is_vacancy", True):
+        return details, parsed, False
+    return merge_parsed_tg_post(details, parsed), parsed, True
 
 
 def decide_and_apply(

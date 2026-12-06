@@ -268,7 +268,10 @@ class PromptBuilderMixin:
         candidate_name = meta.get("first_name") or ""
         sign_str = f"«С уважением, {candidate_name}»" if candidate_name else "«С уважением»"
 
-        return f"""Напишите живое персонализированное сопроводительное письмо от имени кандидата на hh.ru (3–5 предложений, до 500 символов).
+        is_tg = str(vacancy.get("source") or "").startswith("tg:") or vacancy.get("platform") == "telegram"
+        platform_note = "в личном сообщении рекрутеру в Telegram или письме" if is_tg else "на hh.ru"
+
+        return f"""Напишите живое персонализированное сопроводительное письмо от имени кандидата {platform_note} (3–5 предложений, до 500 символов).
 
 РЕЗЮМЕ:
 {final_resume_text}
@@ -398,4 +401,81 @@ class PromptBuilderMixin:
 
 Верните строго JSON: {{"lines": [{{"target_id": "...", "new_text": "..."}}]}}
 """
+
+    def _build_tg_post_prompt(
+        self,
+        raw_text: str,
+        extracted_contacts: Dict[str, Any] = None,
+        html_links: List[Dict[str, str]] = None,
+        channel_name: str = "",
+    ) -> str:
+        """Формирует промпт для структурирования поста из Telegram-канала и определения каналов отклика."""
+        links_lines = []
+        for l in html_links or []:
+            u = (l.get("url") or "").strip()
+            a = (l.get("anchor") or "").strip()
+            if u:
+                links_lines.append(f"- {u}" + (f" (текст ссылки: «{a}»)" if a else ""))
+        contacts_preview = []
+        ext = extracted_contacts or {}
+        for kind_key, label in (("telegram", "Telegram"), ("emails", "Email"), ("links", "Ссылки"), ("phones", "Телефоны")):
+            vals = [c.get("url") or c.get("value") for c in (ext.get(kind_key) or []) if c]
+            if vals:
+                contacts_preview.append(f"{label}: {', '.join(vals)}")
+
+        return f"""Разберите пост из Telegram-канала {channel_name or '(неизвестен)'} и определите:
+1) является ли пост вакансией;
+2) основные параметры вакансии;
+3) КОНКРЕТНЫЕ каналы отклика — куда и как кандидату откликаться.
+
+ТЕКСТ ПОСТА:
+{(raw_text or '')[:4500]}
+
+ИЗВЛЕЧЁННЫЕ ССЫЛКИ ИЗ РАЗМЕТКИ ПОСТА:
+{chr(10).join(links_lines) if links_lines else '(нет скрытых ссылок)'}
+
+НАЙДЕННЫЕ КОНТАКТЫ:
+{chr(10).join(contacts_preview) if contacts_preview else '(не найдено)'}
+
+ПРАВИЛА:
+1. is_vacancy = true, если пост описывает одну вакансию или подборку/дайджест вакансий для найма.
+   is_vacancy = false, если это реклама сервиса/курса, новость, статья, мем или резюме соискателя («ищу работу»).
+   В post_kind укажите: vacancy | digest | resume_search | ad | news | other.
+2. Извлеките: title (должность), company (компания или "Не указано"), salary (вилка или "Не указана"),
+   experience (грейд/опыт или "Не указан"), employment (занятость или "Не указана"),
+   schedule (удалёнка/гибрид/офис или "Не указан"), location (город/страна/часовой пояс или "Не указана"),
+   skills (до 12 ключевых технологий/навыков).
+3. apply_channels — ТОЛЬКО реальные способы отклика на вакансию!
+   - ИСКЛЮЧИТЕ ссылку на сам канал {channel_name}, каналы партнёров, ссылки на сайт/продукт компании (если там нет формы отклика) и рекламные ссылки.
+   - kind: telegram (личка рекрутера @user), bot (HR-бот), email, form (Google Forms / Notion / Airtable / Typeform / Huntflow / Potok / форма), hh (hh.ru), habr (career.habr.com), hirify (hirify.me), link (карьерная страница / ATS), phone.
+   - target: точный @username, email или полный URL из поста.
+   - label: короткая понятная подпись (например: «Рекрутер Анна в Telegram», «Google-форма отклика», «Вакансия на hh.ru»).
+   - instruction: особые требования из поста («Указать в теме письма "Python"», «Приложить GitHub и зарплатные ожидания», «Кодовое слово: ...»). Если особых условий нет — пустая строка.
+   - Пометьте один лучший/основной способ флагом is_primary = true.
+4. apply_advice — одна чёткая фраза по-русски «куда откликнуться» (например: «Написать рекрутеру @anna_hr в Telegram и приложить CV с желаемой вилкой» или «Заполнить форму отклика (forms.gle/...)»). Если контактов в посте нет — честно напишите «Контакт для отклика в посте не указан — проверьте оригинальный пост».
+
+Верните строго JSON:
+{{
+  "is_vacancy": true,
+  "post_kind": "vacancy",
+  "non_vacancy_reason": "",
+  "title": "Python Backend Developer",
+  "company": "Acme Corp",
+  "salary": "250 000 – 350 000 ₽",
+  "experience": "Middle, 2–4 года",
+  "employment": "Полная занятость",
+  "schedule": "Удалённо",
+  "location": "РФ / Мир",
+  "skills": ["Python", "FastAPI", "PostgreSQL"],
+  "apply_channels": [
+    {{
+      "kind": "telegram",
+      "target": "@anna_hr",
+      "label": "Рекрутер Анна в Telegram",
+      "instruction": "Приложить резюме и указать желаемую вилку",
+      "is_primary": true
+    }}
+  ],
+  "apply_advice": "Написать рекрутеру @anna_hr в Telegram и приложить резюме с ожиданиями по ЗП"
+}}"""
 

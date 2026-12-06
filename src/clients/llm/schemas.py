@@ -175,6 +175,53 @@ class ResumeRewriteResult(BaseModel):
     lines: List[ResumeLineRewrite] = Field(default_factory=list)
 
 
+class TelegramApplyChannel(BaseModel):
+    kind: str = Field(default="link", description="telegram | bot | email | form | hh | habr | hirify | link | phone")
+    target: str = Field(default="", description="Контакт или URL (@username, email, https://...)")
+    label: str = Field(default="", description="Короткое описание способа отклика")
+    instruction: str = Field(default="", description="Особые требования при отклике (тема письма, кодовое слово, что приложить)")
+    is_primary: bool = Field(default=False, description="True для основного рекомендуемого канала отклика")
+
+    @field_validator("kind", "target", "label", "instruction", mode="before")
+    @classmethod
+    def _coerce_channel_strings(cls, v: Any) -> str:
+        return _coerce_to_str(v).strip()
+
+
+class TelegramPostAnalysis(BaseModel):
+    is_vacancy: bool = Field(default=True, description="True если пост — вакансия или дайджест вакансий; False если реклама, статья, мем или резюме соискателя")
+    post_kind: str = Field(default="vacancy", description="vacancy | digest | resume_search | ad | news | other")
+    non_vacancy_reason: str = Field(default="", description="Причина отсева, если is_vacancy = False")
+    title: str = Field(default="", description="Название должности")
+    company: str = Field(default="Не указано", description="Название компании или проекта")
+    salary: str = Field(default="Не указана", description="Зарплатная вилка или 'Не указана'")
+    experience: str = Field(default="Не указан", description="Требуемый опыт / грейд")
+    employment: str = Field(default="Не указана", description="Тип занятости")
+    schedule: str = Field(default="Не указан", description="Формат работы (удалёнка, гибрид, офис)")
+    location: str = Field(default="Не указана", description="Локация / город / часовой пояс")
+    skills: List[str] = Field(default_factory=list, description="Ключевые технологии и навыки (до 12)")
+    apply_channels: List[TelegramApplyChannel] = Field(default_factory=list, description="Способы отклика, очищенные от мусорных ссылок")
+    apply_advice: str = Field(default="", description="Чёткая подсказка, куда и как откликнуться")
+
+    @field_validator(
+        "post_kind", "non_vacancy_reason", "title", "company", "salary",
+        "experience", "employment", "schedule", "location", "apply_advice",
+        mode="before",
+    )
+    @classmethod
+    def _coerce_tg_strings(cls, v: Any) -> str:
+        return _coerce_to_str(v).strip()
+
+    @field_validator("skills", mode="before")
+    @classmethod
+    def _coerce_skills(cls, v: Any) -> List[str]:
+        if isinstance(v, list):
+            return [str(x).strip() for x in v if str(x).strip()][:12]
+        if isinstance(v, str) and v.strip():
+            return [s.strip() for s in re.split(r"[,;\n]+", v) if s.strip()][:12]
+        return []
+
+
 
 class KeyCallError(Exception):
     """Сбой запроса с конкретным ключом.
@@ -229,5 +276,14 @@ RESUME_REWRITE_TASK = LLMTask(
     "переформулировка строк резюме", ResumeRewriteResult,
     "You are an editor. You rephrase resume lines so that a given point comes first, using only the words and facts "
     "of the line itself. You add nothing. Return valid JSON matching schema: {\"lines\": [{\"target_id\": str, \"new_text\": str}]}."
+)
+TG_POST_PARSE_TASK = LLMTask(
+    "разбор поста Telegram", TelegramPostAnalysis,
+    "You are a recruiting analyst parsing Telegram channel posts into structured job vacancies and application instructions. "
+    "Always return valid JSON matching schema: {\"is_vacancy\": bool, \"post_kind\": \"vacancy|digest|resume_search|ad|news|other\", "
+    "\"non_vacancy_reason\": str, \"title\": str, \"company\": str, \"salary\": str, \"experience\": str, \"employment\": str, "
+    "\"schedule\": str, \"location\": str, \"skills\": [str], "
+    "\"apply_channels\": [{\"kind\": str, \"target\": str, \"label\": str, \"instruction\": str, \"is_primary\": bool}], "
+    "\"apply_advice\": str}."
 )
 

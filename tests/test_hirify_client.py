@@ -343,7 +343,7 @@ class HirifyPlatformTests(unittest.TestCase):
         self.assertIn("LIKE ?", where)
         self.assertEqual(params, ["hirify\\_%"])
         where, params = database._filter_clause(None, "hh")
-        self.assertEqual(params, ["habr\\_%", "hirify\\_%"])
+        self.assertEqual(params, ["habr\\_%", "hirify\\_%", "tg\\_%"])
 
     def test_database_stores_and_returns_source_and_contacts(self):
         vid = "hirify_test_db_1"

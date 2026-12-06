@@ -42,6 +42,7 @@ from .parsers import (
     _parse_questions,
     _parse_resume_analysis,
     _parse_resume_rewrite,
+    _parse_tg_post,
     _requirements,
     _resume_id,
     _strip_code_fence,
@@ -54,6 +55,7 @@ from .schemas import (
     RESUME_ANALYSIS_TASK,
     RESUME_FACTS_TASK,
     RESUME_REWRITE_TASK,
+    TG_POST_PARSE_TASK,
     CoverLetterResult,
     EvaluationScores,
     KeyCallError,
@@ -66,6 +68,8 @@ from .schemas import (
     ResumeLineRewrite,
     ResumeRequirement,
     ResumeRewriteResult,
+    TelegramApplyChannel,
+    TelegramPostAnalysis,
     VacancyAnalysis,
     _coerce_to_str,
 )
@@ -1205,3 +1209,73 @@ class LLMAnalyzer(PromptBuilderMixin):
         if outcome is None:
             return None
         return [l.model_dump() for l in outcome[0].lines]
+
+    @staticmethod
+    def _mock_tg_post_parse(
+        raw_text: str,
+        extracted_contacts: Optional[Dict[str, Any]] = None,
+        channel_name: str = "",
+    ) -> TelegramPostAnalysis:
+        """Эвристический разбор Telegram-поста, если LLM-ключи не настроены."""
+        ext = extracted_contacts or {}
+        first_line = ""
+        for line in (raw_text or "").splitlines():
+            s = re.sub(r"^[#\s•*\-—👉🔥🚀⚡💼📌]+", "", line).strip()
+            if len(s) >= 4:
+                first_line = s[:100]
+                break
+
+        channels: List[TelegramApplyChannel] = []
+        for c in ext.get("telegram") or []:
+            channels.append(TelegramApplyChannel(
+                kind="telegram", target=c.get("value", ""), label=f"Telegram {c.get('value', '')}", is_primary=not channels
+            ))
+        for c in ext.get("emails") or []:
+            channels.append(TelegramApplyChannel(
+                kind="email", target=c.get("value", ""), label=f"Email {c.get('value', '')}", is_primary=not channels
+            ))
+        for c in ext.get("links") or []:
+            url = c.get("url", "")
+            kind = "hh" if "hh.ru" in url else "habr" if "career.habr.com" in url else "form" if any(k in url for k in ("forms.gle", "docs.google.com/forms", "airtable", "notion", "typeform", "tally.so")) else "link"
+            channels.append(TelegramApplyChannel(
+                kind=kind, target=url, label=c.get("value", url), is_primary=not channels
+            ))
+        for c in ext.get("phones") or []:
+            channels.append(TelegramApplyChannel(
+                kind="phone", target=c.get("value", ""), label=f"Телефон {c.get('value', '')}", is_primary=not channels
+            ))
+
+        if channels:
+            p = channels[0]
+            advice = f"Откликнуться через {p.label} ({p.target})"
+        else:
+            advice = "Контакт для отклика в посте не найден — проверьте оригинальный пост"
+
+        return TelegramPostAnalysis(
+            is_vacancy=True,
+            post_kind="vacancy",
+            title=first_line or f"Вакансия из {channel_name or 'Telegram'}",
+            company=channel_name or "Не указано",
+            apply_channels=channels,
+            apply_advice=advice,
+        )
+
+    def parse_telegram_post(
+        self,
+        raw_text: str,
+        extracted_contacts: Optional[Dict[str, Any]] = None,
+        html_links: Optional[List[Dict[str, str]]] = None,
+        channel_name: str = "",
+    ) -> TelegramPostAnalysis:
+        """Разбирает пост Telegram-канала через LLM: отсеивает не-вакансии, выделяет поля и каналы отклика."""
+        prompt = self._build_tg_post_prompt(raw_text, extracted_contacts, html_links, channel_name)
+        outcome = self._run_task(TG_POST_PARSE_TASK, prompt, _parse_tg_post)
+        if outcome is None:
+            return self._mock_tg_post_parse(raw_text, extracted_contacts, channel_name)
+        result, prov_cfg, _ = outcome
+        logger.info(
+            f"Разбор ТГ-поста ({prov_cfg.get('name', prov_cfg['id'])}): "
+            f"is_vacancy={result.is_vacancy} ({result.post_kind}), "
+            f"title='{result.title}', каналов отклика={len(result.apply_channels)}"
+        )
+        return result

@@ -55,6 +55,19 @@ from .settings import (
     set_system_setting,
     set_user_profile_answer,
 )
+from .telegram import (
+    delete_cached_resume,
+    delete_tg_channel,
+    get_cached_resume,
+    get_cached_resumes,
+    get_tg_channel,
+    list_tg_channels,
+    normalize_channel_handle,
+    save_cached_resume,
+    set_tg_channel_enabled,
+    update_tg_channel_scan_state,
+    upsert_tg_channel,
+)
 from .vacancies import (
     PLATFORM_ID_PREFIXES,
     _NO_SALARY,

@@ -82,17 +82,32 @@ const PLATFORM_UI = {
         quick: "Вставьте ссылку на вакансию career.habr.com — ИИ разберёт её и напишет письмо",
         vacancyUrl: id => `https://career.habr.com/vacancies/${String(id).replace(/^habr_/, "")}`,
     },
+    telegram: {
+        name: "Telegram",
+        login: "Каналы Telegram",
+        user: "Каналы Telegram",
+        resumeLabel: "Резюме для оценки",
+        queries: "Ключевые слова (пусто — все посты)",
+        quick: "Вставьте ссылку на пост t.me/channel/123 — ИИ разберёт его и подскажет, куда откликнуться",
+        vacancyUrl: id => {
+            const raw = String(id || "").replace(/^tg_/, "");
+            const sep = raw.lastIndexOf("__");
+            return sep > 0 ? `https://t.me/${raw.slice(0, sep)}/${raw.slice(sep + 2)}` : `https://t.me/${raw}`;
+        },
+    },
 };
-let currentPlatform = ["habr", "hirify"].includes(document.documentElement.dataset.platform) ? document.documentElement.dataset.platform : "hh";
+let currentPlatform = ["habr", "hirify", "telegram"].includes(document.documentElement.dataset.platform) ? document.documentElement.dataset.platform : "hh";
 let platformSwitching = false;
 
 function pfUi(platform = currentPlatform) {
     return PLATFORM_UI[platform] || PLATFORM_UI.hh;
 }
 
-// Ссылка на вакансию по её id: у вакансий Хабра id с префиксом habr_
+// Ссылка на вакансию по её id: у вакансий Хабра id с префиксом habr_, Hirify — hirify_, Telegram — tg_
 function vacancyUrl(id) {
-    const site = Object.keys(PLATFORM_UI).find(p => p !== "hh" && String(id).startsWith(`${p}_`)) || "hh";
+    const raw = String(id || "");
+    if (raw.startsWith("tg_")) return pfUi("telegram").vacancyUrl(raw);
+    const site = Object.keys(PLATFORM_UI).find(p => p !== "hh" && raw.startsWith(`${p}_`)) || "hh";
     return pfUi(site).vacancyUrl(id);
 }
 
@@ -111,6 +126,10 @@ const HIRIFY_SOURCES = {
 function getSourceMeta(source) {
     if (!source) return null;
     const raw = String(source).trim().toLowerCase();
+    if (raw.startsWith("tg:")) {
+        const ch = String(source).trim().slice(3);
+        return { title: ch.startsWith("@") ? ch : `@${ch}`, cls: "source-telegram", icon: "telegram" };
+    }
     if (HIRIFY_SOURCES[raw]) return HIRIFY_SOURCES[raw];
     const norm = raw.replace(/_/g, "-");
     if (HIRIFY_SOURCES[norm]) return HIRIFY_SOURCES[norm];
@@ -161,7 +180,7 @@ function isApplyableSource(key) {
 
 // Типы контакта для запроса /api/jobs; пустой список — без фильтра
 function activeContactTypes() {
-    return currentPlatform === "hirify" ? [...contactFilter] : [];
+    return (currentPlatform === "hirify" || currentPlatform === "telegram") ? [...contactFilter] : [];
 }
 
 async function loadSourceSettings() {
@@ -197,6 +216,7 @@ function reloadForContactFilter() {
 
 // Решение о прямом отклике принимает сервер (can_apply); старые записи без флага — только вручную
 function canAutoApply(job, contactsObj) {
+    if (currentPlatform === "telegram") return false;
     if (currentPlatform !== "hirify") return true;
     const flag = contactsObj && contactsObj.can_apply !== undefined ? contactsObj.can_apply : job.can_apply;
     return Boolean(flag);
@@ -271,6 +291,8 @@ function applyPlatform(platform) {
     if (currentPlatform === "hirify") {
         loadHirifySpecializations();
         loadSourceSettings();
+    } else if (currentPlatform === "telegram") {
+        loadTelegramChannels();
     }
     document.getElementById("quick-apply-url-input").placeholder = ui.quick;
     document.getElementById("resume-label").textContent = ui.resumeLabel;
@@ -1061,13 +1083,19 @@ async function checkStatus() {
 
         if (data.authorized) {
             // Пользователь вошел
+            const becameAuthorized = userInfo.classList.contains("hide");
             loginBtn.classList.add("hide");
             userInfo.classList.remove("hide");
             botStatusDot.classList.add("active");
             
             if (aiCanStart) {
-                startBtn.removeAttribute("disabled");
-                startBtn.removeAttribute("title");
+                if (currentPlatform === "telegram" && data.user && data.user.active_channels === 0) {
+                    startBtn.setAttribute("disabled", "true");
+                    startBtn.title = "Добавьте и включите хотя бы один Telegram-канал";
+                } else {
+                    startBtn.removeAttribute("disabled");
+                    startBtn.removeAttribute("title");
+                }
             } else {
                 startBtn.setAttribute("disabled", "true");
                 startBtn.title = aiState.reason;
@@ -1086,7 +1114,9 @@ async function checkStatus() {
             userInfo.title = [fullName, u.email].filter(Boolean).join(" · ");
             
             // Инициалы
-            const initials = fullName.split(" ").slice(0, 2).map(w => w[0] || "").join("").toUpperCase();
+            const initials = u.login === "telegram"
+                ? "TG"
+                : (fullName.split(" ").slice(0, 2).map(w => w[0] || "").join("").toUpperCase());
             document.getElementById("user-initials").textContent = initials || "?";
 
             // Аватар площадки поверх инициалов, если он есть
@@ -1104,9 +1134,11 @@ async function checkStatus() {
                 avatarImg.remove();
             }
             
-            // Подгружаем настройки только при первой загрузке
+            // Подгружаем настройки только при первой загрузке; после повторного входа обновляем список резюме
             if (!settingsLoaded) {
                 await loadSettings();
+            } else if (becameAuthorized) {
+                loadResumesDropdown(userSettings.resume_id);
             }
             
             // Синхронизируем состояние сканирования UI
@@ -2979,6 +3011,243 @@ function wireFilterModals() {
         updateHirifySpecSummary();
         scheduleSettingsSave(400);
     });
+    wireTelegramModals();
+}
+
+// ==========================================================================
+// Подписки на Telegram-каналы и ручное резюме
+// ==========================================================================
+let tgChannelsCache = [];
+let tgPresetsCache = [];
+
+function updateTgChannelsSummary() {
+    const el = document.getElementById("tg-channels-summary");
+    if (!el) return;
+    const enabled = tgChannelsCache.filter(c => c.is_enabled).length;
+    if (!tgChannelsCache.length) el.textContent = "Не добавлены";
+    else if (enabled === tgChannelsCache.length) el.textContent = `${enabled} актив.`;
+    else el.textContent = `${enabled} из ${tgChannelsCache.length}`;
+}
+
+async function loadTelegramChannels() {
+    try {
+        const resp = await fetch("/api/telegram/channels");
+        if (!resp.ok) return;
+        const data = await resp.json();
+        tgChannelsCache = data.channels || [];
+        tgPresetsCache = data.presets || [];
+        updateTgChannelsSummary();
+        renderTelegramChannelsModal();
+    } catch (e) {
+        console.error("Error loading Telegram channels:", e);
+    }
+}
+
+function renderTelegramChannelsModal() {
+    const list = document.getElementById("tg-channels-list");
+    const presetsBox = document.getElementById("tg-presets-grid");
+    if (list) {
+        if (!tgChannelsCache.length) {
+            list.innerHTML = `<p class="platform-note" style="margin: 4px 0 8px;">Пока нет подписок. Вставьте @username или выберите канал ниже.</p>`;
+        } else {
+            list.innerHTML = tgChannelsCache.map(ch => {
+                const initials = (ch.title || ch.id || "TG").replace(/^@/, "").slice(0, 2).toUpperCase();
+                const avatar = ch.avatar_url
+                    ? `<img src="${escapeHtml(ch.avatar_url)}" alt="">`
+                    : escapeHtml(initials);
+                const errHtml = ch.last_error
+                    ? `<span class="tg-ch-err"> · ${escapeHtml(ch.last_error)}</span>`
+                    : (ch.vacancies_matched ? ` · Найдено: ${ch.vacancies_matched}` : "");
+                return `
+                    <div class="tg-ch-row${ch.is_enabled ? "" : " disabled"}" data-cid="${escapeHtml(ch.id)}">
+                        <div class="tg-ch-avatar">${avatar}</div>
+                        <div class="tg-ch-info">
+                            <div class="tg-ch-title">
+                                <span>${escapeHtml(ch.title || "@" + ch.id)}</span>
+                                <a href="${escapeHtml(ch.url)}" class="tg-ch-handle" data-open-tg="${escapeHtml(ch.url)}">@${escapeHtml(ch.id)}</a>
+                            </div>
+                            <div class="tg-ch-meta">${ch.is_enabled ? "Включён" : "Выключен"}${errHtml}</div>
+                        </div>
+                        <div class="tg-ch-actions">
+                            <input type="checkbox" class="ios-toggle tg-ch-toggle" ${ch.is_enabled ? "checked" : ""} aria-label="Включить канал">
+                            <button type="button" class="pdm-link-btn pdm-danger tg-ch-del" title="Удалить канал">${ic("trash")}</button>
+                        </div>
+                    </div>`;
+            }).join("");
+
+            list.querySelectorAll("[data-open-tg]").forEach(a => {
+                a.onclick = (e) => {
+                    e.preventDefault();
+                    openExternal(a.dataset.openTg).catch(err => showToast(err.message, "error"));
+                };
+            });
+            list.querySelectorAll(".tg-ch-toggle").forEach(inp => {
+                inp.onchange = async () => {
+                    const cid = inp.closest(".tg-ch-row")?.dataset.cid;
+                    if (!cid) return;
+                    const resp = await fetch(`/api/telegram/channels/${encodeURIComponent(cid)}`, {
+                        method: "PATCH",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({ is_enabled: inp.checked }),
+                    });
+                    if (resp.ok) {
+                        const res = await resp.json();
+                        tgChannelsCache = res.channels || [];
+                        updateTgChannelsSummary();
+                        renderTelegramChannelsModal();
+                        checkStatus();
+                    }
+                };
+            });
+            list.querySelectorAll(".tg-ch-del").forEach(btn => {
+                btn.onclick = async () => {
+                    const cid = btn.closest(".tg-ch-row")?.dataset.cid;
+                    if (!cid) return;
+                    const resp = await fetch(`/api/telegram/channels/${encodeURIComponent(cid)}`, { method: "DELETE" });
+                    if (resp.ok) {
+                        await loadTelegramChannels();
+                        checkStatus();
+                    }
+                };
+            });
+        }
+    }
+
+    if (presetsBox) {
+        presetsBox.innerHTML = tgPresetsCache.map(p => `
+            <button type="button" class="tg-preset-chip${p.added ? " added" : ""}" data-preset="${escapeHtml(p.id)}" ${p.added ? "disabled" : ""}>
+                <span>${p.added ? "✓" : "+"} @${escapeHtml(p.id)}</span>
+                <span class="tg-preset-cat">${escapeHtml(p.category || "")}</span>
+            </button>
+        `).join("");
+        presetsBox.querySelectorAll("[data-preset]").forEach(btn => {
+            btn.onclick = () => addTelegramChannels([btn.dataset.preset], btn);
+        });
+    }
+}
+
+async function addTelegramChannels(channelsList, triggerBtn = null) {
+    const clean = (channelsList || []).map(s => s.trim()).filter(Boolean);
+    if (!clean.length) return;
+    if (triggerBtn) triggerBtn.setAttribute("disabled", "true");
+    try {
+        const resp = await fetch("/api/telegram/channels", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ channels: clean }),
+        });
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok) {
+            showToast(data.detail || "Не удалось добавить канал", "error");
+            return;
+        }
+        tgChannelsCache = data.channels || [];
+        await loadTelegramChannels();
+        checkStatus();
+        if (data.added && data.added.length) {
+            showToast(`Добавлено каналов: ${data.added.length}`, "success");
+        }
+        if (data.errors && data.errors.length) {
+            showToast(data.errors.map(e => `${e.input}: ${e.error}`).join("; "), "error");
+        }
+    } catch (e) {
+        showToast("Сетевая ошибка при проверке канала", "error");
+    } finally {
+        if (triggerBtn) triggerBtn.removeAttribute("disabled");
+    }
+}
+
+async function renderManualResumesList() {
+    const box = document.getElementById("tg-manual-resumes-list");
+    if (!box) return;
+    try {
+        const resp = await fetch("/api/telegram/resumes");
+        const data = resp.ok ? await resp.json() : { resumes: [] };
+        const manual = (data.resumes || []).filter(r => r.is_manual);
+        if (!manual.length) {
+            box.innerHTML = "";
+            return;
+        }
+        box.innerHTML = `<div class="settings-label" style="margin-top:4px;">Добавленные вручную</div>` + manual.map(r => `
+            <div class="tg-manual-item">
+                <span>${escapeHtml(r.raw_title || r.title)}</span>
+                <button type="button" class="pdm-link-btn pdm-danger" data-del-res="${escapeHtml(r.id)}">${ic("trash")} Удалить</button>
+            </div>
+        `).join("");
+        box.querySelectorAll("[data-del-res]").forEach(btn => {
+            btn.onclick = async () => {
+                const respDel = await fetch(`/api/telegram/resumes/${encodeURIComponent(btn.dataset.delRes)}`, { method: "DELETE" });
+                if (respDel.ok) {
+                    await renderManualResumesList();
+                    await loadResumesDropdown(userSettings.resume_id);
+                }
+            };
+        });
+    } catch (e) {}
+}
+
+function wireTelegramModals() {
+    document.getElementById("open-tg-channels-modal-btn")?.addEventListener("click", () => {
+        openFilterModal("tg-channels-modal");
+        loadTelegramChannels();
+    });
+    ["tg-channels-close-btn", "tg-channels-done-btn"].forEach(id => {
+        document.getElementById(id)?.addEventListener("click", () => closeFilterModal("tg-channels-modal"));
+    });
+    document.getElementById("tg-channels-modal")?.addEventListener("click", (e) => {
+        if (e.target.id === "tg-channels-modal") closeFilterModal("tg-channels-modal");
+    });
+    const chInput = document.getElementById("tg-channel-input");
+    const chAddBtn = document.getElementById("tg-channel-add-btn");
+    const submitChannel = async () => {
+        const val = (chInput?.value || "").trim();
+        if (!val) return;
+        await addTelegramChannels(val.split(/[,\n]+/), chAddBtn);
+        if (chInput) chInput.value = "";
+    };
+    chAddBtn?.addEventListener("click", submitChannel);
+    chInput?.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") {
+            e.preventDefault();
+            submitChannel();
+        }
+    });
+
+    document.getElementById("open-tg-resume-btn")?.addEventListener("click", () => {
+        openFilterModal("tg-resume-modal");
+        renderManualResumesList();
+    });
+    ["tg-resume-close-btn", "tg-resume-cancel-btn"].forEach(id => {
+        document.getElementById(id)?.addEventListener("click", () => closeFilterModal("tg-resume-modal"));
+    });
+    document.getElementById("tg-resume-modal")?.addEventListener("click", (e) => {
+        if (e.target.id === "tg-resume-modal") closeFilterModal("tg-resume-modal");
+    });
+    document.getElementById("tg-resume-save-btn")?.addEventListener("click", async () => {
+        const titleEl = document.getElementById("tg-resume-title-input");
+        const textEl = document.getElementById("tg-resume-text-input");
+        const btn = document.getElementById("tg-resume-save-btn");
+        btn.setAttribute("disabled", "true");
+        try {
+            const resp = await fetch("/api/telegram/resumes", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ title: titleEl.value.trim(), text: textEl.value.trim() }),
+            });
+            const data = await resp.json().catch(() => ({}));
+            if (!resp.ok) {
+                showToast(data.detail || "Не удалось сохранить резюме", "error");
+                return;
+            }
+            titleEl.value = "";
+            textEl.value = "";
+            showToast("Резюме сохранено и доступно для оценки", "success");
+            await renderManualResumesList();
+            await loadResumesDropdown(data.id || userSettings.resume_id);
+        } finally {
+            btn.removeAttribute("disabled");
+        }
+    });
 }
 
 function flashSettingsSaved() {
@@ -3739,6 +4008,7 @@ function renderJobsList(append = false) {
             const salaryHtml = job.salary
                 ? `<span class="v-salary" title="${escapeHtml(job.salary)}">${ic("wallet")}${escapeHtml(job.salary)}</span>`
                 : "";
+            const sourceBadgeHtml = currentPlatform === "telegram" ? getSourceBadgeHtml(job.source) : "";
             const contactBadgesHtml = getContactBadgesHtml(job.contact_types);
             
             let scoreTooltip = `${job.match_score}% Match`;
@@ -3773,7 +4043,7 @@ function renderJobsList(append = false) {
                     ${logoHtml}
                     <div class="v-info" style="flex: 1; min-width: 0;">
                         <h4 class="v-title" style="margin-bottom: 3px; font-weight: 600; line-height: 1.3; color: white;">${escapeHtml(job.title)}</h4>
-                        <span class="v-company-salary"><span class="v-company">${escapeHtml(job.company)}</span>${salaryHtml}${contactBadgesHtml}</span>
+                        <span class="v-company-salary"><span class="v-company">${escapeHtml(job.company)}</span>${salaryHtml}${sourceBadgeHtml}${contactBadgesHtml}</span>
                         ${errorRowHtml}
                     </div>
                 </div>
@@ -3808,8 +4078,9 @@ function getLoadMoreWrapper() {
 
 
 // Открытие модального окна просмотра / редактирования вакансии
-// Резюме под вакансию: нужно только внешним источникам Hirify, куда отклик уходит не вашей анкетой
+// Резюме под вакансию: нужно внешним источникам Hirify и Telegram-каналам
 function needsTailoredResume(job) {
+    if (currentPlatform === "telegram") return true;
     return currentPlatform === "hirify" && !!job.source && !isApplyableSource(job.source);
 }
 
@@ -3867,7 +4138,7 @@ function openModal(job) {
             : `data-copy="${escapeHtml(first.value)}" title="Скопировать ${escapeHtml(first.value)}"`;
         metaRows.push(`<span class="vm-meta-key">${ic("user")}Контакт</span><span class="vm-contact-row"><button type="button" class="vm-chip vm-contact ${first.kind}" ${chipAction}>${ic(CONTACT_ICONS[first.kind])}${escapeHtml(first.value)}</button>${more}</span>`);
     }
-    if (currentPlatform === "hirify" && !autoApply && !contactHidden && !contacts.length) {
+    if ((currentPlatform === "hirify" || currentPlatform === "telegram") && !autoApply && !contactHidden && !contacts.length) {
         metaRows.push(`<span class="vm-meta-key">${ic("user")}Контакт</span><span class="vm-chip vm-contact-none">${ic("x-circle")}Недоступен</span>`);
     }
     if (job.applied_resume_title) metaRows.push(metaRow(ic("file"), "Резюме", job.applied_resume_title));
@@ -4017,6 +4288,63 @@ function openModal(job) {
     applyBtn.classList.remove("hide");
     ignoreBtn.classList.remove("hide");
     
+    const tgGuidePanel = document.getElementById("modal-tg-guide");
+    const tgAdviceEl = document.getElementById("modal-tg-advice");
+    const tgChannelsBox = document.getElementById("modal-tg-channels");
+    const applyChannels = Array.isArray(contactsObj?.apply_channels) ? contactsObj.apply_channels : [];
+    const applyAdvice = (contactsObj?.apply_advice || "").trim();
+    const showTgGuide = Boolean(tgGuidePanel && (applyAdvice || applyChannels.length));
+    if (tgGuidePanel) {
+        tgGuidePanel.classList.toggle("hide", !showTgGuide);
+        if (showTgGuide) {
+            if (tgAdviceEl) {
+                tgAdviceEl.textContent = applyAdvice || "Выберите удобный способ отклика ниже:";
+                tgAdviceEl.classList.toggle("hide", !tgAdviceEl.textContent);
+            }
+            if (tgChannelsBox) {
+                const kindIcons = {
+                    telegram: "telegram", bot: "telegram", email: "mail",
+                    phone: "phone", form: "clipboard", hh: "external",
+                    habr: "external", hirify: "external", link: "external",
+                };
+                tgChannelsBox.innerHTML = applyChannels.map((ch, idx) => {
+                    const chIcon = kindIcons[ch.kind] || "external";
+                    const inst = ch.instruction ? `<span class="tg-guide-ch-inst">${escapeHtml(ch.instruction)}</span>` : "";
+                    return `
+                        <button type="button" class="tg-guide-ch-btn${ch.is_primary ? " primary" : ""}" data-tg-ch-idx="${idx}">
+                            <span class="tg-guide-ch-main">
+                                ${ic(chIcon)}
+                                <span>
+                                    <span class="tg-guide-ch-label">${escapeHtml(ch.label || ch.target)}</span>
+                                    ${inst}
+                                </span>
+                            </span>
+                            <span class="tg-guide-ch-target">${escapeHtml(ch.target)}</span>
+                        </button>`;
+                }).join("");
+                tgChannelsBox.querySelectorAll("[data-tg-ch-idx]").forEach(btn => {
+                    btn.onclick = async () => {
+                        const ch = applyChannels[Number(btn.dataset.tgChIdx)];
+                        if (!ch) return;
+                        const letter = textarea.value.trim();
+                        if (ch.kind === "phone") {
+                            const ok = await navigator.clipboard.writeText(ch.target).then(() => true, () => false);
+                            showToast(ok ? `Номер скопирован: ${ch.target}` : `Телефон: ${ch.target}`, ok ? "success" : "info");
+                            return;
+                        }
+                        if (letter) await navigator.clipboard.writeText(letter).catch(() => {});
+                        try {
+                            await openExternal(ch.url || ch.target);
+                            showToast(letter ? "Письмо скопировано — вставьте его при отклике" : "Ссылка открыта", "info");
+                        } catch (err) {
+                            showToast("Не удалось открыть ссылку: " + err.message, "error");
+                        }
+                    };
+                });
+            }
+        }
+    }
+
     const genLetterBtn = document.getElementById("modal-generate-letter-btn");
     const genLetterText = document.getElementById("modal-generate-letter-text");
     const genLetterIcon = document.getElementById("modal-generate-letter-icon");
@@ -4062,14 +4390,15 @@ function openModal(job) {
         // Высота модалки без тела (шапка, кнопки, отступы) не зависит от того, что раскрыто
         const chrome = modalContent.offsetHeight - modalBody.clientHeight;
         const available = Math.floor(window.innerHeight * 0.88) - chrome;
-        const visible = [questionsPanel, letterPanel, resumePanel, reasoningPanel]
+        const visible = [tgGuidePanel, questionsPanel, letterPanel, resumePanel, reasoningPanel]
             .filter(p => p && getComputedStyle(p).display !== "none");
         const open = contentPanels();
         const gap = parseFloat(getComputedStyle(rightCol).rowGap) || 0;
-        const needed = visible.reduce((sum, p) =>
-            sum + p.querySelector(".acc-head").offsetHeight + 2
-                + (open.includes(p) ? p.querySelector(".acc-pad").offsetHeight : 0), 0)
-            + gap * Math.max(0, visible.length - 1) + 8;
+        const needed = visible.reduce((sum, p) => {
+            if (p === tgGuidePanel) return sum + p.offsetHeight;
+            return sum + p.querySelector(".acc-head").offsetHeight + 2
+                + (open.includes(p) ? p.querySelector(".acc-pad").offsetHeight : 0);
+        }, 0) + gap * Math.max(0, visible.length - 1) + 28;
         return needed <= available;
     };
     const refreshPreviews = () => {
@@ -4668,7 +4997,7 @@ async function handleQuickApply(urlOrId) {
     if (quickApplyInFlight.has(key)) return;
 
     const isDryRun = !!userSettings.dry_run;
-    if (!isDryRun) {
+    if (!isDryRun && currentPlatform !== "telegram") {
         const confirmed = await showConfirm(
             `Отправить настоящий отклик на эту вакансию на ${pfUi().name}?\n\nИИ проанализирует вакансию, ответит на вопросы работодателя и отправит отклик. Отменить отправку будет нельзя.`
         );

@@ -240,6 +240,32 @@ def init_db():
                 updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             )
         """)
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS telegram_channels (
+                id TEXT PRIMARY KEY,
+                title TEXT NOT NULL DEFAULT '',
+                url TEXT NOT NULL DEFAULT '',
+                avatar_url TEXT DEFAULT '',
+                is_enabled BOOLEAN DEFAULT 1,
+                last_post_id INTEGER DEFAULT 0,
+                last_scanned_at TIMESTAMP,
+                posts_found INTEGER DEFAULT 0,
+                vacancies_matched INTEGER DEFAULT 0,
+                last_error TEXT DEFAULT '',
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS cached_resumes (
+                id TEXT PRIMARY KEY,
+                platform TEXT NOT NULL,
+                title TEXT NOT NULL,
+                data_json TEXT NOT NULL DEFAULT '{}',
+                text TEXT NOT NULL DEFAULT '',
+                is_manual BOOLEAN DEFAULT 0,
+                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
         cursor.execute("CREATE INDEX IF NOT EXISTS idx_status ON processed_vacancies(status)")
         cursor.execute("CREATE INDEX IF NOT EXISTS idx_processed_at ON processed_vacancies(processed_at)")
         cursor.execute("CREATE INDEX IF NOT EXISTS idx_provider_models_provider ON provider_models(provider)")

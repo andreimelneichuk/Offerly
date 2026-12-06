@@ -10,7 +10,7 @@ from src.db import database
 from src.clients.base import CaptchaRequiredError, SessionExpiredError, StopRequestedError
 from src.clients.factory import PLATFORMS, create_client, get_platform, resume_config_key
 from src.clients.llm import LLMAnalyzer, QuotaExceededError
-from src.pipeline.processing import ContactRevealer, decide_and_apply, listing_info
+from src.pipeline.processing import ContactRevealer, decide_and_apply, listing_info, prepare_telegram_vacancy
 
 CONSECUTIVE_FETCH_ERROR_LIMIT = 5
 
@@ -220,6 +220,19 @@ def _resume_entry(resume_id: str, resume_data: Dict[str, Any], listed: Dict[str,
     }
 
 
+def _cache_resume_safely(hh_client, resume_id: str, r_data: Dict[str, Any], entry: Optional[Dict[str, Any]]) -> None:
+    """Кэширует загруженное резюме площадки для использования в Telegram-режиме."""
+    platform = getattr(hh_client, "PLATFORM", None)
+    if not platform or platform == "telegram" or not isinstance(platform, str):
+        return
+    if not entry or not entry.get("text") or not isinstance(r_data, dict):
+        return
+    try:
+        database.save_cached_resume(str(resume_id), platform, str(entry["title"]), r_data, entry["text"], is_manual=False)
+    except Exception:
+        pass
+
+
 def load_candidate_resumes(hh_client, target_resume_id: str = None, should_stop=None) -> List[Dict[str, Any]]:
     """Загружает резюме кандидата для анализа: все резюме профиля или одно выбранное, иначе локальный файл."""
     candidate_resumes: List[Dict[str, Any]] = []
@@ -235,6 +248,7 @@ def load_candidate_resumes(hh_client, target_resume_id: str = None, should_stop=
             r_data = hh_client.get_resume(r_id)
             entry = _resume_entry(r_id, r_data, listed) if r_data else None
             if entry and entry["text"]:
+                _cache_resume_safely(hh_client, r_id, r_data, entry)
                 candidate_resumes.append(entry)
             else:
                 failed.append(f"{listed.get('title') or 'Резюме'} ({r_id})")
@@ -245,7 +259,9 @@ def load_candidate_resumes(hh_client, target_resume_id: str = None, should_stop=
         logger.info(f"Загрузка выбранного резюме {target_resume_id} из браузера...")
         r_data = hh_client.get_resume(target_resume_id)
         if r_data:
-            candidate_resumes.append(_resume_entry(target_resume_id, r_data))
+            entry = _resume_entry(target_resume_id, r_data)
+            _cache_resume_safely(hh_client, target_resume_id, r_data, entry)
+            candidate_resumes.append(entry)
         else:
             logger.warning("Не удалось получить резюме по сети. Попытка загрузить из локального файла.")
 
@@ -299,6 +315,23 @@ def collect_candidates(hh_client, candidate_resumes: List[Dict[str, Any]], queri
     Возвращает None, если пользователь остановил сбор.
     """
     found = {}
+    if getattr(hh_client, "PLATFORM", None) == "telegram":
+        clean_queries = [q.strip() for q in (queries or []) if q and q.strip()]
+        if clean_queries:
+            for query in clean_queries:
+                if should_stop and should_stop():
+                    return None
+                for v in hh_client.search_vacancies(query, area_id=area_id, period_days=period_days,
+                                                    max_pages=query_pages, order_by=order_by):
+                    found[v["id"]] = v
+        else:
+            if should_stop and should_stop():
+                return None
+            for v in hh_client.get_recommended_vacancies("", area_id=area_id, period_days=period_days,
+                                                         max_pages=rec_pages, order_by=order_by):
+                found[v["id"]] = v
+        return found
+
     for cand_res in candidate_resumes:
         if should_stop and should_stop():
             return None
@@ -568,6 +601,49 @@ def run_pipeline(queries: List[str] = None, area_id: str = None,
                         return "abort"
                     continue
 
+                # Для постов Telegram: LLM-разбор поста (отсеивание не-вакансий + извлечение полей и контактов)
+                if vacancy_id.startswith("tg_"):
+                    try:
+                        details, tg_parsed, is_tg_vac = prepare_telegram_vacancy(analyzer, vacancy_id, details)
+                    except StopRequestedError:
+                        logger.info("Сканирование остановлено пользователем во время разбора ТГ-поста.")
+                        return "user"
+                    except QuotaExceededError as qe:
+                        err_text = str(qe) or "Все настроенные ИИ-провайдеры недоступны или исчерпали лимит."
+                        logger.error(f"Все LLM-провайдеры недоступны при разборе ТГ-поста: {err_text}")
+                        database.save_vacancy(
+                            vacancy_id=vacancy_id, title=title, company=company, status="failed",
+                            match_score=0, analysis_reason=err_text, cover_letter="", **extras
+                        )
+                        stats["failed"] += 1
+                        abort_info.update(reason="quota", message=f"ИИ недоступен: {err_text} Сканирование остановлено.")
+                        return "quota"
+                    except Exception as tg_err:
+                        logger.warning(f"Ошибка разбора ТГ-поста {vacancy_id}: {tg_err}")
+                        is_tg_vac = True
+                        tg_parsed = None
+
+                    if not is_tg_vac:
+                        stats["processed"] = max(0, stats["processed"] - 1)
+                        stats["ignored"] += 1
+                        skip_reason = f"[{getattr(tg_parsed, 'post_kind', 'other')}] {getattr(tg_parsed, 'non_vacancy_reason', '') or 'Пост не является вакансией'}"
+                        logger.info(f"ТГ-пост {vacancy_id} отсеян до оценки: {skip_reason}")
+                        try:
+                            database.save_vacancy(
+                                vacancy_id=vacancy_id, title=title, company=company, status="ignored",
+                                match_score=0, analysis_reason=skip_reason, cover_letter="", **extras
+                            )
+                        except sqlite3.Error as db_err:
+                            _, msg = database.format_db_error(db_err)
+                            abort_info.update(reason="db_error", message=msg)
+                            return "abort"
+                        continue
+
+                    if tg_parsed is not None:
+                        title = details.get("title") or title
+                        company = details.get("company") or company
+                        extras = listing_info(details, base_info)
+
                 # Анализируем вакансию через LLM со сравнением всех резюме кандидата
                 try:
                     analysis = analyzer.analyze_vacancy(
@@ -673,6 +749,8 @@ def run_pipeline(queries: List[str] = None, area_id: str = None,
 
                 if decision.is_eligible:
                     contact_revealer.reveal_into(vacancy_id, extras)
+                    if vacancy_id.startswith("tg_") and details.get("channel_id"):
+                        database.update_tg_channel_scan_state(details["channel_id"], vacancies_matched_delta=1)
 
                 try:
                     decision.save(vacancy_id, title, company, **extras)

@@ -67,6 +67,11 @@ def trigger_search(background_tasks: BackgroundTasks):
         return {"status": "error", "message": "Сканирование уже запущено."}
 
     try:
+        if get_platform() == "telegram":
+            from src.db import database
+            if not database.list_tg_channels(enabled_only=True):
+                state.release_pipeline()
+                return {"status": "error", "message": "Добавьте и включите хотя бы один Telegram-канал перед запуском сканирования."}
         settings = get_settings()
     except Exception:
         state.release_pipeline()

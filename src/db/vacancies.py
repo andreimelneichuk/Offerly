@@ -73,7 +73,7 @@ def get_all_processed():
 get_all_vacancies = get_all_processed
 
 # Вакансии других площадок хранятся с префиксом id; без префикса — hh.ru
-PLATFORM_ID_PREFIXES = {"habr": "habr_", "hirify": "hirify_"}
+PLATFORM_ID_PREFIXES = {"habr": "habr_", "hirify": "hirify_", "telegram": "tg_"}
 
 
 def vacancy_platform(vacancy_id: str) -> str:

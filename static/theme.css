@@ -26,9 +26,11 @@
 :root[data-theme="dark"][data-platform="hh"]    { --pf: #ff3048; --pf-2: #d4142e; --pf-light: #ff6476; --pf-soft: #ff9aa6; }
 :root[data-theme="dark"][data-platform="habr"]  { --pf: #3f7dff; --pf-2: #1f5ef0; --pf-light: #73a0ff; --pf-soft: #a9c3ff; }
 :root[data-theme="dark"][data-platform="hirify"] { --pf: #fde048; --pf-2: #facc15; --pf-light: #fef08a; --pf-soft: #fef9c3; }
+:root[data-theme="dark"][data-platform="telegram"] { --pf: #38bdf8; --pf-2: #0ea5e9; --pf-light: #7dd3fc; --pf-soft: #bae6fd; }
 :root[data-theme="light"][data-platform="hh"]   { --pf: #e5193a; --pf-2: #c0102c; --pf-light: #f0566c; --pf-soft: #b80f2a; }
 :root[data-theme="light"][data-platform="habr"] { --pf: #2563eb; --pf-2: #1d4ed8; --pf-light: #5b8cf5; --pf-soft: #1d4ed8; }
 :root[data-theme="light"][data-platform="hirify"] { --pf: #e5b800; --pf-2: #c99a00; --pf-light: #f5cf3a; --pf-soft: #8a6a00; }
+:root[data-theme="light"][data-platform="telegram"] { --pf: #0284c7; --pf-2: #0369a1; --pf-light: #38bdf8; --pf-soft: #0369a1; }
 
 /* Поверхности и текст */
 :root[data-theme="dark"] {
@@ -439,14 +441,22 @@ button.tb-chip-danger:hover { background: color-mix(in srgb, var(--pf) 20%, tran
 /* Видимость блоков по площадке */
 :root[data-platform="hh"] .only-habr,
 :root[data-platform="hirify"] .only-habr,
+:root[data-platform="telegram"] .only-habr,
 :root[data-platform="habr"] .only-hh,
-:root[data-platform="hirify"] .only-hh { display: none !important; }
+:root[data-platform="hirify"] .only-hh,
+:root[data-platform="telegram"] .only-hh,
+:root[data-platform="hh"] .only-telegram,
+:root[data-platform="habr"] .only-telegram,
+:root[data-platform="hirify"] .only-telegram,
+:root[data-platform="hh"] .only-contacts-filter,
+:root[data-platform="habr"] .only-contacts-filter { display: none !important; }
 .platform-note { font-size: 11.5px; line-height: 1.45; color: var(--text-secondary); margin-top: 6px; }
 
-/* На Хабре и Hirify нет вопросов работодателя — карточка «Вопросы» скрыта, колонкой меньше */
+/* На Хабре, Hirify и Telegram нет вопросов работодателя — карточка «Вопросы» скрыта, колонкой меньше */
 @media (min-width: 1201px) {
     :root[data-platform="habr"] .stats-grid,
-    :root[data-platform="hirify"] .stats-grid { grid-template-columns: repeat(7, minmax(0, 1fr)); }
+    :root[data-platform="hirify"] .stats-grid,
+    :root[data-platform="telegram"] .stats-grid { grid-template-columns: repeat(7, minmax(0, 1fr)); }
 }
 
 /* ==========================================================================
@@ -1093,7 +1103,8 @@ button.tb-chip-danger:hover { background: color-mix(in srgb, var(--pf) 20%, tran
 
 /* Фильтр специализаций Hirify (две колонки) — только на Hirify */
 :root[data-platform="hh"] .only-hirify,
-:root[data-platform="habr"] .only-hirify { display: none !important; }
+:root[data-platform="habr"] .only-hirify,
+:root[data-platform="telegram"] .only-hirify { display: none !important; }
 
 .filter-trigger { justify-content: flex-start; width: 100%; }
 .spec-split { display: grid; grid-template-columns: 240px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); height: min(56vh, 440px); }
@@ -1260,6 +1271,123 @@ button.tb-chip-danger:hover { background: color-mix(in srgb, var(--pf) 20%, tran
 .contact-chip .n { font-size: 11px; color: var(--text-tertiary); }
 .contact-chip.active { background: color-mix(in srgb, var(--pf) 14%, transparent); border-color: color-mix(in srgb, var(--pf) 55%, transparent); color: var(--text-primary); }
 .contact-chip.active .n { color: var(--text-secondary); }
+
+/* Telegram: иконка таба, блок «Куда откликнуться» в модалке и управление каналами */
+.pf-mark-tg { color: #38bdf8; }
+.pf-mark-tg svg { width: 15px; height: 15px; }
+:root[data-theme="light"] .pf-mark-tg { color: #0284c7; }
+
+.tg-apply-guide {
+    border-radius: 12px;
+    padding: 12px 14px;
+    background: color-mix(in srgb, #38bdf8 10%, var(--fill));
+    border: 1px solid color-mix(in srgb, #38bdf8 32%, var(--line));
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+.tg-guide-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: 0.03em;
+    text-transform: uppercase;
+    color: #38bdf8;
+}
+:root[data-theme="light"] .tg-guide-head { color: #0284c7; }
+.tg-guide-head svg { width: 14px; height: 14px; vertical-align: -2px; margin-right: 4px; }
+.tg-guide-advice {
+    margin: 0;
+    font-size: 13px;
+    line-height: 1.45;
+    color: var(--text-primary);
+}
+.tg-guide-channels {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+.tg-guide-ch-btn {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 8px 11px;
+    border-radius: 9px;
+    border: 1px solid var(--line);
+    background: var(--field-bg, var(--fill));
+    color: var(--text-primary);
+    font: inherit;
+    font-size: 12.5px;
+    text-align: left;
+    cursor: pointer;
+    transition: border-color .2s ease, background-color .2s ease;
+}
+.tg-guide-ch-btn:hover { border-color: #38bdf8; }
+.tg-guide-ch-btn.primary {
+    border-color: color-mix(in srgb, #38bdf8 55%, transparent);
+    background: color-mix(in srgb, #38bdf8 14%, var(--fill));
+}
+.tg-guide-ch-main { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.tg-guide-ch-main svg { width: 14px; height: 14px; flex-shrink: 0; color: #38bdf8; }
+.tg-guide-ch-label { font-weight: 600; }
+.tg-guide-ch-inst { display: block; font-size: 11.5px; color: var(--text-secondary); margin-top: 2px; }
+.tg-guide-ch-target { font-size: 11.5px; color: var(--text-secondary); white-space: nowrap; flex-shrink: 0; }
+
+.tg-ch-add-row { display: flex; gap: 8px; margin-bottom: 12px; }
+.tg-ch-add-row input { flex: 1; }
+.tg-ch-list { display: flex; flex-direction: column; gap: 8px; margin-bottom: 14px; }
+.tg-ch-row {
+    display: grid;
+    grid-template-columns: auto 1fr auto;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 12px;
+    border-radius: 12px;
+    background: var(--fill);
+    border: 1px solid var(--line-soft, var(--line));
+}
+.tg-ch-row.disabled { opacity: .55; }
+.tg-ch-avatar {
+    width: 34px; height: 34px; border-radius: 50%;
+    background: color-mix(in srgb, #38bdf8 16%, transparent);
+    color: #38bdf8;
+    display: flex; align-items: center; justify-content: center;
+    font-weight: 700; font-size: 13px; overflow: hidden; flex-shrink: 0;
+}
+.tg-ch-avatar img { width: 100%; height: 100%; object-fit: cover; }
+.tg-ch-info { min-width: 0; }
+.tg-ch-title { font-size: 13.5px; font-weight: 600; color: var(--text-primary); display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.tg-ch-handle { font-size: 12px; color: var(--text-secondary); text-decoration: none; }
+.tg-ch-handle:hover { text-decoration: underline; }
+.tg-ch-meta { font-size: 11.5px; color: var(--text-tertiary); margin-top: 2px; }
+.tg-ch-err { color: #f87171; }
+.tg-ch-actions { display: flex; align-items: center; gap: 8px; }
+.tg-presets-head { font-size: 12px; font-weight: 600; color: var(--text-secondary); margin: 4px 0 8px; }
+.tg-presets-grid { display: flex; flex-wrap: wrap; gap: 6px; }
+.tg-preset-chip {
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 5px 10px; border-radius: 999px; font: inherit; font-size: 12px;
+    background: var(--fill); color: var(--text-primary); border: 1px solid var(--line);
+    cursor: pointer;
+}
+.tg-preset-chip:hover:not(:disabled) { border-color: var(--pf); }
+.tg-preset-chip.added { opacity: .55; cursor: default; }
+.tg-preset-cat { font-size: 10.5px; color: var(--text-tertiary); }
+.tg-resume-inline-btn {
+    margin-top: 6px; padding: 0; border: 0; background: none; font: inherit;
+    font-size: 11.5px; color: var(--pf-soft, #38bdf8); cursor: pointer; text-align: left;
+}
+.tg-resume-inline-btn:hover { text-decoration: underline; }
+.tg-manual-list { display: flex; flex-direction: column; gap: 6px; margin-top: 12px; }
+.tg-manual-item {
+    display: flex; justify-content: space-between; align-items: center; gap: 8px;
+    padding: 8px 10px; border-radius: 9px; background: var(--fill); border: 1px solid var(--line);
+    font-size: 12.5px;
+}
 
 /* Резюме под вакансию (модалка вакансии) */
 .tr-coverage { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }

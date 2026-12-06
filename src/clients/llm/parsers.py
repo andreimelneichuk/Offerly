@@ -12,6 +12,7 @@ from .schemas import (
     ResumeLineRewrite,
     ResumeRequirement,
     ResumeRewriteResult,
+    TelegramPostAnalysis,
     VacancyAnalysis,
     _coerce_to_str,
 )
@@ -113,4 +114,17 @@ def _parse_cover_letter(text: str) -> str:
     if not letter:
         raise ValueError("Модель вернула пустое сопроводительное письмо")
     return letter
+
+
+def _parse_tg_post(text: str) -> TelegramPostAnalysis:
+    """Разбирает ответ LLM по Telegram-посту, допуская обёртки и мелкие отклонения слабых моделей."""
+    parsed = _loose_json(text)
+    if not isinstance(parsed, dict):
+        raise ValueError("Ожидался JSON-объект при разборе Telegram-поста")
+    channels = parsed.get("apply_channels")
+    if isinstance(channels, list):
+        parsed = {**parsed, "apply_channels": [c for c in channels if isinstance(c, dict)]}
+    elif channels is not None:
+        parsed = {**parsed, "apply_channels": []}
+    return TelegramPostAnalysis.model_validate(parsed)
 

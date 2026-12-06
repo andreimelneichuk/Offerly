@@ -3,5 +3,6 @@ from .settings import router as settings_router
 from .vacancies import router as vacancies_router
 from .pipeline import router as pipeline_router
 from .platform import router as platform_router
+from .telegram import router as telegram_router
 
-__all__ = ["auth_router", "settings_router", "vacancies_router", "pipeline_router", "platform_router"]
+__all__ = ["auth_router", "settings_router", "vacancies_router", "pipeline_router", "platform_router", "telegram_router"]
