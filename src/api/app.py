@@ -17,7 +17,8 @@ from src.api.routes import (
     settings_router,
     vacancies_router,
     pipeline_router,
-    platform_router
+    platform_router,
+    telegram_router,
 )
 
 logger = logging.getLogger("HHWebServer")
@@ -27,7 +28,7 @@ def create_app() -> FastAPI:
     app = FastAPI(
         title="HeadHunter Job Applier Dashboard",
         description="Модульный ассистент поиска и авто-откликов для hh.ru",
-        version="2.6.0"
+        version="2.7.0"
     )
 
     # Инициализация базы данных
@@ -76,6 +77,7 @@ def create_app() -> FastAPI:
     app.include_router(vacancies_router)
     app.include_router(pipeline_router)
     app.include_router(platform_router)
+    app.include_router(telegram_router)
 
     # Статические файлы фронтенда
     static_dir = os.path.join(get_bundle_dir(), "static")
