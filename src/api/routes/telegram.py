@@ -1,12 +1,24 @@
 """Роуты управления подписками на Telegram-каналы и пользовательскими/кэшированными резюме."""
+import base64
+import binascii
 import hashlib
 import logging
 from typing import List, Optional
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
+from src.api import state
+from src.clients.factory import get_platform
 from src.clients.telegram import PRESET_CHANNELS, TelegramChannelClient
+from src.core.resume_files import extract_resume_from_file
 from src.db import database
+
+
+def _invalidate_tg_status_cache() -> None:
+    """Сбрасывает кэш шапки /api/status, если сейчас активна площадка Telegram."""
+    if get_platform() == "telegram":
+        state.last_login_check_time = 0.0
+        state.cached_user_info = None
 
 logger = logging.getLogger("TelegramRoutes")
 router = APIRouter(tags=["Telegram"])
@@ -24,6 +36,34 @@ class ToggleChannelPayload(BaseModel):
 class ManualResumePayload(BaseModel):
     title: str
     text: str
+
+
+class UploadResumePayload(BaseModel):
+    filename: str
+    content_base64: str
+    title: Optional[str] = None
+    save: bool = True
+
+
+def _store_manual_resume(title: str, text: str, filename: str = "") -> str:
+    clean_title = (title or "").strip() or "Моё резюме"
+    clean_text = (text or "").strip()
+    if len(clean_text) < 30:
+        raise HTTPException(status_code=400, detail="Текст резюме слишком короткий — опишите стек и опыт (от 30 символов)")
+    digest = hashlib.sha1(f"{clean_title}\n{clean_text[:200]}".encode("utf-8")).hexdigest()[:10]
+    resume_id = f"tg_manual_{digest}"
+    data = {"title": clean_title, "skills": clean_text, "raw_text": clean_text}
+    if filename:
+        data["source_file"] = filename
+    database.save_cached_resume(
+        resume_id=resume_id,
+        platform="manual",
+        title=clean_title,
+        data=data,
+        text=clean_text,
+        is_manual=True,
+    )
+    return resume_id
 
 
 @router.get("/api/telegram/channels")
@@ -72,6 +112,7 @@ def add_telegram_channels(payload: AddChannelsPayload):
     if not added and errors:
         raise HTTPException(status_code=400, detail=errors[0]["error"])
 
+    _invalidate_tg_status_cache()
     return {"status": "ok", "added": added, "errors": errors, "channels": database.list_tg_channels()}
 
 
@@ -84,6 +125,7 @@ def toggle_telegram_channel(channel_id: str, payload: ToggleChannelPayload):
         raise HTTPException(status_code=400, detail=str(e))
     if not ok:
         raise HTTPException(status_code=404, detail="Канал не найден")
+    _invalidate_tg_status_cache()
     return {"status": "ok", "channels": database.list_tg_channels()}
 
 
@@ -96,6 +138,7 @@ def delete_telegram_channel(channel_id: str):
         raise HTTPException(status_code=400, detail=str(e))
     if not ok:
         raise HTTPException(status_code=404, detail="Канал не найден")
+    _invalidate_tg_status_cache()
     return {"status": "ok", "channels": database.list_tg_channels()}
 
 
@@ -108,27 +151,36 @@ def list_telegram_resumes():
 @router.post("/api/telegram/resumes")
 def save_manual_resume(payload: ManualResumePayload):
     """Сохраняет текстовое резюме пользователя для оценки вакансий из Telegram."""
-    title = (payload.title or "").strip() or "Моё резюме"
-    text = (payload.text or "").strip()
-    if len(text) < 30:
-        raise HTTPException(status_code=400, detail="Текст резюме слишком короткий — опишите стек и опыт (от 30 символов)")
-    digest = hashlib.sha1(f"{title}\n{text[:200]}".encode("utf-8")).hexdigest()[:10]
-    resume_id = f"tg_manual_{digest}"
-    database.save_cached_resume(
-        resume_id=resume_id,
-        platform="manual",
-        title=title,
-        data={"title": title, "skills": text, "raw_text": text},
-        text=text,
-        is_manual=True,
-    )
+    resume_id = _store_manual_resume(payload.title, payload.text)
     return {"status": "ok", "id": resume_id, "resumes": TelegramChannelClient().get_my_resumes()}
+
+
+@router.post("/api/telegram/resumes/upload")
+def upload_resume_file(payload: UploadResumePayload):
+    """Извлекает текст резюме из файла (.pdf, .docx, .md, .txt) и при save=True сохраняет его в БД."""
+    b64 = (payload.content_base64 or "").strip()
+    if "," in b64 and b64.lower().startswith("data:"):
+        b64 = b64.split(",", 1)[1]
+    try:
+        raw_bytes = base64.b64decode(b64, validate=True)
+    except (binascii.Error, ValueError):
+        raise HTTPException(status_code=400, detail="Некорректные данные файла (base64)")
+
+    try:
+        title, text = extract_resume_from_file(payload.filename, raw_bytes, explicit_title=payload.title)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+    if not payload.save:
+        return {"status": "ok", "title": title, "text": text}
+
+    resume_id = _store_manual_resume(title, text, filename=payload.filename)
+    return {"status": "ok", "id": resume_id, "title": title, "text": text, "resumes": TelegramChannelClient().get_my_resumes()}
 
 
 @router.delete("/api/telegram/resumes/{resume_id}")
 def delete_manual_resume(resume_id: str):
-    if not resume_id.startswith("tg_manual_"):
-        raise HTTPException(status_code=400, detail="Удалить можно только добавленное вручную резюме")
+    """Удаляет добавленное вручную или закэшированное с площадки резюме."""
     if not database.delete_cached_resume(resume_id):
         raise HTTPException(status_code=404, detail="Резюме не найдено")
     return {"status": "ok", "resumes": TelegramChannelClient().get_my_resumes()}

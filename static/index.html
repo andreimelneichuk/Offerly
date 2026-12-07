@@ -10,8 +10,8 @@
     <link rel="icon" type="image/png" href="/static/icon.png">
     <link rel="shortcut icon" href="/static/favicon.ico">
     <link rel="apple-touch-icon" href="/static/icon.png">
-    <link rel="stylesheet" href="/static/index.css?v=81">
-    <link rel="stylesheet" href="/static/theme.css?v=81">
+    <link rel="stylesheet" href="/static/index.css?v=83">
+    <link rel="stylesheet" href="/static/theme.css?v=83">
     <script>
         // Тема и площадка выставляются до отрисовки, чтобы не мигали цвета
         (function () {
@@ -168,7 +168,7 @@
                         <input type="range" id="threshold-range" min="0" max="100" value="75">
                     </div>
 
-                    <div class="form-group toggle-group">
+                    <div class="form-group toggle-group not-telegram">
                         <label for="dryrun-toggle" class="toggle-label">
                             <span class="toggle-text">Без отправки (Dry Run)</span>
                             <span class="toggle-sub">Только анализ и письма</span>
@@ -556,12 +556,28 @@
                     <div class="letter-preview" id="sys-postfix-preview"></div>
                 </section>
 
-                <!-- Куда сохранять резюме под вакансию -->
+                <!-- Резюме: папка сохранения и загруженные/кэшированные резюме -->
                 <section class="settings-pane" data-pane="resume" hidden>
+                    <div class="settings-label">Папка для адаптированных резюме</div>
                     <p class="settings-hint">Сюда сохраняются файлы PDF и .md из окна резюме под вакансию. Пусто — папка «Загрузки».</p>
                     <div class="resume-dir-row">
                         <input type="text" id="sys-resume-dir" aria-label="Папка для резюме" placeholder="/Users/имя/Documents/Резюме">
                         <button type="button" id="sys-resume-dir-pick" class="btn btn-secondary">Выбрать…</button>
+                    </div>
+
+                    <div class="sys-resume-section">
+                        <div class="settings-toolbar sys-resume-toolbar">
+                            <div>
+                                <div class="settings-label" style="margin-bottom: 2px;">База резюме (загруженные и кэш площадок)</div>
+                                <p class="settings-hint" style="margin: 0;">Используется в Telegram-поиске и автовыборе. Резюме с hh.ru, Хабр Карьеры и Hirify попадают сюда после сканирования, либо загрузите файл вручную.</p>
+                            </div>
+                            <div class="settings-toolbar-btns">
+                                <input type="file" id="sys-resume-file-input" accept=".pdf,.docx,.md,.markdown,.txt" hidden>
+                                <button type="button" id="sys-resume-upload-btn" class="btn btn-secondary btn-sm"><svg class="ic" aria-hidden="true"><use href="#i-file"/></svg>Загрузить файл</button>
+                                <button type="button" id="sys-resume-add-text-btn" class="btn btn-secondary btn-sm"><svg class="ic" aria-hidden="true"><use href="#i-plus"/></svg>Добавить текстом</button>
+                            </div>
+                        </div>
+                        <div id="sys-cached-resumes-list" class="tg-manual-list"></div>
                     </div>
                 </section>
 
@@ -953,6 +969,11 @@
                 </button>
             </header>
             <div class="settings-body acp-form">
+                <div class="tg-resume-upload-row">
+                    <input type="file" id="tg-resume-file-input" accept=".pdf,.docx,.md,.markdown,.txt" hidden>
+                    <button type="button" id="tg-resume-file-btn" class="btn btn-secondary btn-sm"><svg class="ic" aria-hidden="true"><use href="#i-file"/></svg>Загрузить из файла (.pdf, .docx, .md, .txt)</button>
+                    <span class="platform-note" style="margin: 0;">Текст и заголовок подставятся ниже</span>
+                </div>
                 <label class="acp-field">
                     <span class="settings-label">Название / Должность</span>
                     <input type="text" id="tg-resume-title-input" class="pdm-field" placeholder="Senior Python Developer">
@@ -974,6 +995,6 @@
     <!-- Контейнер для Toast-уведомлений -->
     <div id="toast-container" class="toast-container"></div>
 
-    <script type="module" src="/static/index.js?v=81"></script>
+    <script type="module" src="/static/index.js?v=83"></script>
 </body>
 </html>

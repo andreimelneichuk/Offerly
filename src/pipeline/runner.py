@@ -504,7 +504,11 @@ def run_pipeline(queries: List[str] = None, area_id: str = None,
                     and target_limit_proc > 0
                     and stats["processed"] >= target_limit_proc
                 )
-                effective_applied = stats["applied"] if not target_dry_run else stats["matched"]
+                effective_applied = (
+                    stats["matched"]
+                    if (target_dry_run or getattr(hh_client, "PLATFORM", None) == "telegram")
+                    else stats["applied"]
+                )
                 stop_by_applied = (
                     target_stop_condition in ("applications", "both")
                     and target_limit_apps > 0
@@ -768,7 +772,11 @@ def run_pipeline(queries: List[str] = None, area_id: str = None,
                     return "abort"
 
                 # Проверка достижения лимитов сразу после завершения обработки вакансии
-                effective_applied = stats["applied"] if not target_dry_run else stats["matched"]
+                effective_applied = (
+                    stats["matched"]
+                    if (target_dry_run or getattr(hh_client, "PLATFORM", None) == "telegram")
+                    else stats["applied"]
+                )
                 if (target_stop_condition in ("applications", "both") 
                         and target_limit_apps > 0 
                         and effective_applied >= target_limit_apps):

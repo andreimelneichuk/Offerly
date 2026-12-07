@@ -1735,6 +1735,7 @@ function switchSettingsTab(tab) {
         pane.hidden = !on;
     });
     moveSegThumb(tabs);
+    if (tab === "resume") renderSettingsCachedResumes();
     // Окно подстраивается под вкладку: плавно меняем высоту, новая вкладка проявляется
     if (animate && shown) {
         const toH = modal.offsetHeight;
@@ -2256,6 +2257,7 @@ async function saveProviderDetailSettings() {
             currentDetailProviderId = null;
             await loadUnifiedProviders();
             renderProvidersCards();
+            renderSettingsCachedResumes();
             updateDashboardAiStatus();
         } else {
             const err = await res.json().catch(() => ({}));
@@ -2355,6 +2357,7 @@ async function saveCustomProvider() {
 
             await loadUnifiedProviders();
             renderProvidersCards();
+            renderSettingsCachedResumes();
 
             // Открываем детальную настройку нового провайдера
             if (data.provider && data.provider.id) {
@@ -2395,6 +2398,7 @@ async function deleteCustomProvider(providerId) {
             currentDetailProviderId = null;
             await loadUnifiedProviders();
             renderProvidersCards();
+            renderSettingsCachedResumes();
         } else {
             const err = await res.json().catch(() => ({}));
             showToast(`Ошибка удаления: ${err.detail || 'Не удалось удалить'}`, "error");
@@ -2600,6 +2604,7 @@ async function selectModelFromCatalog(providerId, modelId) {
             showToast(`Модель ${modelId} выбрана активной!`, "success");
             await loadUnifiedProviders();
             renderProvidersCards();
+            renderSettingsCachedResumes();
             await loadAndRenderCatalog(currentCatalogProviderFilter);
         } else {
             showToast("Не удалось активировать модель", "error");
@@ -3157,39 +3162,114 @@ async function addTelegramChannels(channelsList, triggerBtn = null) {
     }
 }
 
-async function renderManualResumesList() {
-    const box = document.getElementById("tg-manual-resumes-list");
+function resumePlatformBadge(platform) {
+    return { hh: "hh.ru", habr: "Хабр", hirify: "Hirify", manual: "Вручную" }[platform] || platform || "Резюме";
+}
+
+function readFileAsBase64(file) {
+    return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result || ""));
+        reader.onerror = () => reject(new Error("Не удалось прочитать выбранный файл"));
+        reader.readAsDataURL(file);
+    });
+}
+
+async function uploadResumeFilePayload(file, { save = true, title = "" } = {}) {
+    const content_base64 = await readFileAsBase64(file);
+    const resp = await fetch("/api/telegram/resumes/upload", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+            filename: file.name,
+            content_base64,
+            title: title || null,
+            save: !!save,
+        }),
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) {
+        throw new Error(data.detail || "Не удалось загрузить файл резюме");
+    }
+    return data;
+}
+
+async function renderCachedResumesInto(box, { emptyText = "", showPlatformBadge = true } = {}) {
     if (!box) return;
     try {
         const resp = await fetch("/api/telegram/resumes");
         const data = resp.ok ? await resp.json() : { resumes: [] };
-        const manual = (data.resumes || []).filter(r => r.is_manual);
-        if (!manual.length) {
-            box.innerHTML = "";
+        const resumes = data.resumes || [];
+        if (!resumes.length) {
+            box.innerHTML = emptyText ? `<div class="pv-empty">${escapeHtml(emptyText)}</div>` : "";
             return;
         }
-        box.innerHTML = `<div class="settings-label" style="margin-top:4px;">Добавленные вручную</div>` + manual.map(r => `
-            <div class="tg-manual-item">
-                <span>${escapeHtml(r.raw_title || r.title)}</span>
-                <button type="button" class="pdm-link-btn pdm-danger" data-del-res="${escapeHtml(r.id)}">${ic("trash")} Удалить</button>
-            </div>
-        `).join("");
+        const rowsHtml = resumes.map(r => {
+            const lenText = r.text_len ? `${r.text_len} симв.` : "";
+            const badgeHtml = showPlatformBadge
+                ? `<span class="tg-resume-badge">${escapeHtml(resumePlatformBadge(r.platform))}</span>`
+                : "";
+            const metaParts = [badgeHtml, lenText ? `<span>${escapeHtml(lenText)}</span>` : ""].filter(Boolean).join("");
+            return `
+                <div class="tg-manual-item" data-res-id="${escapeHtml(r.id)}">
+                    <div class="tg-resume-item-info">
+                        <span class="tg-resume-item-title">${escapeHtml(r.raw_title || r.title)}</span>
+                        <div class="tg-resume-item-meta">${metaParts}</div>
+                    </div>
+                    <button type="button" class="pdm-link-btn pdm-danger" data-del-res="${escapeHtml(r.id)}">${ic("trash")} Удалить</button>
+                </div>`;
+        }).join("");
+        box.innerHTML = rowsHtml;
         box.querySelectorAll("[data-del-res]").forEach(btn => {
             btn.onclick = async () => {
-                const respDel = await fetch(`/api/telegram/resumes/${encodeURIComponent(btn.dataset.delRes)}`, { method: "DELETE" });
-                if (respDel.ok) {
-                    await renderManualResumesList();
-                    await loadResumesDropdown(userSettings.resume_id);
+                const delId = btn.dataset.delRes;
+                btn.setAttribute("disabled", "true");
+                try {
+                    const respDel = await fetch(`/api/telegram/resumes/${encodeURIComponent(delId)}`, { method: "DELETE" });
+                    if (!respDel.ok) {
+                        const errData = await respDel.json().catch(() => ({}));
+                        showToast(errData.detail || "Не удалось удалить резюме", "error");
+                        return;
+                    }
+                    showToast("Резюме удалено из кэша", "info");
+                    if (userSettings.resume_id === delId) userSettings.resume_id = "all";
+                    await refreshAllResumeLists();
+                } finally {
+                    btn.removeAttribute("disabled");
                 }
             };
         });
     } catch (e) {}
 }
 
+async function refreshAllResumeLists() {
+    await Promise.all([
+        renderManualResumesList(),
+        renderSettingsCachedResumes(),
+        currentPlatform === "telegram" ? loadResumesDropdown(userSettings.resume_id) : Promise.resolve(),
+    ]);
+}
+
+async function renderManualResumesList() {
+    const box = document.getElementById("tg-manual-resumes-list");
+    await renderCachedResumesInto(box, { emptyText: "" });
+}
+
+async function renderSettingsCachedResumes() {
+    const box = document.getElementById("sys-cached-resumes-list");
+    await renderCachedResumesInto(box, {
+        emptyText: "Пока нет сохранённых резюме. Загрузите файл (.pdf, .docx, .md, .txt) или запустите сканирование на hh.ru / Хабр / Hirify.",
+    });
+}
+
 function wireTelegramModals() {
-    document.getElementById("open-tg-channels-modal-btn")?.addEventListener("click", () => {
+    const openChannelsModal = () => {
         openFilterModal("tg-channels-modal");
         loadTelegramChannels();
+    };
+    document.getElementById("open-tg-channels-modal-btn")?.addEventListener("click", openChannelsModal);
+    document.getElementById("user-info")?.addEventListener("click", () => {
+        if (currentPlatform === "telegram") openChannelsModal();
     });
     ["tg-channels-close-btn", "tg-channels-done-btn"].forEach(id => {
         document.getElementById(id)?.addEventListener("click", () => closeFilterModal("tg-channels-modal"));
@@ -3217,6 +3297,50 @@ function wireTelegramModals() {
         openFilterModal("tg-resume-modal");
         renderManualResumesList();
     });
+    document.getElementById("sys-resume-add-text-btn")?.addEventListener("click", () => {
+        openFilterModal("tg-resume-modal");
+        renderManualResumesList();
+    });
+    const sysFileBtn = document.getElementById("sys-resume-upload-btn");
+    const sysFileInput = document.getElementById("sys-resume-file-input");
+    sysFileBtn?.addEventListener("click", () => sysFileInput?.click());
+    sysFileInput?.addEventListener("change", async () => {
+        const file = sysFileInput.files?.[0];
+        if (!file) return;
+        sysFileBtn?.setAttribute("disabled", "true");
+        try {
+            const uploaded = await uploadResumeFilePayload(file, { save: true });
+            showToast(`Резюме «${uploaded.title}» загружено`, "success");
+            if (currentPlatform === "telegram") userSettings.resume_id = uploaded.id || userSettings.resume_id;
+            await refreshAllResumeLists();
+        } catch (err) {
+            showToast(err.message || "Не удалось загрузить файл", "error");
+        } finally {
+            sysFileBtn?.removeAttribute("disabled");
+            sysFileInput.value = "";
+        }
+    });
+    const modalFileBtn = document.getElementById("tg-resume-file-btn");
+    const modalFileInput = document.getElementById("tg-resume-file-input");
+    modalFileBtn?.addEventListener("click", () => modalFileInput?.click());
+    modalFileInput?.addEventListener("change", async () => {
+        const file = modalFileInput.files?.[0];
+        if (!file) return;
+        modalFileBtn?.setAttribute("disabled", "true");
+        try {
+            const parsed = await uploadResumeFilePayload(file, { save: false });
+            const titleEl = document.getElementById("tg-resume-title-input");
+            const textEl = document.getElementById("tg-resume-text-input");
+            if (titleEl && !titleEl.value.trim()) titleEl.value = parsed.title || "";
+            if (textEl) textEl.value = parsed.text || "";
+            showToast(`Текст из «${file.name}» загружен в форму`, "info");
+        } catch (err) {
+            showToast(err.message || "Не удалось прочитать файл", "error");
+        } finally {
+            modalFileBtn?.removeAttribute("disabled");
+            modalFileInput.value = "";
+        }
+    });
     ["tg-resume-close-btn", "tg-resume-cancel-btn"].forEach(id => {
         document.getElementById(id)?.addEventListener("click", () => closeFilterModal("tg-resume-modal"));
     });
@@ -3242,8 +3366,8 @@ function wireTelegramModals() {
             titleEl.value = "";
             textEl.value = "";
             showToast("Резюме сохранено и доступно для оценки", "success");
-            await renderManualResumesList();
-            await loadResumesDropdown(data.id || userSettings.resume_id);
+            if (currentPlatform === "telegram") userSettings.resume_id = data.id || userSettings.resume_id;
+            await refreshAllResumeLists();
         } finally {
             btn.removeAttribute("disabled");
         }
@@ -4856,6 +4980,7 @@ async function openSystemSettings() {
         tabs.classList.add("no-anim");
         requestAnimationFrame(() => {
             moveSegThumb(tabs);
+    if (tab === "resume") renderSettingsCachedResumes();
             requestAnimationFrame(() => tabs.classList.remove("no-anim"));
         });
     }
@@ -4876,6 +5001,7 @@ async function openSystemSettings() {
 
             await loadUnifiedProviders();
             renderProvidersCards();
+            renderSettingsCachedResumes();
         }
     } catch (e) {
         console.error("Error loading system settings:", e);
@@ -4928,6 +5054,7 @@ async function saveSystemSettings(closeModal = true) {
             if (closeModal) closeSystemSettings();
             await loadUnifiedProviders();
             renderProvidersCards();
+            renderSettingsCachedResumes();
             await checkStatus();
         } else {
             showToast(limitsOk ? "Ошибка при сохранении настроек" : "Не удалось сохранить лимиты", "error");

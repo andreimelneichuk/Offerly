@@ -449,7 +449,10 @@ button.tb-chip-danger:hover { background: color-mix(in srgb, var(--pf) 20%, tran
 :root[data-platform="habr"] .only-telegram,
 :root[data-platform="hirify"] .only-telegram,
 :root[data-platform="hh"] .only-contacts-filter,
-:root[data-platform="habr"] .only-contacts-filter { display: none !important; }
+:root[data-platform="habr"] .only-contacts-filter,
+:root[data-platform="telegram"] .not-telegram,
+:root[data-platform="telegram"] #dryrun-badge { display: none !important; }
+:root[data-platform="telegram"] #user-info { cursor: pointer; }
 .platform-note { font-size: 11.5px; line-height: 1.45; color: var(--text-secondary); margin-top: 6px; }
 
 /* На Хабре, Hirify и Telegram нет вопросов работодателя — карточка «Вопросы» скрыта, колонкой меньше */
@@ -1384,10 +1387,17 @@ button.tb-chip-danger:hover { background: color-mix(in srgb, var(--pf) 20%, tran
 .tg-resume-inline-btn:hover { text-decoration: underline; }
 .tg-manual-list { display: flex; flex-direction: column; gap: 6px; margin-top: 12px; }
 .tg-manual-item {
-    display: flex; justify-content: space-between; align-items: center; gap: 8px;
-    padding: 8px 10px; border-radius: 9px; background: var(--fill); border: 1px solid var(--line);
+    display: flex; justify-content: space-between; align-items: center; gap: 10px;
+    padding: 9px 12px; border-radius: 9px; background: var(--fill); border: 1px solid var(--line);
     font-size: 12.5px;
 }
+.tg-resume-item-info { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.tg-resume-item-title { font-weight: 500; color: var(--text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tg-resume-item-meta { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--text-tertiary); }
+.tg-resume-badge { padding: 1px 7px; border-radius: 999px; background: var(--fill-strong, rgba(255,255,255,0.08)); border: 1px solid var(--line); color: var(--text-secondary); font-size: 10.5px; }
+.sys-resume-section { margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--line); }
+.sys-resume-toolbar { margin-bottom: 8px; align-items: flex-start; }
+.tg-resume-upload-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 
 /* Резюме под вакансию (модалка вакансии) */
 .tr-coverage { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }

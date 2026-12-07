@@ -58,8 +58,10 @@ def open_login_browser(background_tasks: BackgroundTasks):
 def get_status():
     """Проверяет состояние авторизации в браузере с надежным кешированием."""
     now = time.time()
+    is_telegram = get_platform() == "telegram"
     # Во время активного окна логина, работы пайплайна или если уже авторизованы, не дергаем браузер повторно
-    should_probe = (
+    # Для Telegram статус читается мгновенно из локальной БД без браузера, поэтому обновляем его всегда
+    should_probe = is_telegram or (
         not state.cached_login_status
         and not state.login_browser_active
         and not state.pipeline_status.get("is_running")

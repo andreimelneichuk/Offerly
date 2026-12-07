@@ -14,7 +14,9 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import uvicorn
 from playwright.sync_api import expect, sync_playwright
 
+import src.api.state as state
 from src.api.app import app
+from src.clients.llm import LLMAnalyzer
 from src.clients.telegram import TelegramChannelClient
 from src.db import database
 
@@ -111,9 +113,14 @@ class TelegramE2E(unittest.TestCase):
             contacts=json.dumps(contacts_2, ensure_ascii=False),
         )
 
+        state.cached_login_status = False
+        state.cached_user_info = None
+        state.last_login_check_time = 0.0
+
         cls.patches = [
             patch.object(TelegramChannelClient, "_get", return_value=MagicMock(status_code=200, text=SAMPLE_CHANNEL_HTML)),
             patch("src.api.routes.vacancies.webbrowser.open", return_value=True),
+            patch.object(LLMAnalyzer, "get_provider_status", return_value={"status": "active", "label": "Готов", "color": "green"}),
         ]
         started = []
         for p in cls.patches:
@@ -187,7 +194,14 @@ class TelegramE2E(unittest.TestCase):
         self.assertEqual(database.get_vacancy("tg_python_jobs__4501")["status"], "applied")
 
     def test_3_channels_modal_adds_and_removes_channel(self):
-        self.page.locator("#open-tg-channels-modal-btn").click()
+        # На Telegram кнопка Dry Run и верхний бейдж скрыты, а кнопка сканирования отключена без каналов
+        expect(self.page.locator("#dryrun-toggle")).to_be_hidden()
+        expect(self.page.locator("#dryrun-badge")).to_be_hidden()
+        expect(self.page.locator("#start-scan-btn")).to_be_disabled()
+        expect(self.page.locator("#user-fullname")).to_have_text("Добавьте каналы")
+
+        # Клик по верхнему чипу TG также открывает модалку каналов
+        self.page.locator("#user-info").click()
         expect(self.page.locator("#tg-channels-modal")).to_be_visible()
 
         self.page.locator("#tg-channel-input").fill("@python_jobs")
@@ -198,10 +212,45 @@ class TelegramE2E(unittest.TestCase):
         expect(row).to_be_visible()
         expect(row).to_contain_text("Python Jobs Feed")
         expect(self.page.locator("#tg-channels-summary")).to_have_text("1 актив.")
+        # После добавления канала шапка обновляется и кнопка запуска становится активной
+        expect(self.page.locator("#user-fullname")).to_have_text("Каналы: 1 актив.")
+        expect(self.page.locator("#start-scan-btn")).to_be_enabled()
 
         with self.page.expect_response(lambda r: "/api/telegram/channels/python_jobs" in r.url and r.request.method == "DELETE"):
             row.locator(".tg-ch-del").click()
         expect(self.page.locator("#tg-channels-summary")).to_have_text("Не добавлены")
+        expect(self.page.locator("#start-scan-btn")).to_be_disabled()
+
+    def test_4_settings_resume_tab_upload_and_delete(self):
+        database.save_cached_resume("hh_res_1", "hh", "HH Backend", {"title": "HH Backend"}, "Python, FastAPI, Postgres", is_manual=False)
+
+        self.page.locator("#open-system-settings-btn").click()
+        expect(self.page.locator("#system-settings-modal")).to_be_visible()
+        self.page.locator('#settings-tabs button[data-tab="resume"]').click()
+
+        list_box = self.page.locator("#sys-cached-resumes-list")
+        expect(list_box.locator(".tg-manual-item[data-res-id='hh_res_1']")).to_be_visible()
+
+        with tempfile.NamedTemporaryFile("w", suffix=".md", delete=False, encoding="utf-8") as tf:
+            tf.write("# ML Platform Engineer\nОпыт 3 года: Python, LangChain, vLLM, FastAPI, Docker, PostgreSQL.")
+            md_path = tf.name
+        try:
+            with self.page.expect_response(lambda r: "/api/telegram/resumes/upload" in r.url and r.request.method == "POST"):
+                self.page.locator("#sys-resume-file-input").set_input_files(md_path)
+        finally:
+            os.unlink(md_path)
+
+        expect(list_box.locator(".tg-manual-item")).to_have_count(2)
+        expect(list_box).to_contain_text("ML Platform Engineer")
+        expect(self.page.locator("#resume-select")).to_contain_text("ML Platform Engineer")
+
+        with self.page.expect_response(lambda r: "/api/telegram/resumes/hh_res_1" in r.url and r.request.method == "DELETE"):
+            list_box.locator(".tg-manual-item[data-res-id='hh_res_1'] [data-del-res]").click()
+        expect(list_box.locator(".tg-manual-item[data-res-id='hh_res_1']")).to_be_hidden()
+        expect(list_box.locator(".tg-manual-item")).to_have_count(1)
+
+        self.page.locator("#system-settings-close-btn").click()
+        expect(self.page.locator("#system-settings-modal")).to_be_hidden()
 
 
 if __name__ == "__main__":

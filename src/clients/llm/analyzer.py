@@ -904,6 +904,12 @@ class LLMAnalyzer(PromptBuilderMixin):
             logger.info(f"Программный фильтр: stack_score={result.scores.stack_score} < 15 — стек не подходит, отклик отклонен.")
             result.is_match = False
 
+        # Программный предохранитель: при сильном разрыве по грейду (0–7 из 20) отклик запрещён,
+        # даже если суммарный балл за стек и опыт формально дотягивает до порога.
+        if result.scores and result.scores.grade_score < 8:
+            logger.info(f"Программный фильтр: grade_score={result.scores.grade_score} < 8 — сильный разрыв по грейду, отклик отклонен.")
+            result.is_match = False
+
         if not result.is_match:
             result.cover_letter = ""
 

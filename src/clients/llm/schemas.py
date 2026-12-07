@@ -93,7 +93,7 @@ class VacancyAnalysis(BaseModel):
         if self.scores:
             calculated = self.scores.total
             self.match_score = max(0, min(100, calculated))
-            if self.scores.stack_score < 15:
+            if self.scores.stack_score < 15 or self.scores.grade_score < 8:
                 self.is_match = False
                 self.cover_letter = ""
         return self.match_score

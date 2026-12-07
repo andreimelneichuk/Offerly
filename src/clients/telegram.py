@@ -545,6 +545,7 @@ class TelegramChannelClient:
                 "raw_title": r["title"],
                 "platform": r["platform"],
                 "is_manual": r["is_manual"],
+                "text_len": len(r.get("text") or ""),
                 "updated_at": r["updated_at"],
             })
         return out

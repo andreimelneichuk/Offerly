@@ -1,10 +1,13 @@
 """Тесты подписки на Telegram-каналы: HTML-парсер t.me/s/, контакты, LLM-разбор, пайплайн, кэш резюме и API."""
+import base64
+import io
 import json
 import os
 import secrets
 import sys
 import tempfile
 import unittest
+import zipfile
 from unittest.mock import MagicMock, patch
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -183,8 +186,10 @@ class TelegramPipelineAndAPITests(unittest.TestCase):
         self.assertEqual(details["contacts"]["telegram"][0]["value"], "@anna_hr")
 
     def test_resume_caching_shared_with_telegram_client(self):
-        fake_hh = MagicMock()
-        fake_hh.PLATFORM = "hh"
+        from src.clients.browser import HHBrowserClient
+        self.assertEqual(HHBrowserClient.PLATFORM, "hh")
+        fake_hh = MagicMock(spec=HHBrowserClient)
+        fake_hh.PLATFORM = HHBrowserClient.PLATFORM
         fake_hh.get_my_resumes.return_value = [{"id": "res_1", "title": "Python Backend"}]
         fake_hh.get_resume.return_value = {
             "title": "Python Backend",
@@ -222,13 +227,21 @@ class TelegramPipelineAndAPITests(unittest.TestCase):
         self.assertEqual(list_resp.status_code, 200)
         self.assertEqual(len(list_resp.json()["channels"]), 1)
 
+        # /api/status должен сразу отражать 1 активный канал без залипания на cached_user_info
+        status_1 = self.client.get("/api/status").json()
+        self.assertTrue(status_1["authorized"])
+        self.assertEqual(status_1["user"]["active_channels"], 1)
+        self.assertIn("1 актив", status_1["user"]["first_name"])
+
         patch_resp = self.client.patch("/api/telegram/channels/python_jobs", json={"is_enabled": False})
         self.assertEqual(patch_resp.status_code, 200)
         self.assertFalse(patch_resp.json()["channels"][0]["is_enabled"])
+        self.assertEqual(self.client.get("/api/status").json()["user"]["active_channels"], 0)
 
         del_resp = self.client.delete("/api/telegram/channels/python_jobs")
         self.assertEqual(del_resp.status_code, 200)
         self.assertEqual(del_resp.json()["channels"], [])
+        self.assertEqual(self.client.get("/api/status").json()["user"]["active_channels"], 0)
 
         # Запуск сканирования без активных каналов даёт понятную ошибку и не оставляет блокировку
         with patch("src.clients.llm.LLMAnalyzer.has_configured_providers", return_value=True):
@@ -348,6 +361,64 @@ class TelegramPipelineAndAPITests(unittest.TestCase):
 
             ch = database.get_tg_channel("python_jobs")
             self.assertEqual(ch["vacancies_matched"], 1)
+
+    def test_upload_resume_files_and_delete_cached_resume(self):
+        # 1. Markdown-файл с заголовком # Title (save=False — только парсинг для предпросмотра)
+        md_bytes = "# Senior Python AI Engineer\nОпыт 4 года: Python, FastAPI, LangGraph, RAG, PostgreSQL, Docker.".encode("utf-8")
+        parse_resp = self.client.post("/api/telegram/resumes/upload", json={
+            "filename": "my_cv.md",
+            "content_base64": base64.b64encode(md_bytes).decode("ascii"),
+            "save": False,
+        })
+        self.assertEqual(parse_resp.status_code, 200, parse_resp.text)
+        self.assertEqual(parse_resp.json()["title"], "Senior Python AI Engineer")
+        self.assertIn("FastAPI", parse_resp.json()["text"])
+        self.assertEqual(database.get_cached_resumes(), [])
+
+        # 2. DOCX-файл с save=True сохраняется в cached_resumes
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as zf:
+            zf.writestr(
+                "word/document.xml",
+                '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+                '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+                '<w:body>'
+                '<w:p><w:r><w:t>Backend Engineer</w:t></w:r></w:p>'
+                '<w:p><w:r><w:t>Python, FastAPI, Kafka, PostgreSQL, Kubernetes — 4 года продакшена.</w:t></w:r></w:p>'
+                '</w:body></w:document>',
+            )
+        docx_b64 = base64.b64encode(buf.getvalue()).decode("ascii")
+        up_resp = self.client.post("/api/telegram/resumes/upload", json={
+            "filename": "Python_Backend_CV.docx",
+            "content_base64": docx_b64,
+            "save": True,
+        })
+        self.assertEqual(up_resp.status_code, 200, up_resp.text)
+        up_data = up_resp.json()
+        self.assertTrue(up_data["id"].startswith("tg_manual_"))
+        self.assertEqual(up_data["title"], "Python Backend CV")
+        self.assertIn("Kafka", up_data["text"])
+
+        # 3. Загруженное резюме + кэшированное с hh.ru можно удалить через DELETE /api/telegram/resumes/{id}
+        database.save_cached_resume("hh_cached_99", "hh", "HH Python Dev", {"title": "HH Python Dev"}, "Python, Django", is_manual=False)
+        all_before = self.client.get("/api/telegram/resumes").json()["resumes"]
+        self.assertEqual(len(all_before), 2)
+
+        del_hh = self.client.delete("/api/telegram/resumes/hh_cached_99")
+        self.assertEqual(del_hh.status_code, 200)
+        self.assertEqual(len(del_hh.json()["resumes"]), 1)
+
+        del_manual = self.client.delete(f"/api/telegram/resumes/{up_data['id']}")
+        self.assertEqual(del_manual.status_code, 200)
+        self.assertEqual(del_manual.json()["resumes"], [])
+
+        # 4. Неподдерживаемое расширение отклоняется с 400
+        bad_resp = self.client.post("/api/telegram/resumes/upload", json={
+            "filename": "resume.exe",
+            "content_base64": base64.b64encode(b"A" * 50).decode("ascii"),
+            "save": True,
+        })
+        self.assertEqual(bad_resp.status_code, 400)
 
 
 if __name__ == "__main__":

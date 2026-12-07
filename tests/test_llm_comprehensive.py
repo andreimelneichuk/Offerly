@@ -374,5 +374,26 @@ class TestLLMComprehensive(unittest.TestCase):
         self.assertFalse(analysis.is_match, "is_match должен быть сброшен в False при stack_score < 15")
         self.assertEqual(analysis.cover_letter, "", "cover_letter должен быть очищен при неподходящем стеке")
 
+    def test_11_grade_score_safeguard_and_rejection(self):
+        """Если grade_score < 8 (например Lead/Head при жёстком фильтре), отклик блокируется даже при высокой сумме баллов."""
+        analysis = VacancyAnalysis(
+            reasoning="Стек совпадает, но вакансия на Lead/Руководителя — сильный разрыв по грейду.",
+            scores=EvaluationScores(
+                stack_score=28,
+                experience_score=22,
+                grade_score=4,
+                domain_score=14,
+                format_score=10
+            ),
+            has_hard_blocker=False,
+            match_score=78,
+            is_match=True,
+            cover_letter="Письмо не должно остаться"
+        )
+        analysis.calculate_total_score()
+        self.assertEqual(analysis.match_score, 78)
+        self.assertFalse(analysis.is_match, "is_match должен быть сброшен в False при grade_score < 8")
+        self.assertEqual(analysis.cover_letter, "")
+
 if __name__ == "__main__":
     unittest.main()

@@ -91,6 +91,7 @@ class ResumeAccessDeniedError(RuntimeError):
 
 
 class HHBrowserClient:
+    PLATFORM = "hh"
     _lock = threading.RLock()
     # Один persistent-профиль Chrome нельзя открывать двумя браузерами одновременно:
     # клиент владеет профилем с start() до stop(), остальные ждут или получают BrowserBusyError
